@@ -1,0 +1,43 @@
+[package]
+name = "gvpe-mock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "Mock 测试工程 —— 覆盖 gvpe-ffi C ABI 全部入口、错误码矩阵、边界输入,含 deterministic + statistical 两套 fixture (per Physis 测试设计书 MOCK_TEST_DESIGN.md)"
+
+[lints]
+workspace = true
+
+[lib]
+# 仅作 rlib 给 workspace 内部消费 (集成测试 + 脚本驱动);不输出 C 静态库。
+crate-type = ["rlib"]
+
+[dependencies]
+gvpe-ffi = { workspace = true, features = ["mock"] }
+gvpe-core = { workspace = true }
+gvpe-math = { workspace = true }
+bytemuck = { workspace = true }
+thiserror = { workspace = true }
+
+# 随机化生成 (statistical fixture 用)
+# 不引入 rand = "0.8" 整个依赖,只引小颗粒的 rand_chacha + 种子控制,
+# 保证 statistical fixture 在 CI 上也能复现 (固定 seed)。
+[dependencies.rand]
+version = "0.8"
+default-features = false
+features = ["small_rng", "std"]
+
+[dependencies.rand_chacha]
+version = "0.3"
+default-features = false
+
+# 测试辅助
+[dev-dependencies]
+pretty_assertions = { workspace = true }
