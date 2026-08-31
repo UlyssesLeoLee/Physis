@@ -15,6 +15,11 @@ description = "Physis C ABI surface — Unity / Unreal / Godot / 自研引擎集
 [lints]
 workspace = true  # 继承 workspace.lints（unsafe_op_in_unsafe_fn / missing_docs 等）
 
+[features]
+# 启用 `mock` 暴露 [`GvpeRuntime::with_descriptor`] 给集成测试 crate。
+# 生产消费者（C 端 / 引擎侧）不需要此 feature。
+mock = []
+
 [lib]
 # FFI 端需要静态库给 C 链接（C# / C++ / Unity DllImport 等），
 # rlib 给 Rust 内部（gvpe-graph / gvpe-vector / 测试）调用。

@@ -376,8 +376,13 @@ pub extern "C" fn gvpe_ffi_body_get_transform(
 }
 
 // ============================================================================
-// 集成测试
+// 集成测试（仅保留需要访问私有状态的最小集）
 // ============================================================================
+//
+// 大部分测试已迁移到 `crates/gvpe-ffi/tests/abi.rs`（v0.9+ 拆分）,此处的
+// `mod tests` 仅保留需要访问 `RuntimeInner` 私有字段的 happy-path 测试
+// （构造含 body 的 runtime,绕开 v0.9 skeleton 的 `add_body` FFI 入口缺位）。
+// 通用 API / ABI 错误码 / 确定性 / ABI 布局快照见 `tests/abi.rs`。
 
 #[cfg(test)]
 mod tests {
@@ -414,93 +419,6 @@ mod tests {
         };
         let handle = GvpeRuntime(Box::into_raw(Box::new(inner)));
         Box::into_raw(Box::new(handle))
-    }
-
-    // ------------------------------------------------------------------------
-    // API 行为测试（不依赖具体 body 状态）
-    // ------------------------------------------------------------------------
-
-    #[test]
-    fn create_destroy_no_panic() {
-        let handle = gvpe_ffi_runtime_create();
-        assert!(!handle.is_null(), "create 后句柄不应为 null");
-        gvpe_ffi_runtime_destroy(handle);
-    }
-
-    #[test]
-    fn destroy_null_handle_no_panic() {
-        // 关键: 销毁 null 必须 no-op,不 panic 不 UB。
-        gvpe_ffi_runtime_destroy(ptr::null_mut());
-    }
-
-    #[test]
-    fn step_empty_runtime_ok() {
-        let handle = gvpe_ffi_runtime_create();
-        let rc = gvpe_ffi_step(handle, 1.0 / 60.0);
-        assert_eq!(rc, 0, "空 runtime + 正常 dt 应成功");
-        gvpe_ffi_runtime_destroy(handle);
-    }
-
-    #[test]
-    fn step_null_handle_returns_null_handle_code() {
-        let rc = gvpe_ffi_step(ptr::null_mut(), 1.0 / 60.0);
-        assert_eq!(
-            rc,
-            FfiError::NullHandle.code(),
-            "step(null) 应返 NullHandle 错误码"
-        );
-    }
-
-    #[test]
-    fn step_negative_dt_returns_unknown_code() {
-        let handle = gvpe_ffi_runtime_create();
-        let rc = gvpe_ffi_step(handle, -0.1);
-        assert_eq!(rc, FfiError::Unknown.code(), "负 dt 应返 Unknown 错误码");
-        gvpe_ffi_runtime_destroy(handle);
-    }
-
-    #[test]
-    fn step_nan_dt_returns_unknown_code() {
-        let handle = gvpe_ffi_runtime_create();
-        let rc = gvpe_ffi_step(handle, f32::NAN);
-        assert_eq!(rc, FfiError::Unknown.code(), "NaN dt 应返 Unknown 错误码");
-        gvpe_ffi_runtime_destroy(handle);
-    }
-
-    #[test]
-    fn body_count_empty_zero() {
-        let handle = gvpe_ffi_runtime_create();
-        let n = gvpe_ffi_body_count(handle);
-        assert_eq!(n, 0, "空 runtime body_count 应为 0");
-        gvpe_ffi_runtime_destroy(handle);
-    }
-
-    #[test]
-    fn body_count_null_handle_error() {
-        let n = gvpe_ffi_body_count(ptr::null_mut());
-        assert_eq!(
-            n,
-            FfiError::NullHandle.code(),
-            "body_count(null) 应返 NullHandle 错误码（负数语义可由调用方解释）"
-        );
-    }
-
-    #[test]
-    fn body_get_transform_null_handle_error() {
-        let mut out = GvpeTransform {
-            translation: [0.0; 3],
-            rotation: [0.0; 4],
-        };
-        let rc = gvpe_ffi_body_get_transform(ptr::null_mut(), 0, std::ptr::addr_of_mut!(out));
-        assert_eq!(rc, FfiError::NullHandle.code());
-    }
-
-    #[test]
-    fn body_get_transform_null_out_error() {
-        let handle = gvpe_ffi_runtime_create();
-        let rc = gvpe_ffi_body_get_transform(handle, 0, ptr::null_mut());
-        assert_eq!(rc, FfiError::NullHandle.code());
-        gvpe_ffi_runtime_destroy(handle);
     }
 
     // ------------------------------------------------------------------------
@@ -541,55 +459,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------------
-    // GvpeTransform 布局保证
-    // ------------------------------------------------------------------------
-
-    #[test]
-    fn gvpe_transform_is_pod() {
-        // 由 `#[derive(Pod, Zeroable)]` 保证;此处仅做编译期 + 运行时 spot check。
-        let zero = GvpeTransform {
-            translation: [0.0; 3],
-            rotation: [0.0; 4],
-        };
-        let bytes: &[u8] = bytemuck::bytes_of(&zero);
-        assert_eq!(bytes.len(), 28, "GvpeTransform 7 × f32 = 28 字节");
-        assert!(bytes.iter().all(|&b| b == 0), "Zeroable 字节应全 0");
-    }
-
-    #[test]
-    fn gvpe_transform_align_matches_c_float_array() {
-        // 跨语言 ABI 稳定:f32 数组布局与 C `float[3]` / `float[4]` 一致。
-        // C 端 `GvpeTransform` 字段顺序 = (translation[3], rotation[4]),
-        // Rust 端字段顺序一致 → 内存布局等价。
-        // 此测试通过对齐 + 偏移做静态确认。
-        assert_eq!(std::mem::align_of::<GvpeTransform>(), 4, "对齐应匹配 f32");
-        assert_eq!(
-            std::mem::size_of::<GvpeTransform>(),
-            7 * std::mem::size_of::<f32>(),
-            "GvpeTransform 大小 = 7 个 f32"
-        );
-    }
-
-    // ------------------------------------------------------------------------
-    // 错误码常量自检（防止 enum 改动后忘记更新 code()）
-    // ------------------------------------------------------------------------
-
-    #[test]
-    fn ffi_error_codes_match_documented_values() {
-        // 文档化 + 测试化:错误码集中定义,任何变更须双改。
-        assert_eq!(FfiError::NullHandle.code(), 1);
-        assert_eq!(FfiError::DanglingHandle.code(), 2);
-        assert_eq!(FfiError::EmptyRuntime.code(), 3);
-        assert_eq!(FfiError::BodyOutOfBounds { idx: 0, count: 0 }.code(), 4);
-        // Core 错误不展开具体值,只看映射
-        let core_err = CoreError::DescriptorEmpty;
-        assert_eq!(FfiError::Core(core_err).code(), 5);
-        assert_eq!(FfiError::Panic.code(), 6);
-        assert_eq!(FfiError::Unknown.code(), 7);
-    }
-
-    // ------------------------------------------------------------------------
-    // 数学转换路径(直接对 Quat::from_euler_ypr 的 FFI 行为做锚定测试)
+    // transform happy-path: 含 body 的 runtime 上 body_get_transform 应正确
     // ------------------------------------------------------------------------
 
     #[test]
@@ -640,8 +510,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------------
-    // 占位以满足"锚定 Quat::from_euler_ypr 语义契约"
-    // ------------------------------------------------------------------------
+    // 旋转 YPR 锚定:验证 Quat::from_euler_ypr 在 FFI 路径上的语义契约
     // ------------------------------------------------------------------------
 
     #[test]
