@@ -61,3 +61,9 @@ check*.err.txt
 # Transient local verification logs (cargo build / test / clippy / fmt / tree output)
 *.log
 target-dynamics/
+
+# 9/1 70599353 auto agent 临时文件 (per docs/v0.10_development_plan.md §1.2)
+build_*.log.test.*
+patch_*.ps1
+replace_*.ps1
+.worktrees/
