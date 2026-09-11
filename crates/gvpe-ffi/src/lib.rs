@@ -1,4 +1,4 @@
-//! `gvpe-ffi`: Physis C ABI surface。
+﻿//! `gvpe-ffi`: Physis C ABI surface。
 //!
 //! 依据 `ROADMAP.md` §5.3（v0.9 FFI 最小集）+ `GVPE-DOC-10`（跨引擎集成规范）。
 //!
@@ -157,10 +157,23 @@ impl std::fmt::Debug for GvpeRuntime {
 ///
 /// v0.10+ 在此加 body state storage（`Slab<BodyState>`）+ island / solver handles。
 struct RuntimeInner {
-    /// 场景描述符（body 列表 + 重力 + 确定性模式等）。
+    /// 场景描述符（body 列表 + 重力 / 确定性模式等）。
     descriptor: RuntimeDescriptor,
     /// 已推进步数（v0.9 skeleton 仅作计数器,验证 `catch_unwind` / FFI 通路）。
     step_count: u64,
+    /// **Only under `mock` feature**: mark handle as destroyed so next FFI entry
+    /// returns `DanglingHandle(2)`. Memory is not actually freed.
+    #[cfg(feature = "mock")]
+    mock_mark_destroyed: bool,
+    /// **Only under `mock` feature**: injected `Core(5)` error code (one-shot).
+    #[cfg(feature = "mock")]
+    mock_inject_core_error: Option<i32>,
+    /// **Only under `mock` feature**: panic on next FFI entry -> `Panic(6)` (one-shot).
+    #[cfg(feature = "mock")]
+    mock_panic_on_next: bool,
+    /// **Only under `mock` feature**: next `step` on empty runtime -> `EmptyRuntime(3)` (one-shot).
+    #[cfg(feature = "mock")]
+    mock_strict_empty_once: bool,
 }
 
 impl GvpeRuntime {
@@ -169,6 +182,33 @@ impl GvpeRuntime {
         let inner = RuntimeInner {
             descriptor: RuntimeDescriptor::empty(),
             step_count: 0,
+            #[cfg(feature = "mock")]
+            mock_mark_destroyed: false,
+            #[cfg(feature = "mock")]
+            mock_inject_core_error: None,
+            #[cfg(feature = "mock")]
+            mock_panic_on_next: false,
+            #[cfg(feature = "mock")]
+            mock_strict_empty_once: false,
+        };
+        let handle = Self(Box::into_raw(Box::new(inner)));
+        Box::into_raw(Box::new(handle))
+    }
+    /// Use the given descriptor to construct a runtime. **Mock/test only.**
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "mock"))]
+    pub fn with_descriptor(descriptor: RuntimeDescriptor) -> *mut Self {
+        let inner = RuntimeInner {
+            descriptor,
+            step_count: 0,
+            #[cfg(feature = "mock")]
+            mock_mark_destroyed: false,
+            #[cfg(feature = "mock")]
+            mock_inject_core_error: None,
+            #[cfg(feature = "mock")]
+            mock_panic_on_next: false,
+            #[cfg(feature = "mock")]
+            mock_strict_empty_once: false,
         };
         let handle = Self(Box::into_raw(Box::new(inner)));
         Box::into_raw(Box::new(handle))
@@ -178,6 +218,83 @@ impl GvpeRuntime {
 // ============================================================================
 // FFI 数据结构
 // ============================================================================
+
+/// 跨 FFI 边界的 transform 描述（translation + rotation）。
+///
+/// C 端定义:
+/// ```c
+/// typedef struct {
+///     float translation[3];
+///     float rotation[4];  // quaternion (x, y, z, w)
+/// } GvpeTransform;
+/// ```
+///
+/// 字段顺序与 [`gvpe_math::Transform`] 一致（translation 在前,rotation 在后）,
+/// 但 v0.9 skeleton 单独定义 FFI struct 而非直接 re-export `Transform`:
+/// - `Transform` 16 字节对齐（`Quat` 对齐）会增加 C 端 padding 复杂度;
+/// - FFI struct 显式 `align(4)` 与 C 端 `float[3]` / `float[4]` 数组布局一致。
+
+
+// ============================================================================
+// mock feature hooks -- only visible to mock crates, not in production builds
+// ============================================================================
+
+#[cfg(feature = "mock")]
+#[inline]
+fn check_mock_flags(inner: &mut RuntimeInner) -> Option<FfiError> {
+    if inner.mock_mark_destroyed {
+        return Some(FfiError::DanglingHandle);
+    }
+    if let Some(core_code) = inner.mock_inject_core_error.take() {
+        let _ = core_code;
+        return Some(FfiError::Core(gvpe_core::CoreError::DescriptorEmpty));
+    }
+    if inner.mock_panic_on_next {
+        inner.mock_panic_on_next = false;
+        panic!("gvpe-mock: injected panic to verify catch_unwind -> FfiError::Panic(6) path");
+    }
+    None
+}
+
+#[cfg(feature = "mock")]
+#[doc(hidden)]
+#[no_mangle]
+pub unsafe extern "C" fn gvpe_ffi_mock_mark_destroyed(handle: *mut GvpeRuntime) {
+    if handle.is_null() { return; }
+    let runtime = unsafe { &mut *handle };
+    let inner = unsafe { &mut *runtime.0 };
+    inner.mock_mark_destroyed = true;
+}
+
+#[cfg(feature = "mock")]
+#[doc(hidden)]
+#[no_mangle]
+pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntime, _code: i32) {
+    if handle.is_null() { return; }
+    let runtime = unsafe { &mut *handle };
+    let inner = unsafe { &mut *runtime.0 };
+    inner.mock_inject_core_error = Some(_code);
+}
+
+#[cfg(feature = "mock")]
+#[doc(hidden)]
+#[no_mangle]
+pub unsafe extern "C" fn gvpe_ffi_mock_panic_on_next(handle: *mut GvpeRuntime) {
+    if handle.is_null() { return; }
+    let runtime = unsafe { &mut *handle };
+    let inner = unsafe { &mut *runtime.0 };
+    inner.mock_panic_on_next = true;
+}
+
+#[cfg(feature = "mock")]
+#[doc(hidden)]
+#[no_mangle]
+pub unsafe extern "C" fn gvpe_ffi_mock_strict_empty_once(handle: *mut GvpeRuntime) {
+    if handle.is_null() { return; }
+    let runtime = unsafe { &mut *handle };
+    let inner = unsafe { &mut *runtime.0 };
+    inner.mock_strict_empty_once = true;
+}
 
 /// 跨 FFI 边界的 transform 描述（translation + rotation）。
 ///
@@ -267,7 +384,20 @@ pub extern "C" fn gvpe_ffi_step(handle: *mut GvpeRuntime, dt: f32) -> i32 {
         let runtime = unsafe { &mut *handle };
         // SAFETY: outer 句柄由 create 创建,Box 拥有 RuntimeInner;此处仅取借用 mutate。
         let inner = unsafe { &mut *runtime.0 };
-        inner.step_count = inner.step_count.saturating_add(1);
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+        // mock feature hook: EmptyRuntime one-shot strict mode.
+        #[cfg(feature = "mock")]
+        if inner.mock_strict_empty_once {
+            inner.mock_strict_empty_once = false;
+            if inner.descriptor.body_count() == 0 {
+                return Err(FfiError::EmptyRuntime);
+            }
+        }        inner.step_count = inner.step_count.saturating_add(1);
         Ok(())
     });
     match result {
@@ -296,7 +426,12 @@ pub extern "C" fn gvpe_ffi_body_count(handle: *mut GvpeRuntime) -> i32 {
         // SAFETY: 同 `gvpe_ffi_step` —— handle 有效,仅读取 descriptor。
         let runtime = unsafe { &mut *handle };
         let inner = unsafe { &mut *runtime.0 };
-        i32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }        i32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)
     });
     match result {
         Ok(Ok(n)) => n,
@@ -340,7 +475,12 @@ pub extern "C" fn gvpe_ffi_body_get_transform(
         // SAFETY: handle 有效;仅读取 descriptor 与 out（写 out 单独走下方 unsafe 块）。
         let runtime = unsafe { &mut *handle };
         let inner = unsafe { &mut *runtime.0 };
-        let count = u32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)?;
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }        let count = u32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)?;
         if body_idx >= count {
             return Err(FfiError::BodyOutOfBounds {
                 idx: body_idx,
