@@ -17,6 +17,7 @@ members = [
     # "crates/gvpe-runtime",
     "crates/gvpe-ffi",
     "crates/gvpe-mock",
+    "crates/gvpe-it",
     "crates/gvpe-graph",
     # "crates/gvpe-vector",
     # "crates/gvpe-compiler",

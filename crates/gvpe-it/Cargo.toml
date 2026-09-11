@@ -1,0 +1,40 @@
+[package]
+name = "gvpe-it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "集成测试 (Integration Test) —— gvpe-math + gvpe-core + gvpe-ffi 跨 crate 调用路径验证 (per docs/IT_TEST_DESIGN.md)"
+
+[lints]
+workspace = true
+
+[lib]
+# 仅作 rlib 给集成测试用,不输出 staticlib (那是 gvpe-ffi 的活)。
+crate-type = ["rlib"]
+
+[dependencies]
+gvpe-math = { workspace = true }
+gvpe-core = { workspace = true }
+gvpe-ffi  = { workspace = true, features = ["mock"] }
+bytemuck = { workspace = true }
+thiserror = { workspace = true }
+
+# 随机化生成 (random fixture 用),同 gvpe-mock 配置:固定种子 + 平台无关。
+[dependencies.rand]
+version = "0.8"
+default-features = false
+features = ["small_rng", "std"]
+
+[dependencies.rand_chacha]
+version = "0.3"
+default-features = false
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
