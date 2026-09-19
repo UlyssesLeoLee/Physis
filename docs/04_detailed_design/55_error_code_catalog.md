@@ -2,7 +2,7 @@
 
 > **用途**：所有 crate 的错误类型、错误码、触发条件、恢复建议、FFI 映射的**权威登记表**。
 > **对应工作流步骤**：44 クラス設計、50 エラー処理設計 → `28_workflow.md` §10.4 步 44/50。
-> **关联**：`GVPE-DOC-17` §13（错误模型总览）；`GVPE-DOC-10`（C ABI 错误码）；`GVPE-DOC-26` §18.8（`thiserror` 选型）；`GVPE-DOC-27` §9.2（I 类 QA 项）。
+> **关联**：`GVPE-DOC-17` §13（错误模型总览）；`GVPE-DOC-10`（C ABI 错误码）；`GVPE-DOC-26` §18.8（`thiserror` 选型）；`GVPE-DOC-27` §9.2（I 类 QA 项）；`MOCK_TEST_DESIGN.md` §2.2 错误码矩阵。
 
 ## 0. 元数据
 
@@ -10,11 +10,20 @@
 |---|---|
 | 文档编号 | GVPE-DOC-55 |
 | 文档类型 | 詳細設計書 |
-| 版本 | v0.1 |
-| 状态 | Draft |
-| 适用阶段 | MVP / 详细设计 |
+| 版本 | v0.2 (per 2026-09-19 §55-error-catalog-rev-001 修订) |
+| 状态 | Draft → Review-pending |
+| 适用阶段 | MVP / 详细设计 / 集成期 |
 | 上游文档 | `GVPE-DOC-17` §13, `GVPE-DOC-10`, `GVPE-DOC-26` §18.8 |
-| 下游文档 | 各 crate 实现、`gvpe-ffi` 头文件生成 |
+| 下游文档 | 各 crate 实现、`gvpe-ffi` 头文件生成、`gvpe-mock` 错误码回归 |
+| 编写者 | Mavis 接手 agent per DEC-008 |
+| 审批者 | 架构师（Mavis 接手 agent per DEC-008）（per 2026-08-26 08:40 JST 代签新规） |
+
+## 1. 修订历史
+
+| 版本 | 日期 | 修订人 | 审批 | 摘要 |
+|---|---|---|---|---|
+| v0.1 | 2026-08-21 | — | — | 初版：13 个 crate 错误码登记表（gvpe-runtime 0x000A + gvpe-ffi 0x000B 等） |
+| **v0.2** | **2026-09-19** | **Mavis 接手 agent per DEC-008** | **架构师（Mavis 接手 agent per DEC-008）** | **修订：(1) §2.10 重写 `gvpe-ffi` 段，对齐实际 7 变体 + 错误码 1~7（实测 `crates/gvpe-ffi/src/lib.rs:76-127`）；(2) §2.14 新增"mock feature 错误码注入"段（4 钩子 + 4 错误码路径）；(3) §0/§10 元数据 + 修订历史 + 审批栏** |
 
 ## 1. 错误模型总览
 
@@ -115,13 +124,55 @@
 
 ### 2.10 `gvpe-ffi`（crate 标识 0x000B）
 
+> 实际实现对齐 `crates/gvpe-ffi/src/lib.rs:76-127`(`FfiError` enum + `code()` 方法)。
+> C ABI 端仅传 `i32`（由 `FfiError::code()` 派生），非 0 = 错误码。
+> **错误码空间: 1~7**（`0` = 成功 `GVPE_OK`）。
+
+| 错误类型 | 错误码 (`i32`) | 触发条件 | 恢复建议 | FFI 错误名 |
+|---|---|---|---|---|
+| `FfiError::NullHandle` | **1** | 句柄为空指针（`*mut GvpeRuntime` 为 null 或已 free） | 集成方重新 `gvpe_ffi_runtime_create` | `GVPE_E_NULL` |
+| `FfiError::DanglingHandle` | **2** | 句柄指向已销毁的 `RuntimeInner`；v0.9 skeleton 用 `mock_mark_destroyed` 注入，v0.10+ 改真 `Slab` generation 校验 | 重新创建句柄 | `GVPE_E_DANGLING_HANDLE` |
+| `FfiError::EmptyRuntime` | **3** | Runtime 内无 body；v0.9 默认允许，mock `strict_empty_once` 可触发严格模式 | 添加 body or 接受空场景 | `GVPE_E_EMPTY_RUNTIME` |
+| `FfiError::BodyOutOfBounds { idx, count }` | **4** | body 索引越界（`idx >= count`） | 检查 body_count 后再调 | `GVPE_E_BODY_OUT_OF_BOUNDS` |
+| `FfiError::Core(CoreError)` | **5** | 透传 `gvpe-core` 错误（如 `CoreError::DescriptorEmpty` / `BodyIndexOutOfBounds` 等） | 按具体 CoreError 处理 | `GVPE_E_CORE` |
+| `FfiError::Panic` | **6** | `catch_unwind` 捕获到边界 panic（mock 钩子注入 or 真实 bug） | 报 bug；集成方建议 abort 进程 | `GVPE_E_PANIC` |
+| `FfiError::Unknown` | **7** | 兜底错误（dt 校验失败 / NaN dt / 负 dt / usize → u32 转换失败 / buffer 长度不足等） | 修正参数 | `GVPE_E_UNKNOWN` |
+
+**错误码分配规则**: 顺序由 `FfiError::code()` `match` 决定。**新增变体必须同步更新 `code()`**，否则 C 端拿到的 i32 不在 1~7 范围内。
+
+**`DanglingHandle` 临时实现说明**: v0.9 skeleton 不实现真 generation 校验；改用 `RuntimeInner.mock_mark_destroyed`（仅 `#[cfg(feature = "mock")]`）模拟。v0.10+ 集成 `Slab<BodyState>` 后改真 generation 字段；届时 `mock_mark_destroyed` 字段退出。
+
+### 2.11 `gvpe-ffi` mock feature 错误码注入（crate 标识 0x000B，仅 `#[cfg(feature = "mock")]`）
+
+> 仅在 `cargo test --features gvpe-ffi/mock` 或 `gvpe-mock` / `gvpe-it` 跑测时启用。
+> **生产构建不可见**（mock feature 不启用 → 字段 + 钩子函数 + `check_mock_flags` 全部不编译）。
+
+| 钩子函数（`extern "C"`） | 触发的错误码 | 用例 (mock) | 备注 |
+|---|---|---|---|
+| `gvpe_ffi_mock_mark_destroyed(handle)` | `DanglingHandle(2)` | case_09 | 一次性置 `mock_mark_destroyed = true`；下次 FFI 入口返 2 |
+| `gvpe_ffi_mock_strict_empty_once(handle)` | `EmptyRuntime(3)` | case_10 | 仅 `step` 入口；一次性 `mock_strict_empty_once = true` |
+| `gvpe_ffi_mock_inject_core_error(handle, code)` | `Core(5)` | case_11 | `mock_inject_core_error = Some(code)`；一次性消费 |
+| `gvpe_ffi_mock_panic_on_next(handle)` | `Panic(6)` | case_12 | `mock_panic_on_next = true`；下次 FFI 入口在 `catch_unwind` 闭包内 `panic!()` |
+
+**实现路径**:
+- 字段存储：`RuntimeInner.mock_mark_destroyed` / `mock_inject_core_error` / `mock_panic_on_next` / `mock_strict_empty_once`（`crates/gvpe-ffi/src/lib.rs:166-176`）
+- 检查函数：`check_mock_flags(inner: &mut RuntimeInner) -> Option<FfiError>`（`crates/gvpe-ffi/src/lib.rs:242-259`）
+- 调用顺序：3 个 FFI 入口（`step` / `body_count` / `body_get_transform`）在 `NullHandle` 检查之后、`DescriptorEmpty` 等业务检查之前，**先**调 `check_mock_flags`。
+
+详见 [`docs/MOCK_TEST_DESIGN.md`](../MOCK_TEST_DESIGN.md) §6 v0.9 错误码可达性推导 + 钩子设计。
+
+### 2.12 `gvpe-runtime`（crate 标识 0x000A）
+
 | 错误类型 | 错误码 | 触发条件 | 恢复建议 | FFI 错误名 |
 |---|---|---|---|---|
-| （panic 已捕获） | `0x000B_0001` | Rust panic 跨边界 | 报 bug | `GVPE_E_PANIC` |
-| （空指针） | `0x000B_0010` | 集成方传入 NULL | 集成方修正 | `GVPE_E_NULL` |
-| （buffer 越界） | `0x000B_0011` | 集成方 buffer 长度不足 | 集成方分配足够 | `GVPE_E_BUFFER_TOO_SMALL` |
+| `RuntimeError::NotInit` | `0x000A_0001` | 未初始化 | 初始化 | `GVPE_E_NOT_INIT` |
+| `RuntimeError::AlreadyInit` | `0x000A_0002` | 已初始化重复 init | 先 destroy | `GVPE_E_ALREADY_INIT` |
+| `RuntimeError::StepFailed` | `0x000A_0010` | 内部 step 失败（聚合自下层） | 查更具体错误 | `GVPE_E_STEP_FAILED` |
+| `RuntimeError::AbiMismatch` | `0x000A_0020` | 集成方 ABI 版本不匹配 | 升级 GVPE | `GVPE_E_ABI_MISMATCH` |
 
-### 2.11 `gvpe-compiler`（crate 标识 0x000D）
+> **当前状态**: `gvpe-runtime` crate 在 workspace `[members]` 中**注释掉**（`Cargo.toml:13-15`）；功能由 `gvpe-ffi::RuntimeInner` + `GvpeRuntime` 内嵌实现替代。本段为预留表，crate 重新激活时启用。
+
+### 2.13 `gvpe-compiler`（crate 标识 0x000D）
 
 | 错误类型 | 错误码 | 触发条件 | 恢复建议 | FFI 错误名 |
 |---|---|---|---|---|
@@ -129,7 +180,9 @@
 | `CompileError::InvalidGraph` | `0x000D_0002` | 图结构违反不变式 | 修正图 | `GVPE_E_INVALID_GRAPH` |
 | `CompileError::Validation` | `0x000D_0003` | 验证失败 | 修正 | `GVPE_E_VALIDATION` |
 
-### 2.12 `gvpe-vector`（crate 标识 0x000E）
+> **当前状态**: `gvpe-compiler` crate 在 workspace `[members]` 中**注释掉**。本段为预留表。
+
+### 2.14 `gvpe-vector`（crate 标识 0x000E）
 
 | 错误类型 | 错误码 | 触发条件 | 恢复建议 | FFI 错误名 |
 |---|---|---|---|---|
@@ -137,7 +190,9 @@
 | `VectorError::DimensionMismatch` | `0x000E_0002` | query 与 index 维度不匹配 | 修正 | `GVPE_E_INVALID_QUERY` |
 | `VectorError::TypeMismatch` | `0x000E_0003` | 跨类型签名比较（`VEC-002` 防护） | 修正 | `GVPE_E_TYPE_MISMATCH` |
 
-### 2.13 通用错误码
+> **当前状态**: `gvpe-vector` crate 在 workspace `[members]` 中**注释掉**。本段为预留表。
+
+### 2.15 通用错误码
 
 | 错误码 | 含义 |
 |---|---|
