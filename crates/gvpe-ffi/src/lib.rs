@@ -1,4 +1,4 @@
-﻿//! `gvpe-ffi`: Physis C ABI surface。
+//! `gvpe-ffi`: Physis C ABI surface。
 //!
 //! 依据 `ROADMAP.md` §5.3（v0.9 FFI 最小集）+ `GVPE-DOC-10`（跨引擎集成规范）。
 //!
@@ -176,29 +176,20 @@ struct RuntimeInner {
     mock_strict_empty_once: bool,
 }
 
-impl GvpeRuntime {
-    /// 创建新 Runtime（v0.9 skeleton 使用空 descriptor）。
-    fn new() -> *mut Self {
-        let inner = RuntimeInner {
-            descriptor: RuntimeDescriptor::empty(),
-            step_count: 0,
-            #[cfg(feature = "mock")]
-            mock_mark_destroyed: false,
-            #[cfg(feature = "mock")]
-            mock_inject_core_error: None,
-            #[cfg(feature = "mock")]
-            mock_panic_on_next: false,
-            #[cfg(feature = "mock")]
-            mock_strict_empty_once: false,
-        };
-        let handle = Self(Box::into_raw(Box::new(inner)));
-        Box::into_raw(Box::new(handle))
-    }
-    /// Use the given descriptor to construct a runtime. **Mock/test only.**
-    #[doc(hidden)]
-    #[cfg(any(test, feature = "mock"))]
-    pub fn with_descriptor(descriptor: RuntimeDescriptor) -> *mut Self {
-        let inner = RuntimeInner {
+impl RuntimeInner {
+    /// 构造 [`RuntimeInner`]（所有字段就位,含 `#[cfg(feature = "mock")]` 的 mock 钩子）。
+    ///
+    /// **为什么需要这个构造器**（per 2026-10-02 基线修复）:
+    /// `mock_*` 字段带 `#[cfg(feature = "mock")]`。workspace 内只要有 crate
+    /// （当前是 `gvpe-mock`）以 `features = ["mock"]` 依赖 `gvpe-ffi`,cargo 的
+    /// feature union 会让 `cargo test --workspace`（默认 feature 组合）也带上
+    /// `mock`。于是任何**直接 struct literal 初始化 `RuntimeInner`** 的地方
+    /// （含 `#[cfg(test)]` 内的测试 helper）在带 mock 的构建下会漏字段而编译失败:
+    /// `error[E0063]: missing fields mock_inject_core_error, mock_mark_destroyed, ...`。
+    ///
+    /// 统一走本构造器后,新增 `mock_*` 字段只需改这一处,不会再破坏其他构建配置。
+    fn new(descriptor: RuntimeDescriptor) -> Self {
+        Self {
             descriptor,
             step_count: 0,
             #[cfg(feature = "mock")]
@@ -209,8 +200,23 @@ impl GvpeRuntime {
             mock_panic_on_next: false,
             #[cfg(feature = "mock")]
             mock_strict_empty_once: false,
-        };
-        let handle = Self(Box::into_raw(Box::new(inner)));
+        }
+    }
+}
+
+impl GvpeRuntime {
+    /// 创建新 Runtime（v0.9 skeleton 使用空 descriptor）。
+    fn new() -> *mut Self {
+        let handle = Self(Box::into_raw(Box::new(RuntimeInner::new(
+            RuntimeDescriptor::empty(),
+        ))));
+        Box::into_raw(Box::new(handle))
+    }
+    /// Use the given descriptor to construct a runtime. **Mock/test only.**
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "mock"))]
+    pub fn with_descriptor(descriptor: RuntimeDescriptor) -> *mut Self {
+        let handle = Self(Box::into_raw(Box::new(RuntimeInner::new(descriptor))));
         Box::into_raw(Box::new(handle))
     }
 }
@@ -233,7 +239,6 @@ impl GvpeRuntime {
 /// 但 v0.9 skeleton 单独定义 FFI struct 而非直接 re-export `Transform`:
 /// - `Transform` 16 字节对齐（`Quat` 对齐）会增加 C 端 padding 复杂度;
 /// - FFI struct 显式 `align(4)` 与 C 端 `float[3]` / `float[4]` 数组布局一致。
-
 
 // ============================================================================
 // mock feature hooks -- only visible to mock crates, not in production builds
@@ -260,7 +265,9 @@ fn check_mock_flags(inner: &mut RuntimeInner) -> Option<FfiError> {
 #[doc(hidden)]
 #[no_mangle]
 pub unsafe extern "C" fn gvpe_ffi_mock_mark_destroyed(handle: *mut GvpeRuntime) {
-    if handle.is_null() { return; }
+    if handle.is_null() {
+        return;
+    }
     let runtime = unsafe { &mut *handle };
     let inner = unsafe { &mut *runtime.0 };
     inner.mock_mark_destroyed = true;
@@ -270,7 +277,9 @@ pub unsafe extern "C" fn gvpe_ffi_mock_mark_destroyed(handle: *mut GvpeRuntime) 
 #[doc(hidden)]
 #[no_mangle]
 pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntime, _code: i32) {
-    if handle.is_null() { return; }
+    if handle.is_null() {
+        return;
+    }
     let runtime = unsafe { &mut *handle };
     let inner = unsafe { &mut *runtime.0 };
     inner.mock_inject_core_error = Some(_code);
@@ -280,7 +289,9 @@ pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntim
 #[doc(hidden)]
 #[no_mangle]
 pub unsafe extern "C" fn gvpe_ffi_mock_panic_on_next(handle: *mut GvpeRuntime) {
-    if handle.is_null() { return; }
+    if handle.is_null() {
+        return;
+    }
     let runtime = unsafe { &mut *handle };
     let inner = unsafe { &mut *runtime.0 };
     inner.mock_panic_on_next = true;
@@ -290,7 +301,9 @@ pub unsafe extern "C" fn gvpe_ffi_mock_panic_on_next(handle: *mut GvpeRuntime) {
 #[doc(hidden)]
 #[no_mangle]
 pub unsafe extern "C" fn gvpe_ffi_mock_strict_empty_once(handle: *mut GvpeRuntime) {
-    if handle.is_null() { return; }
+    if handle.is_null() {
+        return;
+    }
     let runtime = unsafe { &mut *handle };
     let inner = unsafe { &mut *runtime.0 };
     inner.mock_strict_empty_once = true;
@@ -397,7 +410,8 @@ pub extern "C" fn gvpe_ffi_step(handle: *mut GvpeRuntime, dt: f32) -> i32 {
             if inner.descriptor.body_count() == 0 {
                 return Err(FfiError::EmptyRuntime);
             }
-        }        inner.step_count = inner.step_count.saturating_add(1);
+        }
+        inner.step_count = inner.step_count.saturating_add(1);
         Ok(())
     });
     match result {
@@ -431,7 +445,8 @@ pub extern "C" fn gvpe_ffi_body_count(handle: *mut GvpeRuntime) -> i32 {
         #[cfg(feature = "mock")]
         if let Some(e) = check_mock_flags(inner) {
             return Err(e);
-        }        i32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)
+        }
+        i32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)
     });
     match result {
         Ok(Ok(n)) => n,
@@ -480,7 +495,8 @@ pub extern "C" fn gvpe_ffi_body_get_transform(
         #[cfg(feature = "mock")]
         if let Some(e) = check_mock_flags(inner) {
             return Err(e);
-        }        let count = u32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)?;
+        }
+        let count = u32::try_from(inner.descriptor.body_count()).map_err(|_| FfiError::Unknown)?;
         if body_idx >= count {
             return Err(FfiError::BodyOutOfBounds {
                 idx: body_idx,
@@ -553,10 +569,7 @@ mod tests {
         for b in bodies {
             desc.add_body(b);
         }
-        let inner = RuntimeInner {
-            descriptor: desc,
-            step_count: 0,
-        };
+        let inner = RuntimeInner::new(desc);
         let handle = GvpeRuntime(Box::into_raw(Box::new(inner)));
         Box::into_raw(Box::new(handle))
     }
