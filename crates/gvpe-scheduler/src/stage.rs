@@ -89,7 +89,12 @@ pub enum StageKind {
 
 impl StageKind {
     /// 全部 4 个阶段，按调度顺序。
-    pub const ALL: [Self; 4] = [Self::Predict, Self::Collision, Self::Solver, Self::Integrate];
+    pub const ALL: [Self; 4] = [
+        Self::Predict,
+        Self::Collision,
+        Self::Solver,
+        Self::Integrate,
+    ];
 
     /// 该阶段在调度序列中的下标（0..=3）。其他值返 `None`。
     #[inline]

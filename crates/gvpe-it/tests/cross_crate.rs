@@ -1,4 +1,4 @@
-﻿//! 跨 crate 集成测试 (case_it_01 ~ case_it_06)。
+//! 跨 crate 集成测试 (case_it_01 ~ case_it_06)。
 //!
 //! 覆盖（per `docs/IT_TEST_DESIGN.md` §4）:
 //!
@@ -96,7 +96,9 @@ fn case_it_02_core_to_ffi_data_flow() {
 #[test]
 fn case_it_03_ffi_error_codes_through_crate_boundary() {
     let mut checker = InvariantChecker::new();
-    let desc = IntegrationFixture::builder().body_count(1).build_descriptor();
+    let desc = IntegrationFixture::builder()
+        .body_count(1)
+        .build_descriptor();
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
 
     // happy path step
@@ -148,7 +150,9 @@ fn case_it_04_random_50_body_invariants() {
             panic!("第 {} 次 step 失败 rc={}", i, rc);
         }
     }
-    for _ in 0..50 { checker.add_pass(); }
+    for _ in 0..50 {
+        checker.add_pass();
+    }
 
     // 50 body translation 全部 finite
     for i in 0..50_u32 {
@@ -159,7 +163,9 @@ fn case_it_04_random_50_body_invariants() {
             assert!(c.is_finite(), "body {} 出现非 finite 值: {:?}", i, t);
         }
     }
-    for _ in 0..50 { checker.add_pass(); }
+    for _ in 0..50 {
+        checker.add_pass();
+    }
 
     scenario.destroy();
     checker.assert_all_pass();
@@ -173,13 +179,20 @@ fn case_it_04_random_50_body_invariants() {
 fn case_it_05_byte_layout_consistency() {
     use std::mem;
 
-
     // 验证 GvpeTransform 内存布局:
     //   - 12 字节 translation (3 个 f32)
     //   - 紧接 16 字节 rotation (4 个 f32)
     //   - 总 28 字节 (4 字节对齐无 padding —— 12 + 16 = 28 已对齐到 4)
-    assert_eq!(mem::size_of::<GvpeTransform>(), 28, "GvpeTransform 应 = 28 字节 (3+4 f32)");
-    assert_eq!(mem::align_of::<GvpeTransform>(), 4, "GvpeTransform 对齐 = 4");
+    assert_eq!(
+        mem::size_of::<GvpeTransform>(),
+        28,
+        "GvpeTransform 应 = 28 字节 (3+4 f32)"
+    );
+    assert_eq!(
+        mem::align_of::<GvpeTransform>(),
+        4,
+        "GvpeTransform 对齐 = 4"
+    );
 
     // 验证 rotation 字段偏移 = 12(translation 后)
     let t: GvpeTransform = unsafe { mem::zeroed() };
@@ -203,7 +216,9 @@ fn case_it_05_byte_layout_consistency() {
         assert!(
             (actual.rotation[i] - expected_rotation[i]).abs() < 1e-5,
             "rotation[{}] 失配: ffi={} expected={}",
-            i, actual.rotation[i], expected_rotation[i]
+            i,
+            actual.rotation[i],
+            expected_rotation[i]
         );
     }
     scenario.destroy();
@@ -216,7 +231,9 @@ fn case_it_05_byte_layout_consistency() {
 #[test]
 fn case_it_06_end_to_end_round_trip() {
     let mut checker = InvariantChecker::new();
-    let desc = IntegrationFixture::builder().body_count(5).build_descriptor();
+    let desc = IntegrationFixture::builder()
+        .body_count(5)
+        .build_descriptor();
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
     checker.check_body_count_eq("round_trip_count", 5, scenario.body_count() as u32);
 
@@ -234,7 +251,12 @@ fn case_it_06_end_to_end_round_trip() {
         // 但我们这里用 builder 默认 0,0,0 位置;且 builder 不按 idx 偏移
         // —— 这是 v0.9 skeleton 的简化 fixture。断言"5 body 全部有限且 translation 一致"
         for c in actual.translation.iter() {
-            assert!(c.is_finite(), "body {} translation 非 finite: {:?}", i, actual);
+            assert!(
+                c.is_finite(),
+                "body {} translation 非 finite: {:?}",
+                i,
+                actual
+            );
         }
         // builder 默认所有 body translation 都是 (0,0,0)
         let expected_translation = [0.0_f32; 3];
@@ -242,7 +264,10 @@ fn case_it_06_end_to_end_round_trip() {
             assert!(
                 (actual.translation[j] - expected_translation[j]).abs() < 1e-5,
                 "body {} translation[{}] 失配: ffi={} expected={}",
-                i, j, actual.translation[j], expected_translation[j]
+                i,
+                j,
+                actual.translation[j],
+                expected_translation[j]
             );
         }
         checker.add_pass();
@@ -264,9 +289,18 @@ fn case_it_07_golden_values_self_consistency() {
         .single_body_golden();
 
     // 内部一致性:transform_ffi.translation 应 == translation_math 字段
-    assert_eq!(golden.transform_ffi.translation[0], golden.translation_math.x);
-    assert_eq!(golden.transform_ffi.translation[1], golden.translation_math.y);
-    assert_eq!(golden.transform_ffi.translation[2], golden.translation_math.z);
+    assert_eq!(
+        golden.transform_ffi.translation[0],
+        golden.translation_math.x
+    );
+    assert_eq!(
+        golden.transform_ffi.translation[1],
+        golden.translation_math.y
+    );
+    assert_eq!(
+        golden.transform_ffi.translation[2],
+        golden.translation_math.z
+    );
 
     // 内部一致性:transform_ffi.rotation 应 == rotation_math 字段(同序)
     assert_eq!(golden.transform_ffi.rotation[0], golden.rotation_math.x);
@@ -292,8 +326,16 @@ fn case_it_08_random_50_deterministic_across_calls() {
     checker.add_pass();
 
     // 同一 seed → 同一 body[0] YPR
-    let ypr_a = d1.body(0).unwrap().initial_transform.rotation_yaw_pitch_roll;
-    let ypr_b = d2.body(0).unwrap().initial_transform.rotation_yaw_pitch_roll;
+    let ypr_a = d1
+        .body(0)
+        .unwrap()
+        .initial_transform
+        .rotation_yaw_pitch_roll;
+    let ypr_b = d2
+        .body(0)
+        .unwrap()
+        .initial_transform
+        .rotation_yaw_pitch_roll;
     for i in 0..3 {
         assert_eq!(ypr_a[i], ypr_b[i], "YPR[{}] 失配", i);
     }
@@ -309,7 +351,9 @@ fn case_it_08_random_50_deterministic_across_calls() {
 #[test]
 fn case_it_09_step_preserves_body_count() {
     let mut checker = InvariantChecker::new();
-    let desc = IntegrationFixture::builder().body_count(10).build_descriptor();
+    let desc = IntegrationFixture::builder()
+        .body_count(10)
+        .build_descriptor();
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
     checker.check_body_count_eq("pre_step_count", 10, scenario.body_count() as u32);
 

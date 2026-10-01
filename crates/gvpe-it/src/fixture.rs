@@ -90,7 +90,9 @@ impl IntegrationFixtureBuilder {
         let mut desc = RuntimeDescriptor::empty();
         for _ in 0..self.body_count {
             let spec = BodySpec::builder()
-                .shape(ShapeDesc::Sphere { radius: self.radius })
+                .shape(ShapeDesc::Sphere {
+                    radius: self.radius,
+                })
                 .transform(InitialTransform {
                     translation: self.translation,
                     rotation_yaw_pitch_roll: self.rotation_ypr,
@@ -113,7 +115,9 @@ impl IntegrationFixtureBuilder {
             self.rotation_ypr[2],
         );
         let spec_core = BodySpec::builder()
-            .shape(ShapeDesc::Sphere { radius: self.radius })
+            .shape(ShapeDesc::Sphere {
+                radius: self.radius,
+            })
             .transform(InitialTransform {
                 translation: self.translation,
                 rotation_yaw_pitch_roll: self.rotation_ypr,
@@ -123,11 +127,7 @@ impl IntegrationFixtureBuilder {
             .expect("fixture body spec 构造应成功");
         // FFI 出口格式:translation 直接复制 Vec3,rotation 按 (x, y, z, w) 顺序。
         let transform_ffi = GvpeTransform {
-            translation: [
-                self.translation.x,
-                self.translation.y,
-                self.translation.z,
-            ],
+            translation: [self.translation.x, self.translation.y, self.translation.z],
             rotation: [
                 rotation_math.x,
                 rotation_math.y,
@@ -172,9 +172,7 @@ impl IntegrationFixture {
             let y = rng.gen_range(-50.0..=50.0);
             let z = rng.gen_range(-50.0..=50.0);
             let yaw = rng.gen_range(-std::f32::consts::PI..=std::f32::consts::PI);
-            let pitch = rng.gen_range(
-                -std::f32::consts::FRAC_PI_2..=std::f32::consts::FRAC_PI_2,
-            );
+            let pitch = rng.gen_range(-std::f32::consts::FRAC_PI_2..=std::f32::consts::FRAC_PI_2);
             let roll = rng.gen_range(-std::f32::consts::PI..=std::f32::consts::PI);
             let spec = BodySpec::builder()
                 .shape(ShapeDesc::Sphere { radius: r })
@@ -200,10 +198,7 @@ mod tests {
         let golden = IntegrationFixture::builder().single_body_golden();
         assert_eq!(golden.translation_math, Vec3::new(0.0, 0.0, 0.0));
         assert_eq!(golden.rotation_math, Quat::IDENTITY);
-        assert_eq!(
-            golden.transform_ffi.translation,
-            [0.0, 0.0, 0.0]
-        );
+        assert_eq!(golden.transform_ffi.translation, [0.0, 0.0, 0.0]);
         // IDENTITY quat 是 (0,0,0,1), 显式比较
         assert_eq!(golden.transform_ffi.rotation[3], 1.0);
         assert_eq!(golden.transform_ffi.rotation[0], 0.0);
@@ -223,7 +218,11 @@ mod tests {
             + (golden.rotation_math.y - expected_quat.y).abs()
             + (golden.rotation_math.z - expected_quat.z).abs()
             + (golden.rotation_math.w - expected_quat.w).abs();
-        assert!(diff < 1e-6, "rotation_math 应与 Quat::from_euler_ypr 一致, diff={}", diff);
+        assert!(
+            diff < 1e-6,
+            "rotation_math 应与 Quat::from_euler_ypr 一致, diff={}",
+            diff
+        );
     }
 
     #[test]
@@ -233,13 +232,17 @@ mod tests {
         assert_eq!(d1.body_count(), 50);
         assert_eq!(d2.body_count(), 50);
         // 同一 seed → body[0] 一致
-        assert_eq!(d1.body(0).unwrap().initial_transform.translation.x,
-                   d2.body(0).unwrap().initial_transform.translation.x);
+        assert_eq!(
+            d1.body(0).unwrap().initial_transform.translation.x,
+            d2.body(0).unwrap().initial_transform.translation.x
+        );
     }
 
     #[test]
     fn builder_descriptor_body_count_matches() {
-        let desc = IntegrationFixture::builder().body_count(7).build_descriptor();
+        let desc = IntegrationFixture::builder()
+            .body_count(7)
+            .build_descriptor();
         assert_eq!(desc.body_count(), 7);
     }
 }

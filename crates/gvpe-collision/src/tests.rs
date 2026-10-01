@@ -473,7 +473,11 @@ fn epa_sphere_thin_wall_penetration() {
     };
     let s = sphere(Vec3::ZERO, 1.0);
     let info = epa(&thin, &s).expect("EPA should succeed for sphere-inside-thin-box");
-    assert!(info.penetration > 0.0, "penetration 应 > 0, got {}", info.penetration);
+    assert!(
+        info.penetration > 0.0,
+        "penetration 应 > 0, got {}",
+        info.penetration
+    );
     // 法向必须单位长度
     assert!(
         (info.normal_a_to_b.length() - 1.0).abs() < 0.01,

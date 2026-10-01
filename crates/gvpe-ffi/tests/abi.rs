@@ -311,10 +311,7 @@ fn determinism_error_code_table_is_stable() {
         assert_eq!(FfiError::NullHandle.code(), 1);
         assert_eq!(FfiError::DanglingHandle.code(), 2);
         assert_eq!(FfiError::EmptyRuntime.code(), 3);
-        assert_eq!(
-            FfiError::BodyOutOfBounds { idx: 42, count: 10 }.code(),
-            4
-        );
+        assert_eq!(FfiError::BodyOutOfBounds { idx: 42, count: 10 }.code(), 4);
         assert_eq!(FfiError::Panic.code(), 6);
         assert_eq!(FfiError::Unknown.code(), 7);
     }

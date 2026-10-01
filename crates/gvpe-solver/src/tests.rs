@@ -15,12 +15,7 @@ use gvpe_math::Vec3;
 // ───────── 辅助构造器 ─────────
 
 fn dyn_body(mass: f32, inertia: [f32; 3]) -> RigidBody {
-    RigidBody::new_dynamic(
-        gvpe_core::BodyHandle::new(0, 0),
-        0,
-        mass,
-        inertia,
-    )
+    RigidBody::new_dynamic(gvpe_core::BodyHandle::new(0, 0), 0, mass, inertia)
 }
 
 // ───────── ConstraintRow 测试 ─────────
@@ -86,7 +81,10 @@ fn solve_single_clamps_to_lower_upper() {
     };
     row.lambda = 1.0; // 起始越界
     let applied = row.solve_single(0.0, 1.0);
-    assert!((row.lambda - 0.5).abs() < 1e-6, "lambda should clamp to upper=0.5");
+    assert!(
+        (row.lambda - 0.5).abs() < 1e-6,
+        "lambda should clamp to upper=0.5"
+    );
     assert!((applied - (-0.5)).abs() < 1e-6);
 }
 
@@ -304,7 +302,11 @@ fn solver_warm_start_preserves_lambda_across_frames() {
         bodies.get_mut(ha).unwrap().lin_vel = Vec3::ZERO;
 
         // 重置 island 行（保留 lambda 状态）。
-        let lambda_prev = if frame == 0 { 0.0 } else { island.rows[0].lambda };
+        let lambda_prev = if frame == 0 {
+            0.0
+        } else {
+            island.rows[0].lambda
+        };
         island.rows.clear();
         let mut normal = ConstraintRow::contact_normal(
             ha,
@@ -420,7 +422,11 @@ fn solver_two_box_stack_gravity_separates_via_constraint() {
     // 不严格断言 v_y > 0；只断言 v_y 不再向 -y 加速（>= -0.1 + epsilon）。
     assert!(v_after > -0.1 - 1e-3, "v_y after solve = {v_after}");
     // 法向冲量 lambda 应 >= 0（单边）。
-    assert!(island.rows[0].lambda >= 0.0, "lambda = {}", island.rows[0].lambda);
+    assert!(
+        island.rows[0].lambda >= 0.0,
+        "lambda = {}",
+        island.rows[0].lambda
+    );
 }
 
 #[test]
@@ -570,7 +576,10 @@ fn solver_stack_convergence_upper_bound() {
     // 硬契约:所有 lambda 都应 > 0（约束 active）且有限（不 NaN/Inf）。
     for (i, l) in lambdas_2.iter().enumerate() {
         assert!(*l > 0.0, "row {i} warm-start 后 lambda 应 > 0, got {l}");
-        assert!(l.is_finite(), "row {i} warm-start 后 lambda 应有限, got {l}");
+        assert!(
+            l.is_finite(),
+            "row {i} warm-start 后 lambda 应有限, got {l}"
+        );
     }
     // 数量级上限:多接触耦合下 lambda 可累加,放宽到初始 lambda 的 10x 以内
     for (i, (l1, l2)) in lambdas_1.iter().zip(lambdas_2.iter()).enumerate() {

@@ -56,7 +56,12 @@ impl RigidBody {
     /// 构造动态刚体。
     #[inline]
     #[must_use]
-    pub fn new_dynamic(handle: BodyHandle, slot_index: u32, mass: f32, inertia_diag: [f32; 3]) -> Self {
+    pub fn new_dynamic(
+        handle: BodyHandle,
+        slot_index: u32,
+        mass: f32,
+        inertia_diag: [f32; 3],
+    ) -> Self {
         let inv_mass = if mass > 0.0 { 1.0 / mass } else { 0.0 };
         let inv_inertia = [
             if inertia_diag[0] > 0.0 {
@@ -175,9 +180,7 @@ impl BodySlab {
     /// 构造空 slab。
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            slab: Slab::new(),
-        }
+        Self { slab: Slab::new() }
     }
 
     /// 预分配容量。
@@ -202,10 +205,13 @@ impl BodySlab {
             inertia_diag,
         ));
         // 重新构造以写入正确 handle
-        let body = self.slab.get_mut(h).map_err(|_| crate::SolverError::BodyNotFound {
-            index: h.index,
-            generation: h.generation,
-        })?;
+        let body = self
+            .slab
+            .get_mut(h)
+            .map_err(|_| crate::SolverError::BodyNotFound {
+                index: h.index,
+                generation: h.generation,
+            })?;
         body.handle = h.into_core_handle();
         Ok((body.handle, slot_index))
     }
@@ -217,10 +223,13 @@ impl BodySlab {
             gvpe_core::BodyHandle::INVALID,
             slot_index,
         ));
-        let body = self.slab.get_mut(h).map_err(|_| crate::SolverError::BodyNotFound {
-            index: h.index,
-            generation: h.generation,
-        })?;
+        let body = self
+            .slab
+            .get_mut(h)
+            .map_err(|_| crate::SolverError::BodyNotFound {
+                index: h.index,
+                generation: h.generation,
+            })?;
         body.handle = h.into_core_handle();
         Ok((body.handle, slot_index))
     }

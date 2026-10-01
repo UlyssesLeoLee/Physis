@@ -117,7 +117,9 @@ mod tests {
 
     #[test]
     fn scenario_step_advances_and_preserves_body_count() {
-        let desc = IntegrationFixture::builder().body_count(3).build_descriptor();
+        let desc = IntegrationFixture::builder()
+            .body_count(3)
+            .build_descriptor();
         let scenario = unsafe { StepScenario::from_descriptor(&desc) };
         assert_eq!(scenario.body_count(), 3, "body_count 应 = 3");
 
@@ -162,7 +164,9 @@ mod tests {
 
     #[test]
     fn scenario_out_of_bounds_returns_body_oob() {
-        let desc = IntegrationFixture::builder().body_count(1).build_descriptor();
+        let desc = IntegrationFixture::builder()
+            .body_count(1)
+            .build_descriptor();
         let scenario = unsafe { StepScenario::from_descriptor(&desc) };
         let rc = scenario.get_transform(99);
         assert!(rc.is_err());

@@ -142,21 +142,18 @@ impl Scheduler {
     pub fn run(&mut self, islands: &[IslandHandle]) -> Result<SchedulerStats, ScheduleError> {
         let mut stats = SchedulerStats::default();
         for kind in StageKind::ALL {
-            let stage = self
-                .stages[kind
-                    .index()
-                    .expect("ALL contains only in-range kinds")]
+            let stage = self.stages[kind.index().expect("ALL contains only in-range kinds")]
                 .as_mut()
                 .ok_or(ScheduleError::MissingStage(kind))?;
             let out = stage.run(islands);
-            stats.total_islands_processed =
-                stats.total_islands_processed.saturating_add(out.islands_processed);
-            stats.total_islands_skipped =
-                stats.total_islands_skipped.saturating_add(out.islands_skipped);
+            stats.total_islands_processed = stats
+                .total_islands_processed
+                .saturating_add(out.islands_processed);
+            stats.total_islands_skipped = stats
+                .total_islands_skipped
+                .saturating_add(out.islands_skipped);
             if out.failed {
-                return Err(ScheduleError::StageFailed {
-                    kind,
-                });
+                return Err(ScheduleError::StageFailed { kind });
             }
             stats.stages_completed = stats.stages_completed.saturating_add(1);
         }
@@ -174,10 +171,7 @@ impl core::fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Scheduler")
             .field("pool", &self.pool)
-            .field(
-                "stages",
-                &StageKind::ALL.map(|k| self.has_stage(k)),
-            )
+            .field("stages", &StageKind::ALL.map(|k| self.has_stage(k)))
             .finish()
     }
 }

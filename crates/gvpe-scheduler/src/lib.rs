@@ -39,7 +39,7 @@ mod scheduler;
 mod stage;
 
 pub use job::{JobHandle, JobId, JobKind};
-pub use pool::{SequentialPool, WorkerPool, WorkerPoolBuilder, max_concurrent_stages};
+pub use pool::{max_concurrent_stages, SequentialPool, WorkerPool, WorkerPoolBuilder};
 pub use scheduler::{ScheduleError, Scheduler, SchedulerStats};
 pub use stage::{
     CollisionStage, IntegrateStage, PredictStage, SolverStage, Stage, StageKind, StageOutput,

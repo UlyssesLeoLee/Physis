@@ -71,7 +71,10 @@ impl InvariantChecker {
         } else {
             self.failures.push(InvariantFailure {
                 name: name.to_string(),
-                expected: format!("({}, {}, {}, {})", expected.x, expected.y, expected.z, expected.w),
+                expected: format!(
+                    "({}, {}, {}, {})",
+                    expected.x, expected.y, expected.z, expected.w
+                ),
                 actual: format!("({}, {}, {}, {})", actual.x, actual.y, actual.z, actual.w),
                 epsilon: Some(epsilon),
             });
@@ -98,14 +101,8 @@ impl InvariantChecker {
         } else {
             self.failures.push(InvariantFailure {
                 name: name.to_string(),
-                expected: format!(
-                    "t={:?} r={:?}",
-                    expected.translation, expected.rotation
-                ),
-                actual: format!(
-                    "t={:?} r={:?}",
-                    actual.translation, actual.rotation
-                ),
+                expected: format!("t={:?} r={:?}", expected.translation, expected.rotation),
+                actual: format!("t={:?} r={:?}", actual.translation, actual.rotation),
                 epsilon: Some(epsilon),
             });
         }
@@ -161,9 +158,7 @@ impl InvariantChecker {
                 name = f.name,
                 exp = f.expected,
                 act = f.actual,
-                eps = f
-                    .epsilon
-                    .map_or(String::new(), |e| format!(" (ε={})", e)),
+                eps = f.epsilon.map_or(String::new(), |e| format!(" (ε={})", e)),
             ));
         }
         out
@@ -201,7 +196,12 @@ mod tests {
     #[test]
     fn vec3_close_enough_passes() {
         let mut c = InvariantChecker::new();
-        c.check_vec3_approx_eq("v", Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0001, 2.0, 3.0), 1e-3);
+        c.check_vec3_approx_eq(
+            "v",
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(1.0001, 2.0, 3.0),
+            1e-3,
+        );
         assert_eq!(c.pass_count(), 1);
         assert_eq!(c.fail_count(), 0);
     }
@@ -209,7 +209,12 @@ mod tests {
     #[test]
     fn vec3_too_far_records_failure() {
         let mut c = InvariantChecker::new();
-        c.check_vec3_approx_eq("v", Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 4.0), 1e-3);
+        c.check_vec3_approx_eq(
+            "v",
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(1.0, 2.0, 4.0),
+            1e-3,
+        );
         assert_eq!(c.fail_count(), 1);
         let s = c.render();
         assert!(s.contains("expected=(1, 2, 3)"));

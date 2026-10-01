@@ -18,8 +18,8 @@ use gvpe_ffi::{
 };
 use gvpe_math::Vec3;
 use gvpe_mock::fixture::{DeterministicFixture, FixtureBody, StatisticalFixture};
-use gvpe_mock::runtime::MockRuntime;
 use gvpe_mock::report::{TestCase, TestReport};
+use gvpe_mock::runtime::MockRuntime;
 use std::ptr;
 
 // ============================================================================
@@ -65,7 +65,11 @@ fn case_01_create_returns_nonnull_and_destroy_is_safe() {
     gvpe_ffi_runtime_destroy(handle); // 不 panic 即通过
     gvpe_ffi_runtime_destroy(ptr::null_mut()); // 二次: null no-op
     report.add(TestCase::pass("destroy_null_noop", "0"));
-    assert!(report.all_pass(), "create/destroy 用例失败:\n{}", report.render());
+    assert!(
+        report.all_pass(),
+        "create/destroy 用例失败:\n{}",
+        report.render()
+    );
 }
 
 // ============================================================================
@@ -82,23 +86,46 @@ fn case_02_step_happy_and_error_codes() {
     if rc == 0 {
         report.add(TestCase::pass("step_typical_dt", "0"));
     } else {
-        report.add(TestCase::fail("step_typical_dt", 0, rc, "typical dt 应成功"));
+        report.add(TestCase::fail(
+            "step_typical_dt",
+            0,
+            rc,
+            "typical dt 应成功",
+        ));
     }
 
     // NaN dt → Unknown(7)
     let rc_nan = gvpe_ffi_step(rt.as_raw(), f32::NAN);
     if rc_nan == FfiError::Unknown.code() {
-        report.add(TestCase::pass_error_code("step_nan_dt", FfiError::Unknown.code(), rc_nan));
+        report.add(TestCase::pass_error_code(
+            "step_nan_dt",
+            FfiError::Unknown.code(),
+            rc_nan,
+        ));
     } else {
-        report.add(TestCase::fail("step_nan_dt", FfiError::Unknown.code(), rc_nan, "NaN dt 应返 Unknown"));
+        report.add(TestCase::fail(
+            "step_nan_dt",
+            FfiError::Unknown.code(),
+            rc_nan,
+            "NaN dt 应返 Unknown",
+        ));
     }
 
     // 负 dt → Unknown(7)
     let rc_neg = gvpe_ffi_step(rt.as_raw(), -0.01);
     if rc_neg == FfiError::Unknown.code() {
-        report.add(TestCase::pass_error_code("step_neg_dt", FfiError::Unknown.code(), rc_neg));
+        report.add(TestCase::pass_error_code(
+            "step_neg_dt",
+            FfiError::Unknown.code(),
+            rc_neg,
+        ));
     } else {
-        report.add(TestCase::fail("step_neg_dt", FfiError::Unknown.code(), rc_neg, "负 dt 应返 Unknown"));
+        report.add(TestCase::fail(
+            "step_neg_dt",
+            FfiError::Unknown.code(),
+            rc_neg,
+            "负 dt 应返 Unknown",
+        ));
     }
 
     // 零 dt → 允许(skeleton 不区分 0 和正)
@@ -125,7 +152,11 @@ fn case_03_body_count_with_deterministic_fixture() {
     let n = gvpe_ffi_body_count(handle);
     let expected = DeterministicFixture::body_count() as i32;
     if n == expected {
-        report.add(TestCase::pass_error_code("body_count_deterministic", expected, n));
+        report.add(TestCase::pass_error_code(
+            "body_count_deterministic",
+            expected,
+            n,
+        ));
     } else {
         report.add(TestCase::fail(
             "body_count_deterministic",
@@ -138,14 +169,27 @@ fn case_03_body_count_with_deterministic_fixture() {
     // null handle
     let n_null = gvpe_ffi_body_count(ptr::null_mut());
     if n_null == FfiError::NullHandle.code() {
-        report.add(TestCase::pass_error_code("body_count_null_handle", FfiError::NullHandle.code(), n_null));
+        report.add(TestCase::pass_error_code(
+            "body_count_null_handle",
+            FfiError::NullHandle.code(),
+            n_null,
+        ));
     } else {
-        report.add(TestCase::fail("body_count_null_handle", FfiError::NullHandle.code(), n_null, "null handle 应返 NullHandle"));
+        report.add(TestCase::fail(
+            "body_count_null_handle",
+            FfiError::NullHandle.code(),
+            n_null,
+            "null handle 应返 NullHandle",
+        ));
     }
 
     // SAFETY: handle 由 runtime_with_bodies 产生
     unsafe { destroy_raw(handle) };
-    assert!(report.all_pass(), "body_count 用例失败:\n{}", report.render());
+    assert!(
+        report.all_pass(),
+        "body_count 用例失败:\n{}",
+        report.render()
+    );
 }
 
 // ============================================================================
@@ -171,7 +215,10 @@ fn case_04_body_get_transform_happy_and_boundary() {
             "get_transform_idx0_translation",
             0,
             -1,
-            &format!("expected {:?}, got {:?}", bodies[0].translation, out.translation),
+            &format!(
+                "expected {:?}, got {:?}",
+                bodies[0].translation, out.translation
+            ),
         ));
     } else {
         report.add(TestCase::pass(
@@ -251,7 +298,11 @@ fn case_04_body_get_transform_happy_and_boundary() {
 
     // SAFETY: handle 由 runtime_with_bodies 产生
     unsafe { destroy_raw(handle) };
-    assert!(report.all_pass(), "body_get_transform 用例失败:\n{}", report.render());
+    assert!(
+        report.all_pass(),
+        "body_get_transform 用例失败:\n{}",
+        report.render()
+    );
 }
 
 // ============================================================================
@@ -287,7 +338,11 @@ fn case_05_deterministic_step_loop() {
     // 跑完 body_count 仍应是 5（step 不增删 body）
     let n = gvpe_ffi_body_count(handle);
     if n == DeterministicFixture::body_count() as i32 {
-        report.add(TestCase::pass_error_code("body_count_after_step_loop", n, n));
+        report.add(TestCase::pass_error_code(
+            "body_count_after_step_loop",
+            n,
+            n,
+        ));
     } else {
         report.add(TestCase::fail(
             "body_count_after_step_loop",
@@ -299,7 +354,11 @@ fn case_05_deterministic_step_loop() {
 
     // SAFETY: handle 由 runtime_with_bodies 产生
     unsafe { destroy_raw(handle) };
-    assert!(report.all_pass(), "deterministic step loop 失败:\n{}", report.render());
+    assert!(
+        report.all_pass(),
+        "deterministic step loop 失败:\n{}",
+        report.render()
+    );
 }
 
 // ============================================================================
@@ -357,7 +416,10 @@ fn case_06_statistical_fixture_invariants() {
         }
     }
     if all_finite {
-        report.add(TestCase::pass("stat_body_finite", &format!("{} body 全 finite", N)));
+        report.add(TestCase::pass(
+            "stat_body_finite",
+            &format!("{} body 全 finite", N),
+        ));
     }
 
     // 256 步 step,每次 dt 取自 fixture 的随机序列(可复现)
@@ -386,12 +448,21 @@ fn case_06_statistical_fixture_invariants() {
     if rc_extra == 0 {
         report.add(TestCase::pass("stat_step_extra", "0"));
     } else {
-        report.add(TestCase::fail("stat_step_extra", 0, rc_extra, "额外 step 应仍成功"));
+        report.add(TestCase::fail(
+            "stat_step_extra",
+            0,
+            rc_extra,
+            "额外 step 应仍成功",
+        ));
     }
 
     // SAFETY: handle 由 runtime_with_bodies 产生
     unsafe { destroy_raw(handle) };
-    assert!(report.all_pass(), "statistical fixture 用例失败:\n{}", report.render());
+    assert!(
+        report.all_pass(),
+        "statistical fixture 用例失败:\n{}",
+        report.render()
+    );
 }
 
 // ============================================================================
@@ -435,12 +506,20 @@ fn case_07_error_code_matrix_coverage() {
         rotation_ypr: [0.0; 3],
         radius: 0.5,
     }]);
-    let mut out = GvpeTransform { translation: [0.0; 3], rotation: [0.0; 4] };
+    let mut out = GvpeTransform {
+        translation: [0.0; 3],
+        rotation: [0.0; 4],
+    };
     let r4_actual = gvpe_ffi_body_get_transform(handle, 99, &mut out as *mut _);
     report.add(if r4_actual == OOB_CODE {
         TestCase::pass_error_code("matrix_body_oob", OOB_CODE, r4_actual)
     } else {
-        TestCase::fail("matrix_body_oob", OOB_CODE, r4_actual, "BodyOutOfBounds 触发失败")
+        TestCase::fail(
+            "matrix_body_oob",
+            OOB_CODE,
+            r4_actual,
+            "BodyOutOfBounds 触发失败",
+        )
     });
 
     // SAFETY: handle 由 runtime_with_bodies 产生
@@ -472,7 +551,12 @@ fn case_08_end_to_end_smoke() {
     for i in 0..3 {
         let rc = gvpe_ffi_step(rt.as_raw(), 1.0 / 60.0);
         if rc != 0 {
-            report.add(TestCase::fail("e2e_step", 0, rc, &format!("第 {} 次 step", i)));
+            report.add(TestCase::fail(
+                "e2e_step",
+                0,
+                rc,
+                &format!("第 {} 次 step", i),
+            ));
         }
     }
     report.add(TestCase::pass("e2e_step", "3 次全部成功"));
@@ -482,17 +566,30 @@ fn case_08_end_to_end_smoke() {
     if n == 0 {
         report.add(TestCase::pass("e2e_body_count_empty", "0"));
     } else {
-        report.add(TestCase::fail("e2e_body_count_empty", 0, n, "空 runtime 应返 0"));
+        report.add(TestCase::fail(
+            "e2e_body_count_empty",
+            0,
+            n,
+            "空 runtime 应返 0",
+        ));
     }
 
     // get_transform idx=0 越界 (空 runtime)
     const OOB_CODE: i32 = 4;
-    let mut out = GvpeTransform { translation: [0.0; 3], rotation: [0.0; 4] };
+    let mut out = GvpeTransform {
+        translation: [0.0; 3],
+        rotation: [0.0; 4],
+    };
     let rc = gvpe_ffi_body_get_transform(rt.as_raw(), 0, &mut out as *mut _);
     if rc == OOB_CODE {
         report.add(TestCase::pass_error_code("e2e_get_oob_empty", OOB_CODE, rc));
     } else {
-        report.add(TestCase::fail("e2e_get_oob_empty", OOB_CODE, rc, "空 runtime idx=0 应越界"));
+        report.add(TestCase::fail(
+            "e2e_get_oob_empty",
+            OOB_CODE,
+            rc,
+            "空 runtime idx=0 应越界",
+        ));
     }
 
     rt.destroy();
@@ -506,7 +603,10 @@ fn case_08_end_to_end_smoke() {
 #[allow(dead_code)]
 fn _ensure_imports_used() {
     let _ = BodySpec::builder();
-    let _ = InitialTransform { translation: Vec3::new(0.0, 0.0, 0.0), rotation_yaw_pitch_roll: [0.0; 3] };
+    let _ = InitialTransform {
+        translation: Vec3::new(0.0, 0.0, 0.0),
+        rotation_yaw_pitch_roll: [0.0; 3],
+    };
     let _ = PhysicsProfile::default_solid();
     let _ = ShapeDesc::Sphere { radius: 0.5 };
 }

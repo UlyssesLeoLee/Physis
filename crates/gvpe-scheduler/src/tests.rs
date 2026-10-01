@@ -16,7 +16,7 @@ use std::cell::Cell;
 use gvpe_core::IslandHandle;
 
 use crate::job::{JobHandle, JobId, JobKind};
-use crate::pool::{SequentialPool, WorkerPool, WorkerPoolBuilder, max_concurrent_stages};
+use crate::pool::{max_concurrent_stages, SequentialPool, WorkerPool, WorkerPoolBuilder};
 use crate::scheduler::{ScheduleError, Scheduler, SchedulerStats};
 use crate::stage::{Stage, StageKind, StageOutput};
 
@@ -203,14 +203,14 @@ fn scheduler_short_circuits_on_first_failed_stage() {
     )));
 
     let err = sched.run(&fresh_islands(0)).expect_err("must fail");
-    assert_eq!(err, ScheduleError::StageFailed {
-        kind: StageKind::Collision
-    });
-    // 短路断言：仅 Predict + Collision 被调用，Solver / Integrate 未触发。
     assert_eq!(
-        log.take(),
-        vec![StageKind::Predict, StageKind::Collision],
+        err,
+        ScheduleError::StageFailed {
+            kind: StageKind::Collision
+        }
     );
+    // 短路断言：仅 Predict + Collision 被调用，Solver / Integrate 未触发。
+    assert_eq!(log.take(), vec![StageKind::Predict, StageKind::Collision],);
 }
 
 #[test]

@@ -164,14 +164,24 @@ impl StatisticalFixture {
     pub fn fill(&mut self, desc: &mut gvpe_core::RuntimeDescriptor) {
         for _ in 0..self.body_count {
             let r = self.rng.gen_range(self.min_radius..=self.max_radius);
-            let x = self.rng.gen_range(-self.translation_scale..=self.translation_scale);
-            let y = self.rng.gen_range(-self.translation_scale..=self.translation_scale);
-            let z = self.rng.gen_range(-self.translation_scale..=self.translation_scale);
-            let yaw = self.rng.gen_range(-std::f32::consts::PI..=std::f32::consts::PI);
+            let x = self
+                .rng
+                .gen_range(-self.translation_scale..=self.translation_scale);
+            let y = self
+                .rng
+                .gen_range(-self.translation_scale..=self.translation_scale);
+            let z = self
+                .rng
+                .gen_range(-self.translation_scale..=self.translation_scale);
+            let yaw = self
+                .rng
+                .gen_range(-std::f32::consts::PI..=std::f32::consts::PI);
             let pitch = self
                 .rng
                 .gen_range(-std::f32::consts::FRAC_PI_2..=std::f32::consts::FRAC_PI_2);
-            let roll = self.rng.gen_range(-std::f32::consts::PI..=std::f32::consts::PI);
+            let roll = self
+                .rng
+                .gen_range(-std::f32::consts::PI..=std::f32::consts::PI);
             let spec = BodySpec::builder()
                 .shape(ShapeDesc::Sphere { radius: r })
                 .transform(InitialTransform {
@@ -206,7 +216,10 @@ mod tests {
 
     #[test]
     fn deterministic_bodies_count_matches_constant() {
-        assert_eq!(DeterministicFixture::bodies().len() as u32, DeterministicFixture::body_count());
+        assert_eq!(
+            DeterministicFixture::bodies().len() as u32,
+            DeterministicFixture::body_count()
+        );
     }
 
     #[test]

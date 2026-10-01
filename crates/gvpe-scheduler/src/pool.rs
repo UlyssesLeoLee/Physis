@@ -37,9 +37,7 @@ pub struct WorkerPoolBuilder {
 impl WorkerPoolBuilder {
     /// 新建 builder（默认 `worker_count = 1`，即顺序池）。
     pub const fn new() -> Self {
-        Self {
-            desired_workers: 1,
-        }
+        Self { desired_workers: 1 }
     }
 
     /// 设置 worker 数（**MVP 限制**：传入值 > 1 时记入配置但不创建额外线程，

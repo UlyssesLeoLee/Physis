@@ -72,7 +72,7 @@ pub fn tick_sleep(body: &mut RigidBody, cfg: &SleepConfig) -> bool {
                 body.frames_below_threshold = 0;
                 false
             }
-        },
+        }
     }
 }
 

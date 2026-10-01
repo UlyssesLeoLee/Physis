@@ -25,7 +25,10 @@ impl MockRuntime {
     #[must_use]
     pub fn create() -> Self {
         let handle = gvpe_ffi::gvpe_ffi_runtime_create();
-        assert!(!handle.is_null(), "gvpe_ffi_runtime_create() 返 null（OOM 或 panic）");
+        assert!(
+            !handle.is_null(),
+            "gvpe_ffi_runtime_create() 返 null（OOM 或 panic）"
+        );
         Self(handle)
     }
 
@@ -67,7 +70,7 @@ mod tests {
     fn double_drop_is_noop() {
         let rt = MockRuntime::create();
         drop(rt); // 第一次 drop 走析构
-        // 第二次无意义 —— rt 已 drop,无法再次访问。这里只能验证析构本身不 panic。
+                  // 第二次无意义 —— rt 已 drop,无法再次访问。这里只能验证析构本身不 panic。
     }
 
     #[test]
