@@ -1,0 +1,33 @@
+[package]
+name = "gvpe-island"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "Physis island 检测与管理：union-find 连通分量 + island 统计 + 确定性分裂/合并，喂给 gvpe-scheduler 生成并行执行图（per GVPE-DOC-09 并行设计）"
+
+[lints]
+workspace = true
+
+[lib]
+# 仅 rlib: workspace 内使用 + 未来 benchmark 用;不产出 C 静态库（FFI 由 gvpe-ffi 单独负责）
+crate-type = ["rlib"]
+
+[dependencies]
+gvpe-core = { workspace = true }
+gvpe-math = { workspace = true }
+gvpe-memory = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = []
+deterministic = []  # DEC-006：与 gvpe-core / gvpe-collision 保持同名开关对齐
+
+[dev-dependencies]
+proptest = { workspace = true }
+pretty_assertions = { workspace = true }

@@ -15,6 +15,7 @@ members = [
     # "crates/gvpe-island",
     "crates/gvpe-scheduler",
     # "crates/gvpe-runtime",
+    "crates/gvpe-island",
     "crates/gvpe-ffi",
     "crates/gvpe-mock",
     "crates/gvpe-it",
