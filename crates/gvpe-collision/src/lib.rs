@@ -117,3 +117,5 @@ pub use shape::Shape;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_v010;
