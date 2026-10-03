@@ -51,8 +51,8 @@ use std::ptr;
 
 use gvpe_core::CoreError;
 use gvpe_ffi::{
-    gvpe_ffi_body_count, gvpe_ffi_body_get_transform, gvpe_ffi_collision_query,
-    gvpe_ffi_body_set_transform, gvpe_ffi_runtime_create, gvpe_ffi_runtime_destroy, gvpe_ffi_step,
+    gvpe_ffi_body_count, gvpe_ffi_body_get_transform, gvpe_ffi_body_set_transform,
+    gvpe_ffi_collision_query, gvpe_ffi_runtime_create, gvpe_ffi_runtime_destroy, gvpe_ffi_step,
     gvpe_ffi_step_advanced, FfiError, GvpeCollisionResult, GvpeQuery, GvpeStepParams,
     GvpeTransform, GVPE_STEP_FLAG_APPLY_GRAVITY,
 };
@@ -60,6 +60,27 @@ use gvpe_ffi::{
 // ============================================================================
 // API 行为测试（与原 lib.rs::tests 同步）
 // ============================================================================
+
+/// 浮点数组比较容差（`f32` 有效位约 7 位,取 1e-6 覆盖舍入误差）。
+const F32_EPS: f32 = 1e-6;
+
+/// 逐分量容差比较两组 `f32`（`clippy::float_cmp` 不允许裸 `==` / `assert_eq!`）。
+///
+/// `Pod` round-trip 后按 [`F32_EPS`] 判定各分量等价;超差时打印分量下标
+/// 与两侧取值,便于定位是哪个分量漂移。
+fn assert_f32_slice_close(actual: &[f32], expected: &[f32], context: &str) {
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{context}: 浮点数组长度应一致, actual = {actual:?}, expected = {expected:?}"
+    );
+    for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
+        assert!(
+            (a - e).abs() <= F32_EPS,
+            "{context}: 第 {i} 个分量不匹配, actual = {a}, expected = {e}, eps = {F32_EPS}"
+        );
+    }
+}
 
 #[test]
 fn create_destroy_no_panic() {
@@ -225,9 +246,9 @@ fn abi_snapshot_gvpe_transform_offsets() {
         translation: [1.0, 2.0, 3.0],
         rotation: [0.5, 0.0, 0.0, 0.866_025_4],
     };
-    let base = &sample as *const GvpeTransform as *const u8;
-    let t_ptr = &sample.translation as *const [f32; 3] as *const u8;
-    let r_ptr = &sample.rotation as *const [f32; 4] as *const u8;
+    let base = std::ptr::addr_of!(sample).cast::<u8>();
+    let t_ptr = std::ptr::addr_of!(sample.translation).cast::<u8>();
+    let r_ptr = std::ptr::addr_of!(sample.rotation).cast::<u8>();
     let t_offset = unsafe { t_ptr.offset_from(base) } as usize;
     let r_offset = unsafe { r_ptr.offset_from(base) } as usize;
     assert_eq!(t_offset, 0, "translation 偏移应为 0, got {t_offset}");
@@ -269,8 +290,16 @@ fn abi_snapshot_f32_pod_compat() {
     };
     let bytes = bytemuck::bytes_of(&t);
     let back: &GvpeTransform = bytemuck::from_bytes(bytes);
-    assert_eq!(back.translation, [0.1, 0.2, 0.3]);
-    assert_eq!(back.rotation, [0.0, 0.0, 0.0, 1.0]);
+    assert_f32_slice_close(
+        &back.translation,
+        &[0.1, 0.2, 0.3],
+        "Pod round-trip 后 translation 应逐分量还原",
+    );
+    assert_f32_slice_close(
+        &back.rotation,
+        &[0.0, 0.0, 0.0, 1.0],
+        "Pod round-trip 后 rotation 应逐分量还原",
+    );
 }
 
 // ============================================================================
@@ -369,10 +398,10 @@ fn abi_snapshot_gvpe_query_layout() {
         body_a: 0xAABB_CCDD,
         body_b: 0x1122_3344,
     };
-    let base = &q as *const GvpeQuery as *const u8;
-    let a_ptr = &q.body_a as *const u32 as *const u8;
-    let b_ptr = &q.body_b as *const u32 as *const u8;
-    // SAFETY: a_ptr / b_ptr 均由同一次&q 借用派生,减 base 的偏移在同一分配内。
+    let base = std::ptr::addr_of!(q).cast::<u8>();
+    let a_ptr = std::ptr::addr_of!(q.body_a).cast::<u8>();
+    let b_ptr = std::ptr::addr_of!(q.body_b).cast::<u8>();
+    // SAFETY: a_ptr / b_ptr 均指向 `q` 的字段（`addr_of!` 不产生借用）,与 base 同属一次分配。
     let a_off = unsafe { a_ptr.offset_from(base) } as usize;
     // SAFETY: 同上。
     let b_off = unsafe { b_ptr.offset_from(base) } as usize;
@@ -393,7 +422,11 @@ fn abi_snapshot_gvpe_collision_result_layout() {
         24,
         "GvpeCollisionResult = 4+4+12+4 = 24 字节"
     );
-    assert_eq!(align_of::<GvpeCollisionResult>(), 4, "全 f32 / i32 字段 → 4 字节对齐");
+    assert_eq!(
+        align_of::<GvpeCollisionResult>(),
+        4,
+        "全 f32 / i32 字段 → 4 字节对齐"
+    );
 
     let r = GvpeCollisionResult {
         intersecting: 1,
@@ -401,15 +434,27 @@ fn abi_snapshot_gvpe_collision_result_layout() {
         normal: [0.0, 1.0, 0.0],
         penetration: 0.5,
     };
-    let base = &r as *const GvpeCollisionResult as *const u8;
-    // SAFETY: 各字段指针均由同一次 &r 借用派生,偏移在同一分配内计算。
-    let i_off = unsafe { (&r.intersecting as *const i32 as *const u8).offset_from(base) } as usize;
+    let base = std::ptr::addr_of!(r).cast::<u8>();
+    // SAFETY: 各字段指针均由 `addr_of!` 指向 `r` 的字段,与 base 同属一次分配。
+    let i_off = unsafe {
+        std::ptr::addr_of!(r.intersecting)
+            .cast::<u8>()
+            .offset_from(base)
+    } as usize;
     // SAFETY: 同上。
-    let d_off = unsafe { (&r.distance as *const f32 as *const u8).offset_from(base) } as usize;
+    let d_off = unsafe {
+        std::ptr::addr_of!(r.distance)
+            .cast::<u8>()
+            .offset_from(base)
+    } as usize;
     // SAFETY: 同上。
-    let n_off = unsafe { (&r.normal as *const [f32; 3] as *const u8).offset_from(base) } as usize;
+    let n_off = unsafe { std::ptr::addr_of!(r.normal).cast::<u8>().offset_from(base) } as usize;
     // SAFETY: 同上。
-    let p_off = unsafe { (&r.penetration as *const f32 as *const u8).offset_from(base) } as usize;
+    let p_off = unsafe {
+        std::ptr::addr_of!(r.penetration)
+            .cast::<u8>()
+            .offset_from(base)
+    } as usize;
     assert_eq!(i_off, 0, "intersecting 偏移应为 0");
     assert_eq!(d_off, 4, "distance 偏移应为 4");
     assert_eq!(n_off, 8, "normal 偏移应为 8");
@@ -428,7 +473,11 @@ fn abi_snapshot_gvpe_collision_result_layout() {
 #[test]
 fn abi_snapshot_gvpe_step_params_layout() {
     use std::mem::{align_of, size_of};
-    assert_eq!(size_of::<GvpeStepParams>(), 12, "GvpeStepParams = 4+4+4 = 12 字节");
+    assert_eq!(
+        size_of::<GvpeStepParams>(),
+        12,
+        "GvpeStepParams = 4+4+4 = 12 字节"
+    );
     assert_eq!(align_of::<GvpeStepParams>(), 4);
 
     let p = GvpeStepParams {
@@ -436,13 +485,17 @@ fn abi_snapshot_gvpe_step_params_layout() {
         substeps: 4,
         flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
     };
-    let base = &p as *const GvpeStepParams as *const u8;
-    // SAFETY: 字段指针均由同一次 &p 借用派生。
-    let dt_off = unsafe { (&p.dt as *const f32 as *const u8).offset_from(base) } as usize;
+    let base = std::ptr::addr_of!(p).cast::<u8>();
+    // SAFETY: 字段指针均由 `addr_of!` 指向 `p` 的字段,与 base 同属一次分配。
+    let dt_off = unsafe { std::ptr::addr_of!(p.dt).cast::<u8>().offset_from(base) } as usize;
     // SAFETY: 同上。
-    let s_off = unsafe { (&p.substeps as *const u32 as *const u8).offset_from(base) } as usize;
+    let s_off = unsafe {
+        std::ptr::addr_of!(p.substeps)
+            .cast::<u8>()
+            .offset_from(base)
+    } as usize;
     // SAFETY: 同上。
-    let f_off = unsafe { (&p.flags as *const u32 as *const u8).offset_from(base) } as usize;
+    let f_off = unsafe { std::ptr::addr_of!(p.flags).cast::<u8>().offset_from(base) } as usize;
     assert_eq!(dt_off, 0, "dt 偏移应为 0");
     assert_eq!(s_off, 4, "substeps 偏移应为 4");
     assert_eq!(f_off, 8, "flags 偏移应为 8");
@@ -531,7 +584,7 @@ fn body_set_transform_null_handle_error() {
         translation: [0.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0],
     };
-    let rc = gvpe_ffi_body_set_transform(ptr::null_mut(), 0, &t as *const _);
+    let rc = gvpe_ffi_body_set_transform(ptr::null_mut(), 0, std::ptr::addr_of!(t));
     assert_eq!(rc, FfiError::NullHandle.code());
 }
 
@@ -550,7 +603,7 @@ fn body_set_transform_out_of_bounds() {
         translation: [9.0, 9.0, 9.0],
         rotation: [0.0, 0.0, 0.0, 1.0],
     };
-    let rc = gvpe_ffi_body_set_transform(handle, 1, &t as *const _);
+    let rc = gvpe_ffi_body_set_transform(handle, 1, std::ptr::addr_of!(t));
     assert_eq!(
         rc,
         FfiError::BodyOutOfBounds { idx: 1, count: 1 }.code(),
@@ -562,7 +615,10 @@ fn body_set_transform_out_of_bounds() {
 #[test]
 fn collision_query_null_args() {
     let handle = runtime_with_spheres(2);
-    let q = GvpeQuery { body_a: 0, body_b: 1 };
+    let q = GvpeQuery {
+        body_a: 0,
+        body_b: 1,
+    };
     let mut out = GvpeCollisionResult {
         intersecting: -1,
         distance: -1.0,
@@ -571,17 +627,21 @@ fn collision_query_null_args() {
     };
     // null handle
     assert_eq!(
-        gvpe_ffi_collision_query(ptr::null_mut(), &q as *const _, &mut out as *mut _),
+        gvpe_ffi_collision_query(
+            ptr::null_mut(),
+            std::ptr::addr_of!(q),
+            std::ptr::addr_of_mut!(out)
+        ),
         FfiError::NullHandle.code()
     );
     // null query
     assert_eq!(
-        gvpe_ffi_collision_query(handle, ptr::null(), &mut out as *mut _),
+        gvpe_ffi_collision_query(handle, ptr::null(), std::ptr::addr_of_mut!(out)),
         FfiError::NullHandle.code()
     );
     // null out
     assert_eq!(
-        gvpe_ffi_collision_query(handle, &q as *const _, ptr::null_mut()),
+        gvpe_ffi_collision_query(handle, std::ptr::addr_of!(q), ptr::null_mut()),
         FfiError::NullHandle.code()
     );
     gvpe_ffi_runtime_destroy(handle);
@@ -600,11 +660,8 @@ fn collision_query_out_of_bounds() {
         body_a: 0,
         body_b: 99,
     };
-    let rc = gvpe_ffi_collision_query(handle, &bad as *const _, &mut out as *mut _);
-    assert_eq!(
-        rc,
-        FfiError::BodyOutOfBounds { idx: 99, count: 2 }.code()
-    );
+    let rc = gvpe_ffi_collision_query(handle, std::ptr::addr_of!(bad), std::ptr::addr_of_mut!(out));
+    assert_eq!(rc, FfiError::BodyOutOfBounds { idx: 99, count: 2 }.code());
     // 失败时不得触碰 out。
     assert_eq!(out.intersecting, -1, "越界时 out 不应被改写");
     gvpe_ffi_runtime_destroy(handle);
@@ -631,14 +688,17 @@ fn collision_query_plane_shape_unsupported() {
         desc.add_body(spec);
     }
     let handle = gvpe_ffi::GvpeRuntime::with_descriptor(desc);
-    let q = GvpeQuery { body_a: 0, body_b: 1 };
+    let q = GvpeQuery {
+        body_a: 0,
+        body_b: 1,
+    };
     let mut out = GvpeCollisionResult {
         intersecting: -1,
         distance: -1.0,
         normal: [0.0; 3],
         penetration: -1.0,
     };
-    let rc = gvpe_ffi_collision_query(handle, &q as *const _, &mut out as *mut _);
+    let rc = gvpe_ffi_collision_query(handle, std::ptr::addr_of!(q), std::ptr::addr_of_mut!(out));
     assert_eq!(
         rc,
         FfiError::ShapeUnsupported.code(),
@@ -656,7 +716,7 @@ fn step_advanced_null_args() {
     };
     // null handle
     assert_eq!(
-        gvpe_ffi_step_advanced(ptr::null_mut(), &p as *const _),
+        gvpe_ffi_step_advanced(ptr::null_mut(), std::ptr::addr_of!(p)),
         FfiError::NullHandle.code()
     );
     // null params
@@ -676,8 +736,15 @@ fn step_advanced_zero_substeps() {
         substeps: 0,
         flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
     };
-    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
-    assert_eq!(rc, FfiError::InvalidArgument { field: "substeps", value: 0.0 }.code());
+    let rc = gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p));
+    assert_eq!(
+        rc,
+        FfiError::InvalidArgument {
+            field: "substeps",
+            value: 0.0
+        }
+        .code()
+    );
     gvpe_ffi_runtime_destroy(handle);
 }
 
@@ -689,8 +756,15 @@ fn step_advanced_nan_dt() {
         substeps: 1,
         flags: 0,
     };
-    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
-    assert_eq!(rc, FfiError::InvalidArgument { field: "dt", value: f32::NAN }.code());
+    let rc = gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p));
+    assert_eq!(
+        rc,
+        FfiError::InvalidArgument {
+            field: "dt",
+            value: f32::NAN
+        }
+        .code()
+    );
     gvpe_ffi_runtime_destroy(handle);
 }
 
@@ -702,7 +776,7 @@ fn step_advanced_infinite_dt() {
         substeps: 1,
         flags: 0,
     };
-    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
+    let rc = gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p));
     assert_eq!(
         rc,
         FfiError::InvalidArgument {
@@ -722,7 +796,7 @@ fn step_advanced_negative_dt() {
         substeps: 2,
         flags: 0,
     };
-    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
+    let rc = gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p));
     assert_eq!(
         rc,
         FfiError::InvalidArgument {
@@ -743,7 +817,7 @@ fn step_advanced_empty_runtime_ok() {
         substeps: 8,
         flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
     };
-    assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+    assert_eq!(gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)), 0);
     assert_eq!(gvpe_ffi_body_count(handle), 0);
     gvpe_ffi_runtime_destroy(handle);
 }

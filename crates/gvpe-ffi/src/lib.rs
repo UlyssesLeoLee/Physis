@@ -294,7 +294,7 @@ impl BodyState {
             self.linear_velocity = self.linear_velocity + gravity * dt;
         }
         if apply_damping && self.damping_linear > 0.0 {
-            let k = 1.0 / (1.0 + self.damping_linear * dt);
+            let k = 1.0 / self.damping_linear.mul_add(dt, 1.0);
             self.linear_velocity = self.linear_velocity * k;
         }
         // 再用更新后的速度推进位置。
@@ -310,10 +310,10 @@ impl BodyState {
             let dq = omega.mul(self.rotation);
             let s = 0.5 * dt;
             let next = Quat::new(
-                self.rotation.x + dq.x * s,
-                self.rotation.y + dq.y * s,
-                self.rotation.z + dq.z * s,
-                self.rotation.w + dq.w * s,
+                dq.x.mul_add(s, self.rotation.x),
+                dq.y.mul_add(s, self.rotation.y),
+                dq.z.mul_add(s, self.rotation.z),
+                dq.w.mul_add(s, self.rotation.w),
             );
             self.rotation = next.normalize();
         }
@@ -422,10 +422,12 @@ impl RuntimeInner {
             generation: 0,
         };
         let count = u32::try_from(self.bodies.active_count()).unwrap_or(u32::MAX);
-        self.bodies.get(handle).map_err(|_| FfiError::BodyOutOfBounds {
-            idx: body_idx,
-            count,
-        })
+        self.bodies
+            .get(handle)
+            .map_err(|_| FfiError::BodyOutOfBounds {
+                idx: body_idx,
+                count,
+            })
     }
 
     /// 取 body 状态可变借用。
@@ -436,10 +438,12 @@ impl RuntimeInner {
             generation: 0,
         };
         let count = u32::try_from(self.bodies.active_count()).unwrap_or(u32::MAX);
-        self.bodies.get_mut(handle).map_err(|_| FfiError::BodyOutOfBounds {
-            idx: body_idx,
-            count,
-        })
+        self.bodies
+            .get_mut(handle)
+            .map_err(|_| FfiError::BodyOutOfBounds {
+                idx: body_idx,
+                count,
+            })
     }
 
     /// 用重力推进全部 body 一个时间步（T11 核心;`dt == 0` 为 no-op）。
@@ -480,25 +484,6 @@ impl GvpeRuntime {
 }
 
 // ============================================================================
-// FFI 数据结构
-// ============================================================================
-
-/// 跨 FFI 边界的 transform 描述（translation + rotation）。
-///
-/// C 端定义:
-/// ```c
-/// typedef struct {
-///     float translation[3];
-///     float rotation[4];  // quaternion (x, y, z, w)
-/// } GvpeTransform;
-/// ```
-///
-/// 字段顺序与 [`gvpe_math::Transform`] 一致（translation 在前,rotation 在后）,
-/// 但 v0.9 skeleton 单独定义 FFI struct 而非直接 re-export `Transform`:
-/// - `Transform` 16 字节对齐（`Quat` 对齐）会增加 C 端 padding 复杂度;
-/// - FFI struct 显式 `align(4)` 与 C 端 `float[3]` / `float[4]` 数组布局一致。
-
-// ============================================================================
 // mock feature hooks -- only visible to mock crates, not in production builds
 // ============================================================================
 
@@ -534,13 +519,13 @@ pub unsafe extern "C" fn gvpe_ffi_mock_mark_destroyed(handle: *mut GvpeRuntime) 
 #[cfg(feature = "mock")]
 #[doc(hidden)]
 #[no_mangle]
-pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntime, _code: i32) {
+pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntime, code: i32) {
     if handle.is_null() {
         return;
     }
     let runtime = unsafe { &mut *handle };
     let inner = unsafe { &mut *runtime.0 };
-    inner.mock_inject_core_error = Some(_code);
+    inner.mock_inject_core_error = Some(code);
 }
 
 #[cfg(feature = "mock")]
@@ -566,6 +551,10 @@ pub unsafe extern "C" fn gvpe_ffi_mock_strict_empty_once(handle: *mut GvpeRuntim
     let inner = unsafe { &mut *runtime.0 };
     inner.mock_strict_empty_once = true;
 }
+
+// ============================================================================
+// FFI 数据结构
+// ============================================================================
 
 /// 跨 FFI 边界的 transform 描述（translation + rotation）。
 ///
@@ -606,7 +595,7 @@ pub struct GvpeTransform {
 ///
 /// 布局:`2 × u32` = 8 字节,4 字节对齐,无 padding。
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct GvpeQuery {
     /// 查询体 A 的 FFI body 索引（`0 <= idx < body_count`）。
     pub body_a: u32,
@@ -1025,7 +1014,7 @@ pub extern "C" fn gvpe_ffi_collision_query(
 /// 把 body state 的位姿 + 形状转成窄相位用的 [`CollisionShape`]。
 ///
 /// [`ShapeDesc::Plane`] 非闭合体,GJK / EPA 不适用 → [`FfiError::ShapeUnsupported`]。
-fn body_to_collision_shape(state: &BodyState) -> Result<CollisionShape, FfiError> {
+const fn body_to_collision_shape(state: &BodyState) -> Result<CollisionShape, FfiError> {
     match state.shape {
         ShapeDesc::Sphere { radius } => Ok(CollisionShape::Sphere {
             center: state.position,
@@ -1093,7 +1082,10 @@ pub extern "C" fn gvpe_ffi_step_advanced(
             });
         }
         if p.dt.is_nan() {
-            return Err(FfiError::InvalidArgument { field: "dt", value: p.dt });
+            return Err(FfiError::InvalidArgument {
+                field: "dt",
+                value: p.dt,
+            });
         }
         if p.dt.is_infinite() {
             return Err(FfiError::InvalidArgument {
@@ -1102,7 +1094,10 @@ pub extern "C" fn gvpe_ffi_step_advanced(
             });
         }
         if p.dt < 0.0 {
-            return Err(FfiError::InvalidArgument { field: "dt", value: p.dt });
+            return Err(FfiError::InvalidArgument {
+                field: "dt",
+                value: p.dt,
+            });
         }
 
         let substeps = p.substeps;
@@ -1136,6 +1131,27 @@ mod tests {
     use super::*;
     use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, ShapeDesc};
     use gvpe_math::{Quat, Vec3};
+
+    /// 浮点数组比较容差（`f32` 有效位约 7 位,取 1e-6 覆盖积分舍入误差）。
+    const F32_EPS: f32 = 1e-6;
+
+    /// 逐分量容差比较两组 `f32`（`clippy::float_cmp` 不允许裸 `==` / `assert_eq!`）。
+    ///
+    /// FFI 边界上的 `f32` 经 [`GvpeTransform`] 原样搬运,等价性按 [`F32_EPS`]
+    /// 判定;超差时打印分量下标与两侧取值,便于定位是哪个分量漂移。
+    fn assert_f32_slice_close(actual: &[f32], expected: &[f32], context: &str) {
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "{context}: 浮点数组长度应一致, actual = {actual:?}, expected = {expected:?}"
+        );
+        for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                (a - e).abs() <= F32_EPS,
+                "{context}: 第 {i} 个分量不匹配, actual = {a}, expected = {e}, eps = {F32_EPS}"
+            );
+        }
+    }
 
     /// 构造一个测试用 body spec（位置 (1,2,3), 零旋转）。
     fn make_test_body() -> BodySpec {
@@ -1314,7 +1330,11 @@ mod tests {
         let before = read_transform(handle, 0);
         assert_eq!(gvpe_ffi_step(handle, 0.0), 0);
         let after = read_transform(handle, 0);
-        assert_eq!(before.translation, after.translation);
+        assert_f32_slice_close(
+            &after.translation,
+            &before.translation,
+            "dt = 0 的 step 应为 no-op",
+        );
         gvpe_ffi_runtime_destroy(handle);
     }
 
@@ -1331,7 +1351,7 @@ mod tests {
         let v1 = -9.81 * dt;
         let v2 = 2.0 * -9.81 * dt;
         // x2 = x0 + (v1+v2) * dt；`make_test_body()` 的初始 y 是 2.0。
-        let expected_y = 2.0 + (v1 + v2) * dt;
+        let expected_y = (v1 + v2).mul_add(dt, 2.0);
         assert!(
             (after2.translation[1] - expected_y).abs() < 1e-5,
             "两步后 y 应为 {expected_y}, 实际 {}",
@@ -1378,9 +1398,16 @@ mod tests {
             translation: [7.0, -8.0, 9.0],
             rotation: [0.0, 0.0, 0.0, 1.0],
         };
-        assert_eq!(gvpe_ffi_body_set_transform(handle, 0, &t as *const _), 0);
+        assert_eq!(
+            gvpe_ffi_body_set_transform(handle, 0, std::ptr::addr_of!(t)),
+            0
+        );
         let out = read_transform(handle, 0);
-        assert_eq!(out.translation, [7.0, -8.0, 9.0]);
+        assert_f32_slice_close(
+            &out.translation,
+            &[7.0, -8.0, 9.0],
+            "teleport 写入的 translation 应原样读回",
+        );
         gvpe_ffi_runtime_destroy(handle);
     }
 
@@ -1392,7 +1419,10 @@ mod tests {
             translation: [0.0, 0.0, 0.0],
             rotation: [0.0, 0.0, 0.0, 1.0],
         };
-        assert_eq!(gvpe_ffi_body_set_transform(handle, 0, &t as *const _), 0);
+        assert_eq!(
+            gvpe_ffi_body_set_transform(handle, 0, std::ptr::addr_of!(t)),
+            0
+        );
         assert_eq!(gvpe_ffi_step(handle, 1.0 / 60.0), 0);
         let out = read_transform(handle, 0);
         let expected_y = (-9.81 * (1.0 / 60.0)) * (1.0 / 60.0);
@@ -1412,7 +1442,10 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0, 0.0, 0.0, 5.0], // 长度 5 → 归一化为 identity
         };
-        assert_eq!(gvpe_ffi_body_set_transform(handle, 0, &t as *const _), 0);
+        assert_eq!(
+            gvpe_ffi_body_set_transform(handle, 0, std::ptr::addr_of!(t)),
+            0
+        );
         let out = read_transform(handle, 0);
         assert!((out.rotation[3] - 1.0).abs() < 1e-6, "应归一化为 identity");
         gvpe_ffi_runtime_destroy(handle);
@@ -1426,7 +1459,10 @@ mod tests {
             translation: [1.0, 1.0, 1.0],
             rotation: [0.0; 4],
         };
-        assert_eq!(gvpe_ffi_body_set_transform(handle, 0, &t as *const _), 0);
+        assert_eq!(
+            gvpe_ffi_body_set_transform(handle, 0, std::ptr::addr_of!(t)),
+            0
+        );
         let out = read_transform(handle, 0);
         for c in out.rotation {
             assert!(c.is_finite(), "零四元数不应产出 NaN/Inf");
@@ -1450,7 +1486,10 @@ mod tests {
             translation: [0.0, 100.0, 0.0],
             rotation: [0.0, 0.0, 0.0, 1.0],
         };
-        assert_eq!(gvpe_ffi_body_set_transform(handle, 0, &t as *const _), 0);
+        assert_eq!(
+            gvpe_ffi_body_set_transform(handle, 0, std::ptr::addr_of!(t)),
+            0
+        );
         // 再走一步。
         assert_eq!(gvpe_ffi_step(handle, dt), 0);
         let b0 = read_transform(handle, 0);
@@ -1499,14 +1538,18 @@ mod tests {
     fn collision_query_separated_spheres() {
         // 两球心距 10,半径各 0.5 → 表面间距 9.0,分离。
         let handle = runtime_with_two_spheres();
-        let q = GvpeQuery { body_a: 0, body_b: 1 };
+        let q = GvpeQuery {
+            body_a: 0,
+            body_b: 1,
+        };
         let mut out = GvpeCollisionResult {
             intersecting: -1,
             distance: -1.0,
             normal: [0.0; 3],
             penetration: -1.0,
         };
-        let rc = gvpe_ffi_collision_query(handle, &q as *const _, &mut out as *mut _);
+        let rc =
+            gvpe_ffi_collision_query(handle, std::ptr::addr_of!(q), std::ptr::addr_of_mut!(out));
         assert_eq!(rc, 0);
         assert_eq!(out.intersecting, 0, "相距 10 的两球应分离");
         assert!(
@@ -1516,7 +1559,11 @@ mod tests {
         );
         // 法向沿 +X(单位向量)。
         assert!((out.normal[0].abs() - 1.0).abs() < 1e-3);
-        assert_eq!(out.penetration, 0.0);
+        assert!(
+            out.penetration.abs() <= F32_EPS,
+            "分离时 penetration 应为 0, 实际 {}",
+            out.penetration
+        );
         gvpe_ffi_runtime_destroy(handle);
     }
 
@@ -1528,15 +1575,22 @@ mod tests {
             translation: [0.5, 0.0, 0.0],
             rotation: [0.0, 0.0, 0.0, 1.0],
         };
-        assert_eq!(gvpe_ffi_body_set_transform(handle, 1, &t as *const _), 0);
-        let q = GvpeQuery { body_a: 0, body_b: 1 };
+        assert_eq!(
+            gvpe_ffi_body_set_transform(handle, 1, std::ptr::addr_of!(t)),
+            0
+        );
+        let q = GvpeQuery {
+            body_a: 0,
+            body_b: 1,
+        };
         let mut out = GvpeCollisionResult {
             intersecting: -1,
             distance: -1.0,
             normal: [0.0; 3],
             penetration: -1.0,
         };
-        let rc = gvpe_ffi_collision_query(handle, &q as *const _, &mut out as *mut _);
+        let rc =
+            gvpe_ffi_collision_query(handle, std::ptr::addr_of!(q), std::ptr::addr_of_mut!(out));
         assert_eq!(rc, 0);
         assert_eq!(out.intersecting, 1, "重叠的两球应相交");
         assert!(
@@ -1552,7 +1606,10 @@ mod tests {
         // query 是只读入口,但应反映 step 之后的当前位姿:
         // 两球初始相距 1.0(表面间距 0)→ 相交;step 后同时下落,仍相交。
         let handle = runtime_with_two_spheres();
-        let q = GvpeQuery { body_a: 0, body_b: 1 };
+        let q = GvpeQuery {
+            body_a: 0,
+            body_b: 1,
+        };
         let mut out = GvpeCollisionResult {
             intersecting: -1,
             distance: -1.0,
@@ -1560,7 +1617,8 @@ mod tests {
             penetration: -1.0,
         };
         assert_eq!(gvpe_ffi_step(handle, 1.0 / 60.0), 0);
-        let rc = gvpe_ffi_collision_query(handle, &q as *const _, &mut out as *mut _);
+        let rc =
+            gvpe_ffi_collision_query(handle, std::ptr::addr_of!(q), std::ptr::addr_of_mut!(out));
         assert_eq!(rc, 0, "step 后 query 仍应成功");
         assert!(
             out.intersecting == 0 || out.intersecting == 1,
@@ -1583,7 +1641,8 @@ mod tests {
             normal: [0.0; 3],
             penetration: -1.0,
         };
-        let rc = gvpe_ffi_collision_query(handle, &q as *const _, &mut out as *mut _);
+        let rc =
+            gvpe_ffi_collision_query(handle, std::ptr::addr_of!(q), std::ptr::addr_of_mut!(out));
         assert_eq!(rc, 0, "自查询不应报错");
         gvpe_ffi_runtime_destroy(handle);
     }
@@ -1602,9 +1661,9 @@ mod tests {
             substeps: 1,
             flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
         };
-        assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+        assert_eq!(gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)), 0);
         let out = read_transform(handle, 0);
-        let expected_y = 2.0 + (-9.81 * dt) * dt;
+        let expected_y = (-9.81 * dt).mul_add(dt, 2.0);
         assert!(
             (out.translation[1] - expected_y).abs() < 1e-5,
             "substeps=1 应等价于单步, 实际 y = {}",
@@ -1624,11 +1683,11 @@ mod tests {
             substeps: 4,
             flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
         };
-        assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+        assert_eq!(gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)), 0);
         let out = read_transform(handle, 0);
         assert!(out.translation[1] < 3.0, "应下落");
         // 半隐式 4 子步的位移应大于单步(重力累积更充分)。
-        let single = 3.0 + (-9.81 * dt) * dt;
+        let single = (-9.81 * dt).mul_add(dt, 3.0);
         assert!(
             out.translation[1] < single,
             "4 子步位移应 >= 单步(更精确), 实际 {} vs {single}",
@@ -1647,9 +1706,9 @@ mod tests {
             substeps: 2,
             flags: 0,
         };
-        assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+        assert_eq!(gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)), 0);
         let after = read_transform(handle, 0);
-        assert_eq!(before.translation, after.translation, "无重力时不应移动");
+        assert_f32_slice_close(&after.translation, &before.translation, "无重力时不应移动");
         gvpe_ffi_runtime_destroy(handle);
     }
 
@@ -1663,7 +1722,7 @@ mod tests {
             substeps: 1,
             flags: GVPE_STEP_FLAG_APPLY_DAMPING,
         };
-        assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+        assert_eq!(gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)), 0);
         // 位置应仍在下落(阻尼只衰减速度,不清零)。
         let out = read_transform(handle, 0);
         assert!(out.translation[1] < 3.0);
@@ -1680,7 +1739,7 @@ mod tests {
             flags: 0xFFFF_FFFC, // 除已定义位外全开
         };
         assert_eq!(
-            gvpe_ffi_step_advanced(handle, &p as *const _),
+            gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)),
             0,
             "未知 flag 位应被忽略"
         );
@@ -1696,9 +1755,13 @@ mod tests {
             substeps: 4,
             flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
         };
-        assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+        assert_eq!(gvpe_ffi_step_advanced(handle, std::ptr::addr_of!(p)), 0);
         let after = read_transform(handle, 0);
-        assert_eq!(before.translation, after.translation);
+        assert_f32_slice_close(
+            &after.translation,
+            &before.translation,
+            "dt = 0 的 step_advanced 应为 no-op",
+        );
         gvpe_ffi_runtime_destroy(handle);
     }
 
@@ -1714,7 +1777,10 @@ mod tests {
         assert_eq!(state.angular_velocity, Vec3::ZERO);
         assert!(!state.is_static);
         assert!(state.is_dynamic());
-        assert!((state.inv_mass - 1.0).abs() < 1e-6, "default_solid mass = 1.0");
+        assert!(
+            (state.inv_mass - 1.0).abs() < 1e-6,
+            "default_solid mass = 1.0"
+        );
     }
 
     #[test]
@@ -1731,8 +1797,17 @@ mod tests {
             .expect("static spec 应构造成功");
         let state = BodyState::from_spec(&spec);
         assert!(!state.is_dynamic());
-        assert_eq!(state.inv_mass, 0.0);
-        assert_eq!(state.damping_linear, spec.profile.damping_linear);
+        assert!(
+            state.inv_mass.abs() <= F32_EPS,
+            "static body 的 inv_mass 应为 0, 实际 {}",
+            state.inv_mass
+        );
+        assert!(
+            (state.damping_linear - spec.profile.damping_linear).abs() <= F32_EPS,
+            "damping_linear 应从 profile 原样拷入, 实际 {} vs {}",
+            state.damping_linear,
+            spec.profile.damping_linear
+        );
     }
 
     #[test]
