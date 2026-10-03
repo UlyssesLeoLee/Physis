@@ -143,10 +143,21 @@ jobs:
         run: |
           mkdir -p artifacts
           cargo tree --workspace --no-dedupe --format "{p} {f}" > artifacts/cargo-tree.txt
-          if cargo tree --workspace | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
-            echo "::error::AC-02 violation"
+          # AC-02:仿真空间 crate 不得依赖 Graph / Vector / Compiler / Inference / 3DGS。
+          #
+          # 这里**不能**用 `cargo tree --workspace` 来做门禁:`--workspace` 会把每个
+          # workspace 成员自身也打印成一行(`gvpe-graph v0.1.0 (...)`),该行必然被
+          # 下面的 grep 命中 → 自 gvpe-graph 加入 workspace 起,这条检查恒为红。
+          # 正确做法是显式列出仿真空间的 crate(排除 graph 自身)再检查其依赖边。
+          if cargo tree \
+             -p gvpe-math -p gvpe-core -p gvpe-memory -p gvpe-shape \
+             -p gvpe-collision -p gvpe-dynamics -p gvpe-solver -p gvpe-scheduler \
+             -p gvpe-ffi -p gvpe-mock -p gvpe-it -p gvpe-island \
+             | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
+            echo "::error::AC-02 violation: 仿真空间 crate 依赖了 Graph/Vector/Compiler/Inference/3DGS"
             exit 1
           fi
+          echo "AC-02 OK"
 
       - name: Upload artifacts
         if: always()
