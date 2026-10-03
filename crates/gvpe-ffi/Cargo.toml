@@ -29,11 +29,14 @@ crate-type = ["staticlib", "rlib"]
 gvpe-core = { workspace = true }
 gvpe-math = { workspace = true }
 gvpe-memory = { workspace = true }
+# v0.10 T14: `gvpe_ffi_collision_query` 接窄相位(GJK + EPA)。
+# 注: gvpe-collision / gvpe-dynamics 未列入根 `[workspace.dependencies]`,
+# 这里用 path 直连（与 workspace member 同源）。
+gvpe-collision = { path = "../gvpe-collision" }
 bytemuck = { workspace = true }
 thiserror = { workspace = true }
-# 注: tracing 是工作空间 dependency 但本 crate 不直接用(v0.9 skeleton 不需要日志，留 v0.10+)
-# gvpe-memory 在 v0.9 skeleton 也不直接使用(无 slab/arena 路径), 仍声明以备 v0.10 扩展,
-# 且不增加二进制体积 (静态链接不引用的代码会被 LTO 消除).
+# 注: tracing 是工作空间 dependency 但本 crate 不直接用(不需要日志),留后续扩展。
+# gvpe-memory 自 v0.10 T10 起真正消费(Slab<BodyState> body state storage)。
 
 # Release profile 覆盖说明:
 # FFI 边界理想配置是 `panic = "abort"`,以防 unwind 跨 C 边界(C 栈展开行为未定义)。
