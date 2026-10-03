@@ -79,7 +79,7 @@ pub struct FreeFallBuilder {
 impl FreeFallBuilder {
     /// 构造 builder:3 个等质量 body、零阻尼、沿 Y 轴等间距、默认重力 `(0, -9.81, 0)`。
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             gravity: Vec3::new(0.0, -9.81, 0.0),
             body_count: 3,
@@ -141,7 +141,7 @@ impl FreeFallBuilder {
         let bodies = (0..self.body_count)
             .map(|i| FreeFallBodySpec {
                 // body 0 在最低处,逐个向上堆叠,便于断言"相对高度差保持不变"。
-                position: Vec3::new(0.0, self.base_height + self.spacing * (i as f32), 0.0),
+                position: Vec3::new(0.0, self.spacing.mul_add(i as f32, self.base_height), 0.0),
                 mass: self.mass,
                 inertia_diag: self.inertia_diag,
             })
@@ -181,7 +181,7 @@ pub struct SpherePairSpec {
 impl SpherePairSpec {
     /// 球 A 半径(供接触点位置反推用)。
     #[must_use]
-    pub fn radius_a(&self) -> f32 {
+    pub const fn radius_a(&self) -> f32 {
         match &self.shape_a {
             Shape::Sphere { radius, .. } => *radius,
             _ => 0.0,
@@ -190,7 +190,7 @@ impl SpherePairSpec {
 
     /// 球 B 半径。
     #[must_use]
-    pub fn radius_b(&self) -> f32 {
+    pub const fn radius_b(&self) -> f32 {
         match &self.shape_b {
             Shape::Sphere { radius, .. } => *radius,
             _ => 0.0,
@@ -210,7 +210,7 @@ pub struct SpherePairBuilder {
 impl SpherePairBuilder {
     /// 构造 builder:两球同半径 1.0,球心沿 +X 相距 1.5(→ 穿透 0.5)。
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             center_a: Vec3::ZERO,
             radius_a: 1.0,
@@ -443,13 +443,13 @@ pub struct PhysicsFixture;
 impl PhysicsFixture {
     /// 自由落体场景 builder。
     #[must_use]
-    pub fn free_fall() -> FreeFallBuilder {
+    pub const fn free_fall() -> FreeFallBuilder {
         FreeFallBuilder::new()
     }
 
     /// 球-球碰撞对 builder。
     #[must_use]
-    pub fn sphere_pair() -> SpherePairBuilder {
+    pub const fn sphere_pair() -> SpherePairBuilder {
         SpherePairBuilder::new()
     }
 

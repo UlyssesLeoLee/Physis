@@ -7,7 +7,7 @@
 //!    验证 3 crate 之间的类型转换 / 字段布局 / 数值精度。
 //! 2. **集成路径端到端**: 走真实公共 API（不走 `gvpe_ffi_runtime_create` + manual descriptor 注入），
 //!    构造 `RuntimeDescriptor` → 透传 FFI → 读回数据,确认跨 crate 边界无信息丢失。
-//! 3. **不变量**: body_count 守恒 / get_transform 返回值与初始 spec 一致 /
+//! 3. **不变量**: `body_count` 守恒 / `get_transform` 返回值与初始 spec 一致 /
 //!    `Quat::from_euler_ypr` 与 FFI 端 `rotation[4]` 字节序一致。
 //!
 //! ## 第 2 阶段: 物理 crate 集成（v0.10 / T7）
@@ -25,6 +25,7 @@
 //!
 //! - `gvpe-mock` 测 **C ABI 表面契约**（错误码矩阵 / 边界输入 / 5 入口行为）。
 //! - `gvpe-it`   测 **crate 间集成正确性**（数据流 / 类型转换 / 不变量）。
+//!
 //! 两者**互补不重叠**。`gvpe-it` 也开启 `gvpe-ffi/mock` feature 以便用 `with_descriptor` 钩子。
 //!
 //! ## 公开 API
