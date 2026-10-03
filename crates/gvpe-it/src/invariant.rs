@@ -3,7 +3,7 @@
 //! ## 设计
 //!
 //! 集成测试中跨 crate 数据流(例如 `Vec3` → `GvpeTransform.translation`)的最常见失败
-//! 模式是**单字段失配**——assert_eq! 出来不知道哪个字段有问题,debug 输出很啰嗦。
+//! 模式是**单字段失配**——`assert_eq!` 出来不知道哪个字段有问题,debug 输出很啰嗦。
 //! 本模块提供:
 //!
 //! - [`InvariantChecker::new`] —— 收集所有断言失败的 builder。
@@ -29,7 +29,7 @@ use gvpe_math::{Quat, Vec3};
 /// 一条不变量失败记录。
 #[derive(Debug, Clone)]
 pub struct InvariantFailure {
-    /// 不变量名(用于定位,例如 "translation_xyz_match")。
+    /// 不变量名(用于定位,例如 `"translation_xyz_match"`)。
     pub name: String,
     /// 期望值(自由格式字符串)。
     pub expected: String,
@@ -50,7 +50,7 @@ enum MonotonicDirection {
 
 impl MonotonicDirection {
     /// 人类可读的方向描述(进失败报告)。
-    fn describe(self) -> &'static str {
+    const fn describe(self) -> &'static str {
         match self {
             Self::NonIncreasing => "monotonic non-increasing",
             Self::NonDecreasing => "monotonic non-decreasing",
@@ -286,28 +286,28 @@ impl InvariantChecker {
 
     /// 断言全部 PASS,失败时输出报告并 panic。
     pub fn assert_all_pass(&self) {
-        if !self.failures.is_empty() {
-            panic!(
-                "不变量检查失败 ({} PASS, {} FAIL):\n{}",
-                self.pass_count,
-                self.failures.len(),
-                self.render(),
-            );
-        }
+        assert!(
+            self.failures.is_empty(),
+            "不变量检查失败 ({} PASS, {} FAIL):\n{}",
+            self.pass_count,
+            self.failures.len(),
+            self.render(),
+        );
     }
 
-    /// 渲染失败报告(给 PowerShell 跑测脚本 / CI 用)。
+    /// 渲染失败报告(给 `PowerShell` 跑测脚本 / CI 用)。
     #[must_use]
     pub fn render(&self) -> String {
+        use std::fmt::Write as _;
+
         let mut out = String::new();
         for f in &self.failures {
-            out.push_str(&format!(
-                "  [{name}] expected={exp} actual={act}{eps}\n",
-                name = f.name,
-                exp = f.expected,
-                act = f.actual,
-                eps = f.epsilon.map_or(String::new(), |e| format!(" (ε={})", e)),
-            ));
+            let eps = f.epsilon.map_or(String::new(), |e| format!(" (ε={e})"));
+            let _ = writeln!(
+                out,
+                "  [{}] expected={} actual={}{}",
+                f.name, f.expected, f.actual, eps
+            );
         }
         out
     }
@@ -325,7 +325,12 @@ impl InvariantChecker {
 
     /// 失败数。
     #[must_use]
-    pub const fn fail_count(&self) -> usize {
+    // 必须是**非** const：`failures` 是 `Vec`，其 `len()` 到 Rust 1.87 才在 const
+    // 上下文可用，高于本仓声明的 MSRV 1.75。写成 `const fn` 会让 crate 在 1.75 上
+    // 直接编译失败（`clippy::incompatible_msrv` 为 deny 级）。`pass_count` 读的是
+    // `usize` 字段，const 安全，故仍保留 `const`。
+    #[allow(clippy::missing_const_for_fn)]
+    pub fn fail_count(&self) -> usize {
         self.failures.len()
     }
 }

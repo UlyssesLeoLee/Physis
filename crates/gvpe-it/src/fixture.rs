@@ -4,7 +4,7 @@
 //!
 //! - 一次构造同时产出 `Vec3` / `Quat` / `BodySpec` / `RuntimeDescriptor` /
 //!   `GvpeTransform` 5 种跨 crate 类型的"金标准值",集成测试逐项断言一致性。
-//! - 用 ChaCha8 固定种子 + 固定数据混合(deterministic + bounded 随机),既保证
+//! - 用 `ChaCha8` 固定种子 + 固定数据混合(deterministic + bounded 随机),既保证
 //!   CI byte-for-byte 复现,又覆盖多种数值尺度(0 / 小数 / 接近 2π 边界)。
 //! - 提供 builder 模式 (`IntegrationFixture::builder()`) 允许测试微调数据。
 
@@ -47,7 +47,7 @@ pub struct IntegrationFixtureBuilder {
 impl IntegrationFixtureBuilder {
     /// 构造 builder,默认 1 body / 位置 (0,0,0) / 零旋转 / 半径 0.5。
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             body_count: 1,
             translation: Vec3::new(0.0, 0.0, 0.0),
@@ -157,7 +157,7 @@ pub struct IntegrationFixture;
 impl IntegrationFixture {
     /// 新建 builder。
     #[must_use]
-    pub fn builder() -> IntegrationFixtureBuilder {
+    pub const fn builder() -> IntegrationFixtureBuilder {
         IntegrationFixtureBuilder::new()
     }
 
@@ -193,7 +193,13 @@ impl IntegrationFixture {
 mod tests {
     use super::*;
 
+    // 默认路径的初值用逐位比较而非容差：`translation` 由 `Vec3::new(0.0, 0.0, 0.0)`
+    // 逐字段复制而来，`rotation` 取 `Quat::from_euler_ypr(0.0, 0.0, 0.0)`，其 sin/cos 在
+    // 角度恰为 0 时给出精确的 0.0 / 1.0 —— 两者都不经过任何产生舍入的运算。断言 203/204
+    // 的目的是守住 FFI 槽位次序（`rotation[3]` 必须是 w、`rotation[0]` 必须是 x）；
+    // 容差化会放过"槽位写错但幅度小于容差"的布局回归，反而削弱判别力。
     #[test]
+    #[allow(clippy::float_cmp)]
     fn builder_default_is_one_body_at_origin() {
         let golden = IntegrationFixture::builder().single_body_golden();
         assert_eq!(golden.translation_math, Vec3::new(0.0, 0.0, 0.0));
@@ -220,12 +226,15 @@ mod tests {
             + (golden.rotation_math.w - expected_quat.w).abs();
         assert!(
             diff < 1e-6,
-            "rotation_math 应与 Quat::from_euler_ypr 一致, diff={}",
-            diff
+            "rotation_math 应与 Quat::from_euler_ypr 一致, diff={diff}"
         );
     }
 
+    // 确定性契约用逐位比较而非容差：两次 `random_50()` 各自跑一遍同种子的 ChaCha8，
+    // 断言的是"同输入 → 同比特流"。任何 1 ULP 的偏差都意味着随机流或派生的字节序变了，
+    // 容差化恰好会把这类回归放过。抖动幅度也无处可查，无实测依据可定容差。
     #[test]
+    #[allow(clippy::float_cmp)]
     fn random_50_is_deterministic() {
         let d1 = IntegrationFixture::random_50();
         let d2 = IntegrationFixture::random_50();

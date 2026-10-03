@@ -1,11 +1,11 @@
-//! 跨 crate 集成测试 (case_it_01 ~ case_it_06)。
+//! 跨 crate 集成测试 (`case_it_01` ~ `case_it_06`)。
 //!
 //! 覆盖（per `docs/IT_TEST_DESIGN.md` §4）:
 //!
 //! 1. **math → core 数据流**: `Vec3` / `Quat` 装进 `BodySpec::initial_transform`。
 //! 2. **core → ffi 数据流**: `RuntimeDescriptor` 灌进 FFI runtime,`get_transform`
 //!    读回 `GvpeTransform`,与金标准值比对。
-//! 3. **ffi 错误码透传**: body_count / get_transform 在跨 crate 调用下错误码契约。
+//! 3. **ffi 错误码透传**: `body_count` / `get_transform` 在跨 crate 调用下错误码契约。
 //! 4. **数值不变量**: 50 body 随机 fixture 全部 translation finite / step 全部成功。
 //! 5. **byte layout**: `GvpeTransform` 与 `gvpe_ffi_body_get_transform` 写入的字节序一致。
 //! 6. **Round-trip 端到端**: descriptor 灌入 → step 推进 → 读回 → 比对金标准。
@@ -54,7 +54,7 @@ fn case_it_01_math_to_core_data_flow() {
     if diff < 1e-6 {
         checker.add_pass(); // 手动 pass(YPR 数组比较无专用 helper)
     } else {
-        eprintln!("YPR 失配: expected=[0.5,0,0] actual={:?}", core_ypr);
+        eprintln!("YPR 失配: expected=[0.5,0,0] actual={core_ypr:?}");
     }
 
     // 验证:用 core 侧读回的 YPR 反解 Quat == math 侧原始 Quat(math → core → math 往返)
@@ -122,7 +122,7 @@ fn case_it_03_ffi_error_codes_through_crate_boundary() {
         if code == 4 {
             checker.add_pass();
         } else {
-            panic!("越界应返 4 (BodyOutOfBounds), 实际={}", code);
+            panic!("越界应返 4 (BodyOutOfBounds), 实际={code}");
         }
     } else {
         panic!("越界 idx 应返 Err, 实际 Ok");
@@ -130,11 +130,7 @@ fn case_it_03_ffi_error_codes_through_crate_boundary() {
 
     // NaN dt → Unknown (7)
     let rc_nan = scenario.step(f32::NAN);
-    if rc_nan == 7 {
-        checker.add_pass();
-    } else {
-        panic!("NaN dt 应返 7 (Unknown), 实际={}", rc_nan);
-    }
+    assert_eq!(rc_nan, 7, "NaN dt 应返 7 (Unknown), 实际={rc_nan}");
 
     scenario.destroy();
     checker.assert_all_pass();
@@ -155,9 +151,7 @@ fn case_it_04_random_50_body_invariants() {
     // 50 次 step 全部成功
     for i in 0..50 {
         let rc = scenario.step(1.0 / 120.0);
-        if rc != 0 {
-            panic!("第 {} 次 step 失败 rc={}", i, rc);
-        }
+        assert_eq!(rc, 0, "第 {i} 次 step 失败 rc={rc}");
     }
     for _ in 0..50 {
         checker.add_pass();
@@ -167,9 +161,9 @@ fn case_it_04_random_50_body_invariants() {
     for i in 0..50_u32 {
         let t = scenario
             .get_transform(i)
-            .unwrap_or_else(|e| panic!("body {} get_transform 失败 rc={}", i, e));
+            .unwrap_or_else(|e| panic!("body {i} get_transform 失败 rc={e}"));
         for c in t.translation.iter().chain(t.rotation.iter()) {
-            assert!(c.is_finite(), "body {} 出现非 finite 值: {:?}", i, t);
+            assert!(c.is_finite(), "body {i} 出现非 finite 值: {t:?}");
         }
     }
     for _ in 0..50 {
@@ -221,13 +215,11 @@ fn case_it_05_byte_layout_consistency() {
     // FFI 端用 `Quat::from_euler_ypr(yaw, pitch, roll)` 派生 rotation,顺序为 (x, y, z, w)
     let expected_quat = Quat::from_euler_ypr(0.5, 0.6, 0.7);
     let expected_rotation = quat_to_ffi_rotation(expected_quat);
-    for i in 0..4 {
+    for (i, &expected) in expected_rotation.iter().enumerate() {
         assert!(
-            (actual.rotation[i] - expected_rotation[i]).abs() < 1e-5,
-            "rotation[{}] 失配: ffi={} expected={}",
-            i,
-            actual.rotation[i],
-            expected_rotation[i]
+            (actual.rotation[i] - expected).abs() < 1e-5,
+            "rotation[{i}] 失配: ffi={} expected={expected}",
+            actual.rotation[i]
         );
     }
     scenario.destroy();
@@ -255,17 +247,12 @@ fn case_it_06_end_to_end_round_trip() {
     for i in 0..5_u32 {
         let actual = scenario
             .get_transform(i)
-            .unwrap_or_else(|e| panic!("body {} get_transform 失败 rc={}", i, e));
+            .unwrap_or_else(|e| panic!("body {i} get_transform 失败 rc={e}"));
         // builder 默认所有 body 初始 translation 均为 (0,0,0)(不按 idx 偏移),
         // 因此 5 个 body 在同样重力下应落到同一 y。断言覆盖:
         // 全部有限 + 下落位移等于解析解 + x/z 不受重力影响。
-        for c in actual.translation.iter() {
-            assert!(
-                c.is_finite(),
-                "body {} translation 非 finite: {:?}",
-                i,
-                actual
-            );
+        for c in &actual.translation {
+            assert!(c.is_finite(), "body {i} translation 非 finite: {actual:?}");
         }
         // v0.10 起 `gvpe_ffi_step` 真做半隐式(symplectic)Euler 积分,不再是只递增
         // 计数器。10 步 @dt=1/60、重力 (0,-9.81,0) 的解析位移:
@@ -301,7 +288,13 @@ fn case_it_06_end_to_end_round_trip() {
 // case_it_07 (extra): 验证 gvpe-it lib 自身 fixture 输出符合约定
 // ============================================================================
 
+// 内部一致性契约用逐位比较而非容差：`SingleBodyGoldenValues` 的 `transform_ffi`
+// 是由 `translation_math` / `rotation_math` 逐字段复制派生的（同一次
+// `single_body_golden()` 调用内，全程无算术运算），因此两侧必须**逐位相同**。
+// 断言还兼带守住 FFI 槽位次序（rotation[3] == w、rotation[0] == x）；容差化会放过
+// "复制路径分叉但幅度小于容差"的派生回归，削弱判别力。
 #[test]
+#[allow(clippy::float_cmp)]
 fn case_it_07_golden_values_self_consistency() {
     let golden: SingleBodyGoldenValues = IntegrationFixture::builder()
         .translation(Vec3::new(1.0, 2.0, 3.0))
@@ -333,7 +326,11 @@ fn case_it_07_golden_values_self_consistency() {
 // case_it_08 (extra): 验证 random fixture 跨多次调用确定性
 // ============================================================================
 
+// 确定性契约用逐位比较而非容差：两次 `random_50()` 各自跑一遍同种子的 ChaCha8，
+// 断言的是"同输入 → 同比特流"。任何 1 ULP 的偏差都意味着随机流或派生字节序变了，
+// 容差化恰好会把这类回归放过；抖动幅度也无处可查，无实测依据可定容差。
 #[test]
+#[allow(clippy::float_cmp)]
 fn case_it_08_random_50_deterministic_across_calls() {
     let mut checker = InvariantChecker::new();
     let d1 = IntegrationFixture::random_50();
@@ -356,8 +353,8 @@ fn case_it_08_random_50_deterministic_across_calls() {
         .unwrap()
         .initial_transform
         .rotation_yaw_pitch_roll;
-    for i in 0..3 {
-        assert_eq!(ypr_a[i], ypr_b[i], "YPR[{}] 失配", i);
+    for (i, (&a, &b)) in ypr_a.iter().zip(ypr_b.iter()).enumerate() {
+        assert_eq!(a, b, "YPR[{i}] 失配");
     }
     checker.add_pass();
 

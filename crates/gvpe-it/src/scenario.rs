@@ -62,7 +62,7 @@ impl StepScenario {
             translation: [0.0; 3],
             rotation: [0.0; 4],
         };
-        let rc = gvpe_ffi_body_get_transform(self.handle, idx, &mut out as *mut _);
+        let rc = gvpe_ffi_body_get_transform(self.handle, idx, std::ptr::addr_of_mut!(out));
         if rc == 0 {
             Ok(out)
         } else {
@@ -106,7 +106,7 @@ pub fn transforms_approx_eq(a: &GvpeTransform, b: &GvpeTransform, epsilon: f32) 
 /// FFI 端 `rotation[4]` 顺序约定为 `(x, y, z, w)`,与 `gvpe_ffi_body_get_transform`
 /// 实现一致(`#[repr(C)] GvpeTransform.rotation: [f32; 4]` 顺序)。
 #[must_use]
-pub fn quat_to_ffi_rotation(quat: Quat) -> [f32; 4] {
+pub const fn quat_to_ffi_rotation(quat: Quat) -> [f32; 4] {
     [quat.x, quat.y, quat.z, quat.w]
 }
 
@@ -154,9 +154,7 @@ mod tests {
 
         assert!(
             transforms_approx_eq(&actual, &golden, 1e-5),
-            "FFI 读回的 transform 与金标准不一致\nactual={:?}\ngolden={:?}",
-            actual,
-            golden
+            "FFI 读回的 transform 与金标准不一致\nactual={actual:?}\ngolden={golden:?}"
         );
 
         scenario.destroy();
@@ -174,7 +172,11 @@ mod tests {
         scenario.destroy();
     }
 
+    // 槽位次序契约用逐位比较而非容差：`quat_to_ffi_rotation` 把 `Quat` 四个字段
+    // 逐个搬进数组，全程无算术运算。断言的是 `r[i] == q.<分量>` 的逐位透传，
+    // 容差化会放过"分量搬错槽位但幅度小于容差"的布局回归，削弱判别力。
     #[test]
+    #[allow(clippy::float_cmp)]
     fn quat_to_ffi_rotation_preserves_xyzw_order() {
         let q = Quat::from_euler_ypr(0.5, 0.6, 0.7);
         let r = quat_to_ffi_rotation(q);

@@ -1,4 +1,4 @@
-//! 第 2 阶段跨 crate 集成测试 (case_it_10 ~ case_it_27)。
+//! 第 2 阶段跨 crate 集成测试 (`case_it_10` ~ `case_it_27`)。
 //!
 //! 覆盖面从 `math` / `core` / `ffi` 数据流扩到 `gvpe-dynamics` / `gvpe-collision` /
 //! `gvpe-solver` 三个物理 crate (per `docs/IT_TEST_DESIGN.md` §4.10)。用例编号接续
@@ -292,7 +292,7 @@ fn case_it_19_gjk_reports_intersect_for_overlapping_pair() {
 ///
 /// 结论: **穿透深度 ≳ 球半径**时 EPA 收敛到解析值（误差 < 1%）；**浅穿透**
 /// （穿透 < 半径）时误差急剧发散，且法向也不再指向球心连线。
-/// 故本用例只锚定深穿透区的精度；浅穿透区的已知限制由 case_it_28 单独跟踪。
+/// 故本用例只锚定深穿透区的精度；浅穿透区的已知限制由 [`case_it_28`] 单独跟踪。
 #[test]
 fn case_it_20_epa_penetration_matches_analytic() {
     let mut checker = InvariantChecker::new();
@@ -547,9 +547,10 @@ fn case_it_27_bodies_stay_awake_during_convergence() {
         scenario.solve_once().expect("求解应成功");
     }
     for i in 0..3_usize {
-        if scenario.is_sleeping(i) {
-            panic!("body {i} 不应 Sleeping（场景已关闭 sleep 门控）");
-        }
+        assert!(
+            !scenario.is_sleeping(i),
+            "body {i} 不应 Sleeping（场景已关闭 sleep 门控）"
+        );
         checker.add_pass();
     }
 
