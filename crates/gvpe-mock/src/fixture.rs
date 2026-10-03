@@ -5,9 +5,9 @@
 //! - **Deterministic**: 完全无随机,body 列表、变换、错误码期望值都是 const 构造,
 //!   跨平台/跨 OS/跨 rustc 版本 byte-for-byte 复现(per `MOCK_TEST_DESIGN.md` §3.1)。
 //! - **Statistical**: 用 `rand_chacha::ChaCha8Rng` + 固定种子,生成 N 个随机 body 位置
-//!   + 随机 dt 序列;断言**不变量** (translation 全部 finite / step_count 单调增),
-//!   不断言具体值。固定种子保证: 同一份代码在 CI 上跑出**同一份**随机序列(per
-//!   `MOCK_TEST_DESIGN.md` §3.2)。
+//!   + 随机 dt 序列;断言**不变量** (translation 全部 finite / `step_count` 单调增),
+//!     不断言具体值。固定种子保证: 同一份代码在 CI 上跑出**同一份**随机序列(per
+//!     `MOCK_TEST_DESIGN.md` §3.2)。
 //!
 //! ## 与 `gvpe-ffi::tests` 的关系
 //!
@@ -63,7 +63,7 @@ impl FixtureBody {
 /// 固定 seed、固定数据的 fixture。**byte-for-byte 复现**。
 ///
 /// 包含 4 个 body 排成一列（X 轴正方向 1m 间距）+ 1 个斜置的 body 验证 YPR 旋转路径。
-/// 数量故意选 5: 既能覆盖"非空但少量"的常规场景,又能让 body_count 测试用同一个 fixture
+/// 数量故意选 5: 既能覆盖"非空但少量"的常规场景,又能让 `body_count` 测试用同一个 fixture
 /// 同时验证 0/1/越界三档。
 #[derive(Debug, Clone, Copy)]
 pub struct DeterministicFixture;
@@ -71,7 +71,7 @@ pub struct DeterministicFixture;
 impl DeterministicFixture {
     /// 5 个 body 的固定列表。
     #[must_use]
-    pub fn bodies() -> &'static [FixtureBody] {
+    pub const fn bodies() -> &'static [FixtureBody] {
         &[
             FixtureBody {
                 translation: [0.0, 0.0, 0.0],
@@ -107,13 +107,26 @@ impl DeterministicFixture {
         5
     }
 
+    /// [`Self::body_count`] 的 `i32` 视图 —— C ABI 的 `body_count` 入口用 `i32`
+    /// 承载 body 数量,错误码矩阵用例需要同型比较。
+    ///
+    /// 走 `i32::try_from` 而非 `as`: `as` 在超出 `i32` 范围时静默回绕成负数,
+    /// 那种"负的 body 数量"会一路流进断言,变成一条读不懂的失败信息。这里让
+    /// 越界在构造点就炸掉。
+    ///
+    /// [`Self::body_count`]: Self::body_count
+    #[must_use]
+    pub fn body_count_i32() -> i32 {
+        i32::try_from(Self::body_count()).expect("fixture body 数量必须落在 i32 范围内")
+    }
+
     /// 典型 dt: 60 FPS。
     #[must_use]
     pub const fn typical_dt() -> f32 {
         1.0 / 60.0
     }
 
-    /// 大量 step 循环的次数（用于验证 step_count 单调增 / 不变量）。
+    /// 大量 step 循环的次数（用于验证 `step_count` 单调增 / 不变量）。
     #[must_use]
     pub const fn step_loops() -> u32 {
         1024
@@ -124,11 +137,11 @@ impl DeterministicFixture {
 // Statistical fixture
 // ============================================================================
 
-/// 随机化 fixture。**固定 ChaCha8 种子,生成可复现的随机序列**。
+/// 随机化 fixture。**固定 `ChaCha8` 种子,生成可复现的随机序列**。
 ///
 /// 用途: 模拟"真实游戏一次灌 100~10000 个 body 进 runtime"的场景,断言:
 /// - 所有 translation 始终 finite（无 NaN/Inf 泄漏）。
-/// - step_count 单调增。
+/// - `step_count` 单调增。
 /// - `body_get_transform` 在所有合法 idx 上都不返越界错误码。
 ///
 /// 不断言 translation 数值（避免与 `gvpe-dynamics` 集成后的物理实现耦合）。

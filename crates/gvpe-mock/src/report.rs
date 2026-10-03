@@ -1,10 +1,10 @@
-//! 测试报告聚合: 单元测试 / 集成测试结果 → 人类可读结构体 → PowerShell 脚本读取。
+//! 测试报告聚合: 单元测试 / 集成测试结果 → 人类可读结构体 → `PowerShell` 脚本读取。
 //!
 //! ## 为什么需要独立 report 模块
 //!
 //! `cargo test` 本身的输出是文本流,PowerShell 解析 `-- --format=json` 输出可靠。
 //! 但**报告层**（每个用例的"期望/实际/错误码"）需要 mock crate 自己拥有结构化表达,
-//! 避免 PowerShell 去正则解析 `cargo` 输出。
+//! 避免 `PowerShell` 去正则解析 `cargo` 输出。
 //!
 //! ## 形态
 //!
@@ -12,10 +12,10 @@
 //! - [`TestReport`] struct: 一次跑测的所有用例 + 汇总计数。
 //! - `add_case` / `summary` 方法: 内部 helper,集成测试和单元测试都可用。
 //!
-//! PowerShell 侧走 `cargo test --message-format=json` + 自定义 env var 拿这个
-//! 结构体,不在 PowerShell 侧做正则解析（见 `scripts/run_mock_tests.ps1` §3）。
+//! `PowerShell` 侧走 `cargo test --message-format=json` + 自定义 env var 拿这个
+//! 结构体,不在 `PowerShell` 侧做正则解析（见 `scripts/run_mock_tests.ps1` §3）。
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 /// 单条 mock 用例的执行状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub enum TestStatus {
     Pass,
     /// 断言失败（值不等 / 错误码不匹配）。
     Fail,
-    /// panic 或 catch_unwind 触发。
+    /// panic 或 `catch_unwind` 触发。
     Error,
 }
 
@@ -47,7 +47,7 @@ pub struct TestCase {
     pub status: TestStatus,
     /// 错误码断言的期望值（仅错误码矩阵用,正向用例写 `None`）。
     pub expected_error_code: Option<i32>,
-    /// 实际值（错误码 / 翻译值等,自由格式字符串,给 PowerShell 报告用）。
+    /// 实际值（错误码 / 翻译值等,自由格式字符串,给 `PowerShell` 报告用）。
     pub actual: String,
     /// 失败时的人类可读原因。
     pub message: Option<String>,
@@ -160,8 +160,12 @@ impl TestReport {
         let mut out = String::new();
         out.push_str("=== gvpe-mock 测试报告 ===\n");
         for c in &self.cases {
-            out.push_str(&format!(
-                "[{status}] {name} (expected_err={exp:?}, actual={actual}){msg}\n",
+            // 逐条 `write!` 进同一个 `String`，不经过 `format!` 的中间分配。
+            // 写 `String` 不会失败（`fmt::Write for String` 只在 OOM 时 panic），
+            // 故用 `let _ =` 显式丢弃 `fmt::Result`。
+            let _ = writeln!(
+                out,
+                "[{status}] {name} (expected_err={exp:?}, actual={actual}){msg}",
                 status = c.status,
                 name = c.name,
                 exp = c.expected_error_code,
@@ -169,16 +173,17 @@ impl TestReport {
                 msg = c
                     .message
                     .as_deref()
-                    .map_or(String::new(), |m| format!(" — {}", m)),
-            ));
+                    .map_or(String::new(), |m| format!(" — {m}")),
+            );
         }
-        out.push_str(&format!(
-            "--- 汇总: 总数={} PASS={} FAIL={} ERROR={} ---\n",
+        let _ = writeln!(
+            out,
+            "--- 汇总: 总数={} PASS={} FAIL={} ERROR={} ---",
             self.total(),
             self.pass_count(),
             self.fail_count(),
             self.error_count(),
-        ));
+        );
         out
     }
 }
