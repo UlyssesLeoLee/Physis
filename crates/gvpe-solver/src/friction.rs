@@ -1,6 +1,6 @@
 //! 摩擦：库仑摩擦锥 → box 近似。
 //!
-//! 依据 [`GVPE-DOC-07`] §6.3（07_solver_design.md）：
+//! 依据 [`GVPE-DOC-07`] §6.3（`07_solver_design.md`）：
 //! - Coulomb 摩擦锥近似为 box 约束（边界由法向冲量 × 摩擦系数推导）。
 //! - box 约束在 sequential-impulse 循环内一并处理，
 //!   **避免**额外的摩擦锥独立求解 pass。
