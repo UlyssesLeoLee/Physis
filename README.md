@@ -30,21 +30,25 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 
 ---
 
-## Quick Start
+## Quick Start(从 clone 到验证通过)
 
 ```bash
-# 1. 拉取 (默认 dev 分支 = 最新可集成状态)
+# 1. 拉取
 git clone https://github.com/UlyssesLeoLee/Physis.git
 cd Physis
-git checkout dev
+git checkout dev            # 集成分支 = 最新可集成状态
 
-# 2. 工具链
-#    - rustup install 1.75.0 (或更新 stable)
-#    - rustup default stable
-rustc --version   # 应 ≥ 1.75
+# 2. 工具链(仓库根 rust-toolchain.toml 已锁定 channel = "stable")
+#    MSRV 1.75 是"最低支持版本",不是推荐版本 —— 本地开发用 stable 即可。
+rustc --version             # 需 >= 1.75
 
-# 3. 验证清单(全跑 ~3-5 min)
-./BUILD_VERIFICATION.md   # 即 §Building & Testing 一节
+# 3. 门禁全绿(与 CI pr-checks 同口径)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-features --all-targets
+cargo check --workspace --all-features
+cargo check --workspace --no-default-features
+cargo test  --workspace --all-features
+cargo test  --workspace --no-default-features
 
 # 4. 跑你想看的某个 crate
 cargo test -p gvpe-math       # 62 tests
@@ -52,10 +56,95 @@ cargo test -p gvpe-solver     # 34 tests
 cargo test -p gvpe-ffi        # 65 tests,C ABI + ABI 布局快照
 cargo test -p gvpe-collision  # 84 tests,BVH / SAT / 多点接触
 cargo test -p gvpe-island     # 36 tests,union-find + 顺序不变性
-cargo test -p gvpe-mock       # 24 tests,FFI mock + 错误码矩阵
-cargo test -p gvpe-it         # 55 tests,跨 crate 集成
-cargo test --workspace        # 509 tests total
+cargo test -p gvpe-mock --features gvpe-ffi/mock   # FFI 错误码矩阵
+cargo test -p gvpe-it   --features gvpe-ffi/mock   # 跨 crate 集成
 ```
+
+首次执行会从 crates.io 拉依赖(约 1–2 分钟)。完整的验证清单、已知坑与修复步骤见
+[`BUILD_VERIFICATION.md`](./BUILD_VERIFICATION.md)。
+
+---
+
+## How to use(怎么用起来)
+
+### Rust 侧:现在就能用 ✅
+
+`gvpe-math` / `gvpe-core` / `gvpe-collision` / `gvpe-dynamics` / `gvpe-solver` /
+`gvpe-island` / `gvpe-scheduler` 都是**无 feature 门控**的纯 Rust crate,直接
+path / git 依赖即可调用。仓库根 [`examples/rust/`](./examples/rust/) 放了两个
+已实测跑通的示例:
+
+```bash
+# 自由落体:半隐式 Euler,验证 predict → integrate_semi_implicit → finalize 的调用契约
+cargo run --manifest-path examples/rust/Cargo.toml --bin free_fall
+
+# SAP broad phase:用 AABB 列表找候选对
+cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
+```
+
+在自己的项目里引用(以 path 依赖为例;crates.io 发布状态见
+`BUILD_VERIFICATION.md` §5):
+
+```toml
+[dependencies]
+gvpe-math     = { path = "../Physis/crates/gvpe-math" }
+gvpe-collision = { path = "../Physis/crates/gvpe-collision" }
+gvpe-dynamics  = { path = "../Physis/crates/gvpe-dynamics" }
+```
+
+最小调用形态(完整版见 `examples/rust/src/bin/free_fall.rs`):
+
+```rust
+use gvpe_dynamics::{RigidBodyState, finalize, integrate_semi_implicit, predict};
+use gvpe_math::{Quat, Vec3};
+
+let mut body = RigidBodyState::dynamic(
+    Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO,
+    1.0, [1.0, 1.0, 1.0],       // 质量 / 惯量对角线倒数
+);
+predict(&mut body, Vec3::new(0.0, -9.81, 0.0), dt);  // 累加重力
+integrate_semi_implicit(&mut body, dt);              // 半隐式 Euler 推进
+finalize(&mut body);                                 // 清零力累加器
+```
+
+注意 `predict` 不清零 `force`、`finalize` 才清零,顺序不能颠倒。
+
+### C 侧:场景构建能力当前不可用 ⚠️
+
+`gvpe-ffi` 目前是 **skeleton 状态**。以下结论逐条对应
+`crates/gvpe-ffi/src/lib.rs` 的实际代码,不是路线图承诺:
+
+**已存在的 8 个 `extern "C"` 入口**(`#[no_mangle]`):
+
+| 入口 | C 签名 | 当前实际行为 |
+|---|---|---|
+| `gvpe_ffi_runtime_create` | `GvpeRuntime*(void)` | **无参数**,内部固定用 `RuntimeDescriptor::empty()` 建 runtime —— 即 **0 个 body**(`lib.rs:471-476`) |
+| `gvpe_ffi_runtime_destroy` | `void(GvpeRuntime*)` | 释放句柄;传 `null` 是 no-op |
+| `gvpe_ffi_step` | `int32_t(GvpeRuntime*, float)` | 半隐式 Euler;但 body 数为 0 时 `advance_with` 直接 return(`lib.rs:459-461`),**实际是 no-op** |
+| `gvpe_ffi_body_count` | `int32_t(GvpeRuntime*)` | 读 body storage —— 恒为 `0` |
+| `gvpe_ffi_body_get_transform` | `int32_t(GvpeRuntime*, uint32_t, GvpeTransform*)` | 需要合法 body 索引;索引越界返错误码 |
+| `gvpe_ffi_body_set_transform` | `int32_t(GvpeRuntime*, uint32_t, const GvpeTransform*)` | 同上,需要已有 body |
+| `gvpe_ffi_collision_query` | `int32_t(GvpeRuntime*, GvpeQuery, GvpeCollisionResult*)` | 需要两个合法 body 索引 |
+| `gvpe_ffi_step_advanced` | `int32_t(GvpeRuntime*, GvpeStepParams)` | substeps / flags 参数化步进;0 body 时同样 no-op |
+
+另有 4 个 `gvpe_ffi_mock_*` 注入钩子,由 `mock` feature 门控,生产构建不导出。
+
+**当前 C 端做不到的事**(均为有意为之,见 `lib.rs` 模块文档"不做"一节):
+
+- ❌ **创建 body** —— 没有 `add_body` / `remove_body`;body 集合无法从 C 端构建。
+- ❌ **设置重力** —— 没有 `set_gravity`;重力只能来自 descriptor,而
+  `runtime_create` 又把 descriptor 固定成 `empty()`。
+- ❌ **让 body 动起来** —— 上面 3 条合起来意味着:从 C 端拿到的 runtime 恒为
+  0 body,`step` 不会积分任何东西。
+- ❌ **产出 `cdylib`** —— `gvpe-ffi` 的 `crate-type` 是
+  `["staticlib", "rlib"]`,**不含** `cdylib`,所以没有可直接 `dlopen` / Unity
+  `DllImport` 的动态库,只有可链接的静态库。
+- ❌ **body 间碰撞响应** —— `gvpe_ffi_collision_query` 是只读查询入口,不参与
+  `gvpe_ffi_step` 的推进(solver 接入属后续版本)。
+
+> 一句话:**Rust 侧的核心物理是真实现、可直接调用;C 侧目前只验证了 ABI 形状与
+> panic 安全边界,还不能承载真实场景。** 评估集成可行性请以 Rust 侧示例为准,
+> C ABI 请当作"接口已冻结、实现待补"的预览。
 
 ---
 
@@ -84,7 +173,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ---
 
-## Crates (12 active workspace members)
+## Crates (13 active workspace members)
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
 |---|---|---|---|---|
@@ -166,7 +255,7 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 2. **PROHIBIT-02**: 不得把数学 / 物理 / 碰撞核心外包给 glam/nalgebra/cgmath/ultraviolet(自研 `gvpe-math`)。
 3. **PROHIBIT-05**: 不得引入 ML 推理运行时进仿真空间(tch/candle/burn/ort/tract)。
 4. **The one invariant**: Rust 运行时单独跑必须仍是完整物理引擎,Graph/Vector/AI/3DGS 全关。
-5. **仿真空间 self-contained**: 12 个仿真 crate 不得依赖 Graph/Vector/Compiler/AI/3DGS。
+5. **仿真空间 self-contained**: 13 个仿真 crate 不得依赖 Graph/Vector/Compiler/AI/3DGS。
 6. **FFI panic 安全**: 所有 `extern "C"` 必须 `catch_unwind` 包裹,FFI 侧 `panic = "abort"`。
 
 完整 7 条硬禁止 + 派生约束见 `docs/02_modules/10_ffi_design.md` + `60_module_dependency_matrix.md` §4。

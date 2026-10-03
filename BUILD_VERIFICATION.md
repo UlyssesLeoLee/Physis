@@ -9,6 +9,7 @@
 > | v0.1 | 2026-08-26 | 架构师（Mavis 接手 agent per DEC-008） | 初版 (v0.5 基线) |
 > | v0.2 | 2026-09-19 | 架构师（Mavis 接手 agent per DEC-008） | 同步当前 12 crate / 357 tests 状态;补 mock / it 跑测步骤;补 gvpe-ffi mock feature 启用 |
 > | v0.3 | 2026-10-03 | 架构师（Mavis 接手 agent per DEC-008） | 同步 13 crate / 509 tests 实测状态（v0.10 四域并入后）;补 gvpe-ffi v0.10 入口与 gvpe-island 说明 |
+> | v0.4 | 2026-10-03 | 架构师（Mavis 接手 agent per DEC-008） | 发布可移植性核查:新增 §2.8.1 cargo-deny 本地跑法与依赖图实测快照、§2.11 MSRV 门禁能力边界（含"不要加 `--all-targets`"的实测依据）、§2.12 跨平台矩阵逐 target 核查、§6 版本号与发布状态建议;修正 §1 的工具链说明与 §2.2 的 MSRV 步骤 |
 
 ## 1. 前置条件
 
@@ -122,6 +123,59 @@ cargo deny check
 
 必跑,失败 = 引入禁止依赖(rapier / glam / tch / parking_lot 等),详见 `60_module_dependency_matrix.md` §4。
 
+#### 2.8.1 本地跑这道门禁要注意什么
+
+> ⚠️ **本节结论的证据等级**:`deny.toml` 的配置项语义来自 cargo-deny 官方文档
+> (https://embarkstudios.github.io/cargo-deny/);「本仓依赖图的实际形态」来自本地
+> `cargo metadata --all-features` 的实测输出(68 个 crate)。但 **`cargo deny check`
+> 本身从未在本地跑过**(本机未安装 cargo-deny),因此下面标注了哪些是"实测的图"、
+> 哪些是"按文档推断的结果"。首次执行后请回来修正本节。
+
+**依赖图实测快照**(`cargo metadata --format-version 1 --all-features`,2026-10-03):
+
+| 事实 | 值 | 对门禁的意义 |
+|---|---|---|
+| 解析出的 crate 总数 | 68 | 许可证 / 拒绝清单要覆盖的是这 68 个 |
+| `cargo check --workspace` 实际编译的 crate | 36(13 workspace + 23 外部) | 这 36 个里**没有任何一个**声明 `rust_version > 1.75` |
+| 其中**未声明** `rust_version` 的 | 7(`bytemuck` / `getrandom 0.2` / `rand 0.8` / `rand_chacha 0.3` / `rand_core 0.6` / `wasi` / `zerocopy-derive`) | cargo 无法对这些包做 MSRV 约束,只能靠实际编译发现 |
+| 拒绝清单命中情况 | **0 个** —— 68 个 crate 里没有任何一个落在 `deny.toml` 的 `deny` 列表上 | PROHIBIT-01/02/05 当前成立 |
+| 多版本 crate | 6 组:`getrandom`(0.2/0.3/0.4)、`rand`(0.8/0.9)、`rand_chacha`(0.3/0.9)、`rand_core`(0.6/0.9)、`r-efi`(5.3/6.0)、`syn`(2/3) | `multiple-versions = "warn"` → 只出告警,不会让门禁失败 |
+| `rand` / `fastrand` | 存在于图中(经 `proptest` 等 dev-dep 传递引入) | `deny.toml` 注释已明确**不 ban** 它们,当前行为与注释一致 |
+
+**按 cargo-deny 文档推断的预期结果**(未实测):
+
+- `licenses`:**通过**。关键点是 SPDX 的 `OR` 语义 —— 官方文档原文是
+  "Licenses not in this list are denied by default, so if **none** of the licenses
+  listed here can satisfy the license expression used by the project, the license
+  check will fail"。图中唯一的 GNU 授权 crate `r-efi`(`MIT OR Apache-2.0 OR
+  LGPL-2.1-or-later`)带 `OR`,MIT 分支已在 allow 列表里,所以**不**会因
+  `LGPL-2.1-or-later` 而失败。
+- `licenses`:**7 条告警**。`unused-allowed-license` 默认 `warn`,而 allow 列表里的
+  `BSD-3-Clause` / `ISC` / `Unicode-DFS-2016` / `CC0-1.0` / `0BSD` / `MPL-2.0` /
+  `BSL-1.0` 在当前图中**没有被任何 crate 使用**。若嫌吵可设
+  `unused-allowed-license = "allow"`。
+- `bans`:**通过 + 6 条多版本告警**(见上表)。
+- `advisories`:**无法静态预判**。`yanked = "deny"` 意味着任何被 yank 的传递依赖
+  都会让门禁失败;`unmaintained` 未显式配置,cargo-deny **默认 `all`**,意味着
+  图里任何一个 unmaintained crate 都会失败(是否真有,取决于 RustSec advisory-db
+  的当前内容,必须实跑才知道)。若只想让"直接依赖"的 unmaintained 报错,设
+  `unmaintained = "workspace"`。
+- `sources`:全部依赖都来自 crates.io,**通过**。
+
+#### 2.8.2 一个结构性问题:本仓没有提交 `Cargo.lock`
+
+`.gitignore` 第 11 行忽略了 `Cargo.lock`(纯库 workspace 的常见做法)。后果:
+
+- `cargo deny check` / `cargo +1.75.0 check` / `cargo tree` 每次都**重新解析**
+  依赖,结果随 crates.io 上游变化而漂移;
+- MSRV 门禁会在某天因为某个依赖发布了新版本而突然变红,且与本仓代码无关;
+- 上面那张依赖表是**某一时刻的快照**,不是不变量。
+
+建议(**尚未实施,属独立决策**):提交 `Cargo.lock`。纯库 workspace 通常不提交,
+但本仓有两道依赖强相关的门禁(MSRV + cargo-deny),可复现性收益大于惯例成本。
+若决定不提交,则应接受这两道门禁"随时可能因上游变红",并在 issue 中登记。
+
+
 ### 2.9 cargo tree (AC-02 验证)
 
 ```bash
@@ -145,8 +199,113 @@ Test-Path ./crates/gvpe-ffi/include/gvpe.h  # 若启用 cbindgen build script
 
 CI 阶段加 `markdown-link-check` / `markdownlint` 验证内链。MVP 阶段手动核。
 
+### 2.11 MSRV 门禁:能拦住什么、拦不住什么
+
+CI 位置:`.github/workflows/ci.yml` → job `pr-checks` → 步骤
+`MSRV build check (rustc 1.75.0)`。
+
+#### 2.11.1 它**能**拦住 1.75 下不可用的 API —— 结论与依据
+
+**结论:能。** 依据不是推测,是两条可核对的硬证据:
+
+1. **E0015 是硬错误,不是 lint。** Rust 官方 error index 对 E0015 的定义:
+   "A non-`const` function was called in a `const` context."
+   (https://doc.rust-lang.org/error_codes/E0015.html)。这类错误由 rustc 的
+   const 检查阶段直接报出,`-D warnings` 与否都会让编译失败。
+2. **本例涉及的 API 确实晚于 MSRV。** std 源码里 `Vec::len` 带
+   `#[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]`
+   (本地 `rust-src` 1.98.1,`library/alloc/src/vec/mod.rs`;`Vec::is_empty` /
+   `as_slice` / `as_ptr` 同批)。即 **1.87 才 const 化** > 本仓 MSRV **1.75**。
+
+所以:1.75 的 rustc 编译 `crates/gvpe-it/src/invariant.rs` 的
+`const fn fail_count() { self.failures.len() }` 时,会报 E0015 并让
+`cargo +1.75.0 check` 失败。这条路径**不需要** clippy 参与,本仓也确实因为
+它修掉过一处真实违规(commit `d0aceb6`)。
+
+> 本机**没有安装 1.75 toolchain**(rustup 代理不在 PATH,本机现有 1.89 / 1.95 /
+> 1.98.0 / 1.98.1),因此**没有在本地跑通一次 1.75 编译**。以上是依据官方
+> 文档 + std 源码属性的静态论证,最终以 CI 首次运行结果为准。
+
+#### 2.11.2 clippy 在这件事里的角色(容易误解的一点)
+
+`clippy.toml` 里 `msrv = "1.75"`,而 `clippy::incompatible_msrv` 属 `correctness`
+组(deny 级),**在 stable 上就能把这类 const 违规变成 error**。两条门禁的分工:
+
+| 门禁 | 覆盖 | 局限 |
+|---|---|---|
+| `clippy::incompatible_msrv`(stable) | const 上下文里用了超 MSRV 的 API | 只覆盖 **const 上下文**;`incompatible_msrv` lint 本身 1.78 才有 |
+| `cargo +1.75.0 check`(rustc 1.75) | 一切"1.75 编译不过"的东西:超 MSRV 的 API、**新语言特性**、新 derive 宏、新 unstable 用法 | 只覆盖被编译到的 target |
+
+两者**不是**替代关系。clippy 那条在本地就能跑(且更快),1.75 那条是最终权威。
+
+#### 2.11.3 已知覆盖边界 —— **不要**给 MSRV 步骤加 `--all-targets`
+
+`cargo check` 默认**不编译** `#[cfg(test)]` 代码、`tests/` 集成测试、`benches/`。
+所以这几处的 MSRV 违规当前**不在**门禁覆盖内。
+
+看起来自然的修法是加 `--all-targets`,但**实测证明会直接让门禁恒为红**:
+
+| dev-dep | 声明的 `rust-version` | 后果 |
+|---|---|---|
+| `proptest 1.11.0` | **1.85** | 5 个 crate 的 dev-dep(gvpe-math / core / memory / dynamics / island),1.75 下编不过 |
+| `getrandom 0.4.3` | 1.85 | proptest 的传递依赖 |
+| `wasip2 1.0.4` / `wit-bindgen 0.57.1` | 1.87 / 1.85 | wasm 目标专属,本机/CI 未必实际编译 |
+
+(数据来源:本地 `cargo metadata --all-features` 的 `resolve.nodes` 依赖遍历,
+区分 normal/build 与 dev 边。)
+
+**正确的修复顺序**(需要独立决策,本轮未实施):
+
+1. 把 `proptest` 钉到声明 MSRV ≤ 1.75 的版本(workspace `Cargo.toml` 的
+   `[workspace.dependencies]`,属其他 agent 的写入域);
+2. 提交 `Cargo.lock`(见 §2.8.2),让解析结果固定;
+3. 之后才在 MSRV 步骤加 `--all-targets`,并把 `--all-targets` 组合也纳入
+   `clippy` / `test` 步骤。
+
+在 1–3 完成前,**保持 MSRV 步骤不带 `--all-targets`**,否则 CI 必红。
+
+### 2.12 跨平台矩阵核查
+
+CI 位置:job `cross-platform`,5 个 target。核查结论按证据等级分列:
+
+| Target | 结论 | 依据 |
+|---|---|---|
+| `x86_64-unknown-linux-gnu` @ `ubuntu-latest` | ✅ 原生,低风险 | `ubuntu-latest` = Ubuntu 24.04 **x64**(GitHub runner-images README) |
+| `aarch64-unknown-linux-gnu` @ `ubuntu-22.04-arm` | ✅ 配对**合理** | `ubuntu-22.04-arm` = Ubuntu 22.04 **arm64**,是 **GA**(非 preview)label,host 架构与 target 一致,**不需要交叉链接器**。若误配成 `ubuntu-latest`(x64)+ aarch64 target,才会因缺 aarch64 交叉 gcc 而失败 |
+| `aarch64-apple-darwin` @ `macos-latest` | ✅ 原生,低风险 | `macos-latest` = macOS 26 **arm64** |
+| `x86_64-apple-darwin` @ `macos-latest` | ⚠️ **本矩阵唯一的交叉编译**(host=arm64) | 同上,host 是 arm64。`dtolnay/rust-toolchain` 用 `targets:` 装上 x86_64 std,链接依赖 Xcode universal SDK,通常可行 —— 但**本仓无实测记录** |
+| `x86_64-pc-windows-msvc` @ `windows-latest` | ✅ 原生,低风险 | `windows-latest` = Windows Server 2025 x64 |
+
+**`crate-type` 兼容性**:`crates/gvpe-ffi/Cargo.toml` 声明
+`crate-type = ["staticlib", "rlib"]`。`staticlib` 是上述 5 个 tier-1 target 的
+标准 crate 类型,均受支持(含 `aarch64-unknown-linux-gnu` 的静态库 —— GNU 静态
+链接需要 glibc 的 `libc.a`,ubuntu-22.04-arm 镜像自带)。**注意它不含
+`cdylib`**,所以本仓当前**产不出**可 `dlopen` 的动态库。
+
+**跨平台布局风险:已排除(实测)**。ABI 快照测试断言 `Quat` 的 `align = 16`;
+`crates/gvpe-math/src/quat.rs` 用的是 `#[repr(C, align(16))]`,是**编译期硬保证**,
+不依赖目标平台的 `f32x4` 自然对齐 —— 因此该断言在 5 个 target 上都成立。
+
+**仍未验证**:本机**没有安装任何交叉编译 target** —— 实测
+`C:\Users\leo19\.rustup\toolchains\1.98.1-x86_64-pc-windows-msvc\lib\rustlib\`
+下只有 `x86_64-pc-windows-msvc` 一个目录带 std(`etc` / `src` 不带),
+其余 4 个 target 的 std 都不存在,因此**一个交叉 target 都没法在本地 check**。
+上述 5 个 target **全部只做过静态论证,一个都没实跑过**。首次 CI 运行结果请回填本节。
+
+
 ## 3. 已知坑
 
+- ⚠️ **`rustfmt.toml` 里有 6 个 nightly-only 选项在 stable 上被静默忽略**。
+  实测跑 `cargo fmt --all -- --check`(rustc/cargo 1.98.1 stable)会打印 13 组
+  warning,内容为:
+  `can't set 'wrap_comments = false', unstable features are only available in nightly channel`、
+  `format_code_in_doc_comments`、`normalize_comments`、`format_strings`、
+  `imports_granularity`、`group_imports`、`reorder_impl_items`。
+  后果:这 6 项配置对 stable 的格式化结果**完全无效**,CI(`rust-toolchain.toml`
+  锁 stable)与本地 nightly 的 fmt 结果可能不一致。
+  两个修法(二选一,属独立决策):① 删掉这 6 个 nightly-only 选项,承认只按
+  stable 能力格式化;② 在 CI 里改用 nightly 跑 fmt。**不要**两者都做。
+  (注:本项与 fmt 是否通过无关 —— 实测 `cargo fmt --all -- --check` 仍 exit 0。)
 - `cargo check` 首次会从 crates.io 拉取依赖,约 1-2 分钟(取决于网络)。
 - CI 多平台矩阵见 `.github/workflows/ci.yml`;v0.10.2 修订(2026-10-03)仅在
   **Windows + Rust 1.98.1 stable** 实测过,MSRV 1.75 / 跨平台 / `cargo deny`
@@ -204,3 +363,52 @@ cargo test -p gvpe-it
 
 - 全部通过? 走 `28_workflow.md` 进入下一阶段(M3 → M4 → ...)或 release(`39_release_checklist.md`)。
 - 失败? 开 issue(GitHub Issues / 内部 `27_qa_register.md`),挂 `Blocker` / `High` 等级。
+
+## 6. 版本号策略与 crates.io 发布状态(**建议,本轮未实施**)
+
+> 本节只做**记录 + 建议**,不改任何 `Cargo.toml`。版本号是独立决策,需另行拍板。
+
+### 6.1 现状:两套互不相关的版本号并存
+
+| 体系 | 取值 | 出处 |
+|---|---|---|
+| **Cargo 包版本** | 13 个 crate **全部** `0.1.0` | 仓库根 `Cargo.toml` 的 `[workspace.package] version = "0.1.0"`,各 crate 用 `version.workspace = true` 继承 |
+| **路线图 / 文档版本** | v0.3 / v0.7 / v0.8 / v0.9 / v0.10,目标 v1.0 | `README.md` Roadmap、`docs/v0.10_development_plan.md`、各 crate 的模块文档 |
+
+**不一致的具体后果**(均为可核对的事实,非推测):
+
+1. `cargo install gvpe-math` 装到的是 `0.1.0`,而文档里描述的 `gvpe-math`
+   能力标着 "v0.8 累计 23 项 API" —— 包版本号无法表达能力阶段。
+2. 发布检查清单(`39_release_checklist.md`)要求"`cargo publish` 所有
+   `gvpe-*` crate",但 `[workspace.package] publish = false`,且没有任何一个
+   crate 显式设 `publish = true`。按 cargo 的继承规则,`[workspace.package]` 的
+   `publish` **不会**被自动继承(只有显式写 `publish.workspace = true` 的字段才继承),
+   所以现状是:**未标 `publish = false` 的 9 个 crate 默认可发布**
+   (math / core / memory / shape / collision / dynamics / solver / scheduler /
+   graph),而 `gvpe-ffi` / `mock` / `it` / `island` 4 个显式 `publish = false`。
+3. 因此 `cargo publish` 目前**会失败**:`gvpe-ffi` 声明了
+   `gvpe-collision = { path = "../gvpe-collision" }`(纯 path,**无 version**),
+   而 `gvpe-collision` 虽可发布,但 `gvpe-ffi` 本身不发布;更关键的是
+   `[workspace.dependencies]` 里只登记了 6 个 crate(gvpe-math / core / memory /
+   shape / ffi / solver),`gvpe-collision` / `gvpe-dynamics` / `gvpe-island` 等
+   走的是各 crate 内联的 `path` + `version`,依赖顺序需要人工保证。
+4. 仓库**没有任何 git tag**(`git tag -l` 实测为 0 条),所以"v0.10"这个标签
+   目前**只存在于文档与 commit message 里**,不对应任何可 checkout 的发布点。
+
+### 6.2 建议(按推荐顺序)
+
+1. **先定语义,再改数字。** 需要拍板的问题是:*crate 版本号 = 独立库的语义化版本
+   (谁都会用,按 API 破坏性变更递增),还是 = 引擎整体路线图的阶段号(所有 crate
+   同步)?* 两种都自洽,但**不能混用**。当前是"包版本恒 0.1.0 + 文档版本按阶段"
+   的混用状态,这是不一致的根源。
+2. **若选"独立语义化版本"**(推荐):保持各 crate 独立递增,`0.1.0` → 首个有
+   外部 API 冻结承诺的版本再 `0.2.0`;路线图版本只留在文档里,不再往
+   crate 版本上套。同时给每个 crate 的 `Cargo.toml` 补 `description` /
+   `readme` / `keywords` / `categories`(目前只有 ffi / mock / it / island 有)。
+3. **若选"整体同步版本"**:把 `[workspace.package] version` 提升到与路线图
+   对齐的值,并让所有 crate 一次性同版本发布 —— 但这会让"只有 ffi 是 v0.10"
+   这种**能力不同步**的事实被版本号掩盖,反而更容易误导使用者。
+4. **无论选哪种,发布前必须补**:① 打 git tag(当前 0 个);② 决定 `Cargo.lock`
+   是否提交(§2.8.2);③ 把 `39_release_checklist.md` 里"产出 `cdylib`"改成
+   "产出 `staticlib`"—— 当前 `gvpe-ffi` 的 `crate-type` 不含 `cdylib`,
+   该清单项与 manifest 矛盾(见 `docs/06_process/39_release_checklist.md` §2.1 修订记录)。

@@ -1,136 +1,228 @@
-# Release Checklist（发布检查清单）
+# Release Checklist(发布检查清单)
 
-> **用途**：每次 release（patch / minor / major）前由 Release Manager 逐项检查的清单。
-> **对应工作流步骤**：`28_workflow.md` §10.11 步 102-108（リリース計画 / 判定 / デプロイ / 稼働確認 / Hypercare）、§11.22-§11.26。
-> **关联**：`31_pilot_integration_agreement.md`（pilot 协议）、`34_uat_plan_template.md`（UAT 计划）、`36_project_plan.md`（项目计划）。
+> **用途**:每次 release(patch / minor / major)前由 Release Manager **逐条执行**的清单。
+> 每条都给出**可直接复制的命令**与**判定标准**,不再是描述性条目。
+> **对应工作流步骤**:`28_workflow.md` §10.11 步 102-108(リリース計画 / 判定 / デプロイ /
+> 稼働確認 / Hypercare)、§11.22-§11.26。
+> **关联**:`31_pilot_integration_agreement.md`、`34_uat_plan_template.md`、`36_project_plan.md`。
+
+> 修订记录:
+> | 版本 | 日期 | 修订人 | 摘要 |
+> |---|---|---|---|
+> | v0.1 | — | — | 初版:空模板,条目仅有描述无可执行命令 |
+> | v0.2 | 2026-10-03 | 架构师(Mavis 接手 agent per DEC-008) | 改为可执行清单(每条补命令 + 判定标准);修正 §2.1 与 `gvpe-ffi` manifest 矛盾的 `cdylib` 条目(实际 `crate-type` 为 `["staticlib","rlib"]`);新增 §0.1 发布阻塞项快照(基于 `BUILD_VERIFICATION.md` 实测);新增"证据等级"标注约定 |
 
 ## 0. Release 元数据
 
 | 字段 | 取值 |
 |---|---|
-| Release 版本 | `<vX.Y.Z>` |
+| Release 版本 | `<vX.Y.Z>` —— **取值待定**,见下方 §0.1 |
 | Release 类型 | ☐ Major ☐ Minor ☐ Patch ☐ Hotfix |
 | Release Manager | — |
 | 目标发布日 | `<YYYY-MM-DD>` |
 | 关联 milestone | `36_project_plan.md` §3 的 M? |
+| 源 commit | `<git rev-parse HEAD>` |
+| 源 tag | `<git tag>` —— **当前仓库无任何 tag**,发布前必须先打 |
 
-## 1. Pre-release（发布前 1 周）
+### 0.1 发布阻塞项快照(2026-10-03,基于 `BUILD_VERIFICATION.md` 实测)
+
+以下每条都是**已核实的客观事实**,不是风险猜测。带 ⛔ 的是**硬阻塞**:
+不解决就不应发版。
+
+| # | 阻塞项 | 依据 | 状态 |
+|---|---|---|---|
+| 1 | ⛔ 仓库无 git tag,无可 checkout 的发布点 | `git tag -l` 输出为空 | 未解决 |
+| 2 | ⛔ C 端无法构建场景:`runtime_create` 固定 `RuntimeDescriptor::empty()` → 恒 0 body;无 `add_body` / `set_gravity` | `crates/gvpe-ffi/src/lib.rs:471-476` | 未解决 |
+| 3 | ⛔ 不产出 `cdylib`(`crate-type` 仅 `staticlib` / `rlib`),无法 `dlopen` / Unity `DllImport` | `crates/gvpe-ffi/Cargo.toml` | 未解决 |
+| 4 | ⚠️ MSRV 门禁不覆盖 `tests/` / `#[cfg(test)]`;加 `--all-targets` 会因 `proptest 1.11.0`(msrv 1.85)恒为红 | `BUILD_VERIFICATION.md` §2.11.3 | 未解决 |
+| 5 | ⚠️ 无 `Cargo.lock`,MSRV / `cargo-deny` 门禁每次重新解析依赖,结果随上游漂移 | `.gitignore:11` | 未解决 |
+| 6 | ⚠️ `cargo deny check` **从未本地执行过** | 本机未装 cargo-deny | 未解决 |
+| 7 | ⚠️ 跨平台 5 个 target **从未本地编译过**(本机只有 host std) | `BUILD_VERIFICATION.md` §2.12 | 未解决 |
+| 8 | ⚠️ 版本号体系未收敛:包版本恒 `0.1.0` vs 文档 v0.3–v0.10 | `BUILD_VERIFICATION.md` §6 | 未解决 |
+
+> **本清单的证据等级约定**:每条勾选后请标注
+> `[实测]`(本机跑过,附命令与输出摘要)/ `[CI]`(仅 CI 跑过)/ `[推断]`(依据文档或
+> 静态分析,未实跑)。**未标等级的经验证,不算通过。**
+
+## 1. Pre-release(发布前 1 周)
 
 ### 1.1 设计与文档
 
-- [ ] 28 份基线文档与代码同步（无 doc drift）；
-- [ ] 本 release 引入的所有设计变更已记录到对应 `GVPE-DOC-NN` 修订历史；
-- [ ] `27_qa_register.md` Blocker 全部 Closed 或显式 Deferred；
-- [ ] `CHANGELOG.md` 已起草，含：新增功能 / 修复 bug / 性能改进 / Breaking Change（如有）/ 已知问题。
+- [ ] 设计与代码同步,无 doc drift
+      ```bash
+      git log --oneline @{u}..HEAD          # 本轮改动范围
+      ```
+- [ ] 本 release 引入的所有设计变更已记录到对应 `GVPE-DOC-NN` 修订历史
+- [ ] `27_qa_register.md` 的 Blocker 全部 Closed 或显式 Deferred
+- [ ] `CHANGELOG.md` 已更新,含:新增 / 修复 / 变更 / **已知限制**(Known limitations)
+      —— 本仓的 Known limitations 段是发布说明的必填项,不是可选项
+- [ ] §0.1 的 ⛔ 项全部解决,⚠ 项已写明豁免理由与责任人
 
-### 1.2 代码质量
+### 1.2 代码质量(判定标准 = 命令 exit code 0)
 
-- [ ] `cargo fmt --all -- --check` 通过；
-- [ ] `cargo clippy --all-targets --all-features -- -D warnings` 通过；
-- [ ] `cargo test --all-features` 全绿；
-- [ ] `cargo test --no-default-features` 全绿（`R-FR-001`）；
-- [ ] `cargo test --no-default-features --features simd-only` 全绿（如适用）；
-- [ ] `cargo +nightly miri test` 在核心 unsafe crate 通过；
-- [ ] `cargo bench` 与上 release 对比，无显著回归（< 5%）；
-- [ ] `cargo audit` / `cargo deny` 0 violation。
+```bash
+# 1) 格式化
+cargo fmt --all -- --check
 
-### 1.3 性能
+# 2) clippy —— 必须带 --all-targets,否则 tests/ 下的告警不会被拦
+cargo clippy --workspace --all-features --all-targets -- -D warnings
 
-- [ ] `32_system_test_spec_template.md` §4-§5 性能 / 负荷目标达成；
-- [ ] `33_typical_game_scenarios.md` L1 全部 ✅；
-- [ ] 性能回归报告（与上一 release 对比）已出具。
+# 3) 三种 feature 组合
+cargo test --workspace --all-features
+cargo test --workspace                    # 默认组合
+cargo test --workspace --no-default-features
 
-### 1.4 安全 / 许可证
+# 4) Rust 侧使用示例(独立 workspace,必须显式 --manifest-path)
+cargo run --manifest-path examples/rust/Cargo.toml --bin free_fall
+cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
+```
 
-- [ ] `cargo deny check licenses` 通过；
-- [ ] `cargo deny check bans` 通过（无新增 `26_tech_selection.md` §18.13 拒绝项）；
-- [ ] `cargo deny check advisories` 通过（无未处理 High / Critical）；
-- [ ] RUSTSEC 邮件列表已检查（无新公告影响本 release）；
-- [ ] 集成方 pilot 期间报告的所有 Blocker 已修复或显式降级。
+- [ ] 上述 7 条命令全部 exit 0
+- [ ] `cargo +nightly miri test -p gvpe-memory` 通过
+- [ ] `cargo bench` 与上 release 对比,无显著回归(阈值 < 5%)
+- [ ] unsafe 块总数 < 30,且每次新增都在 `62_unsafe_inventory.md` 登记
 
-### 1.5 依赖 / ABI
+### 1.3 MSRV 验证
 
-- [ ] `cargo tree` 验证 `AC-02` 仍成立（核心 crate 不依赖 Graph / Vector / Compiler / Inference / 3DGS）；
-- [ ] ABI 兼容：本 release 不破坏 ABI（除非 major release，且已通知集成方）；
-- [ ] 新增依赖在 `16_dependency_license.md` 矩阵通过审查。
+```bash
+# 本地(需已安装 1.75.0)
+rustup toolchain install 1.75.0
+cargo +1.75.0 check --workspace --all-features
+cargo +1.75.0 check --workspace
+cargo +1.75.0 check --workspace --no-default-features
+```
 
-### 1.6 测试报告
+- [ ] 上述 3 条通过
+- [ ] **不要**给这些命令加 `--all-targets`(见 §0.1 第 4 项的实测原因)
+- [ ] 记录:CI `pr-checks` 的 `MSRV build check (rustc 1.75.0)` 步骤为绿
 
-- [ ] `32_system_test_spec_template.md` 全章节通过；
-- [ ] `34_uat_plan_template.md` 全部 ✅ 项通过（若有 pilot / UAT）；
-- [ ] determinism harness 在 `--no-default-features` 下行为不变（`AC-03`）。
+### 1.4 跨平台验证
 
-## 2. Release day（发布日）
+```bash
+# 逐 target(需先 rustup target add <triple>)
+cargo build --workspace --all-features --target x86_64-unknown-linux-gnu
+cargo build --workspace --all-features --target aarch64-unknown-linux-gnu
+cargo build --workspace --all-features --target x86_64-apple-darwin
+cargo build --workspace --all-features --target aarch64-apple-darwin
+cargo build --workspace --all-features --target x86_64-pc-windows-msvc
+```
 
-### 2.1 制品构建
+- [ ] 5 个 target 全部 build 通过(或 CI `cross-platform` 矩阵 5 格全绿)
+- [ ] `x86_64-apple-darwin` 一行注意:`macos-latest` 是 **arm64 主机**,该格属交叉编译
+- [ ] ABI 布局快照测试在每个 target 上通过
+      (`cargo test --workspace --all-features layout_atlas`)
 
-- [ ] 仓库打 tag：`git tag -a vX.Y.Z -m "Release vX.Y.Z"`；
-- [ ] `cargo build --release --target <triple>` 在所有支持平台通过；
-- [ ] `cargo build --release -p gvpe-ffi` 产出 `cdylib`；
-- [ ] `cargo build --release -p gvpe-ffi` 产出 `staticlib`（如启用）；
-- [ ] `cbindgen` 生成 C 头文件，提交至 `gvpe-ffi/include/`，随 tag 一起发布；
-- [ ] 校验 `cbindgen` 头文件与上一 release 的 ABI 差异（major release 必查，minor / patch 抽查）；
-- [ ] 制品大小与历史趋势对比（异常大 → 排查）。
+### 1.5 安全 / 许可证 / 依赖
 
-### 2.2 发布渠道
+```bash
+cargo install --locked cargo-deny
+cargo deny check
+```
 
-- [ ] `cargo publish` 所有 `gvpe-*` crate（按依赖顺序：先 `gvpe-math` → ... → `gvpe-ffi`）；
-- [ ] crates.io 版本号正确；
-- [ ] GitHub Release 创建：标题、tag、body（= CHANGELOG 节选）、artifact 上传；
-- [ ] GitHub Release artifact 包含：
-  - `gvpe-ffi` 的 `cdylib`（per platform）
-  - `gvpe-ffi` 的 `staticlib`（per platform, 如启用）
-  - cbindgen 头文件
+- [ ] `cargo deny check` exit 0
+- [ ] 已知**告警**(不阻塞,见 `BUILD_VERIFICATION.md` §2.8.1):
+      6 条多版本 + 7 条 `unused-allowed-license`
+- [ ] `cargo tree` 验证 `AC-02` 仍成立(仿真空间 crate 不依赖
+      Graph / Vector / Compiler / Inference / 3DGS)—— 判定命令见
+      `.github/workflows/ci.yml` 的 "cargo tree artifact" 步骤,
+      **不要**用 `cargo tree --workspace` 做判定(会把成员自身也打印出来,恒命中)
+- [ ] RUSTSEC advisory-db 已拉取最新;无未处理的 High / Critical
+- [ ] 新增依赖已在 `16_dependency_license.md` 矩阵登记
+
+### 1.6 性能 / 测试报告
+
+- [ ] `32_system_test_spec_template.md` 全章节通过
+- [ ] `33_typical_game_scenarios.md` L1 全部 ✅
+- [ ] `34_uat_plan_template.md` 全部 ✅ 项通过(若有 pilot / UAT)
+- [ ] determinism harness 在 `--no-default-features` 下行为不变(`AC-03`)
+
+## 2. Release day(发布日)
+
+### 2.1 版本号与 tag
+
+- [ ] **版本号策略已拍板**(见 `BUILD_VERIFICATION.md` §6.1 的两套编号并存问题),
+      且已同步到所有 13 个 crate 的 `Cargo.toml`
+- [ ] 依赖发布顺序已确认(被依赖者先发)。当前 `[workspace.dependencies]` 只
+      登记了 6 个 crate,其余走各 crate 内联的 `path` + `version`,**顺序需人工核对**
+- [ ] 打 tag 并确认可用:
+      ```bash
+      git tag -a vX.Y.Z -m "Release vX.Y.Z"
+      git rev-parse vX.Y.Z        # 必须能 checkout
+      ```
+
+### 2.2 制品构建
+
+```bash
+cargo build --release --workspace --all-features --target <triple>
+```
+
+- [ ] 所有支持平台 build 通过
+- [ ] `gvpe-ffi` 产出 **`staticlib`**(静态库)——
+      当前 manifest 的 `crate-type = ["staticlib", "rlib"]`,**不产出 `cdylib`**。
+      若发布说明里承诺了动态库,必须先改 manifest 并重新评估 ABI 影响
+- [ ] C 头文件:当前仓库**没有** cbindgen 生成的头文件
+      (`crates/gvpe-ffi/include/gvpe.h` 不存在,Cargo.toml 里也没有 build script)。
+      头文件需手工维护,或先引入 cbindgen —— 两者都属独立决策
+- [ ] 若已提供头文件:与上一 release 的 ABI 做差异比对(major release 必查)
+- [ ] 制品大小与历史趋势对比(异常大 → 排查)
+
+### 2.3 发布渠道
+
+- [ ] `cargo publish` 前先做 dry-run:
+      ```bash
+      cargo publish -p gvpe-math --dry-run
+      ```
+- [ ] `publish = false` 的 4 个 crate(`gvpe-ffi` / `gvpe-mock` / `gvpe-it` /
+      `gvpe-island`)确认**不**发布
+- [ ] crates.io 上版本号与 tag 一致
+- [ ] GitHub Release 创建:标题 / tag / body(= `CHANGELOG.md` 对应节选,
+      **必须包含 Known limitations**)/ artifact 上传
+- [ ] Release artifact 包含:
+  - `gvpe-ffi` 的 `staticlib`(per platform)
+  - C 头文件(若已产出,见 §2.2)
   - SHA256SUMS
 
-### 2.3 通知
+### 2.4 通知
 
-- [ ] 集成方接口（依 `36_project_plan.md` §6）：邮件 / 群通知发布；
-- [ ] 集成方通知包含：版本号、CHANGELOG 链接、release artifact URL、关键变更 / Breaking Change 摘要；
-- [ ] GitHub Discussions 公告（如有活跃社区）；
-- [ ] 内部团队同步：release 完成 + 已知 issue 列表。
+- [ ] 集成方接口(依 `36_project_plan.md` §6):邮件 / 群通知发布
+- [ ] 通知内容含:版本号 / CHANGELOG 链接 / artifact URL /
+      **关键变更摘要** / **已知限制**(尤其 C 端能力边界,见 §0.1 第 2、3 项)
+- [ ] 内部团队同步:release 完成 + 已知 issue 列表
 
-## 3. Post-release（发布后 48 小时内）
+## 3. Post-release(发布后 48 小时内)
 
-### 3.1 稼动确认（106 步）
+- [ ] 集成方 smoke(依 `28_workflow.md` §11.25):每个集成方 48 小时内跑通最小场景
+- [ ] 内部 smoke:本地跑 `32_system_test_spec_template.md` §2
+- [ ] 监控:crates.io 下载量 / GitHub Issues 新增 / Discussions 反馈
+- [ ] 集成方报告 Blocker → 触发 `28_workflow.md` §11.37 hotfix
+- [ ] 自身发现严重问题 → crates.io yank + 立即 hotfix
 
-- [ ] 集成方 smoke（依 `28_workflow.md` §11.25）：每个集成方在 48 小时内跑通最小场景；
-- [ ] 内部 smoke：本地跑 `32_system_test_spec_template.md` §2 功能测试；
-- [ ] 监控：crates.io 下载量、GitHub Issues 新增、Discord / Discussions 反馈。
+## 4. Hypercare(108 步,发布后 4 周)
 
-### 3.2 失败处理
+- [ ] 集成方反馈 24 小时内首次响应
+- [ ] 紧急 bug 优先 hotfix(依 `28_workflow.md` §11.37)
+- [ ] 性能调优支持(依 `31_pilot_integration_agreement.md`)
+- [ ] 文档 / FAQ 补全(基于集成方高频问题)
+- [ ] 4 周末:依 `28_workflow.md` §11.52 写 hypercare retrospective,
+      归入下一 release 规划
 
-- [ ] 集成方报告 Blocker：触发 `28_workflow.md` §11.37 hotfix 流程；
-- [ ] 自身发现严重问题：撤回 release（crates.io yank） + 立即 hotfix。
+## 5. Hotfix 专项(major / minor 不适用)
 
-## 4. Hypercare（108 步，发布后 4 周）
+- [ ] 触发条件:发布后 Blocker / Critical 严重 bug
+- [ ] 分支:`hotfix/vX.Y.Z+1` 从最新 release tag checkout
+- [ ] 修复 + 紧急 review(架构师 + Release Manager)
+- [ ] 紧急 release(patch bump)
+- [ ] 同步合并到 `main` 和 `dev`
+- [ ] 通知所有已知集成方
 
-- [ ] 集成方反馈 24 小时内首次响应；
-- [ ] 紧急 bug 优先 hotfix（依 `28_workflow.md` §11.37）；
-- [ ] 性能调优支持（依 `31_pilot_integration_agreement.md`）；
-- [ ] 文档 / FAQ 补全（基于集成方高频问题）；
-- [ ] 4 周末：依 `28_workflow.md` §11.52 写 hypercare retrospective，归入下一 release 规划。
-
-## 5. Hotfix 专项（major / minor 不适用）
-
-- [ ] 触发条件：发布后 Blocker / Critical 严重 bug；
-- [ ] 分支：`hotfix/vX.Y.Z+1` 从最新 release tag checkout；
-- [ ] 修复 + 紧急 review（架构师 + Release Manager）；
-- [ ] 紧急 release（patch bump）；
-- [ ] 同步合并到 `main` 和 `develop`；
-- [ ] 通知所有已知集成方。
-
-## 6. 关联
+## 6. 关联文档
 
 - `28_workflow.md` §10.11 步 102-108、§11.22-§11.26
-- `31_pilot_integration_agreement.md`（pilot 协议）
-- `32_system_test_spec_template.md`（ST 规格）
-- `34_uat_plan_template.md`（UAT 计划）
-- `35_uat_spec_template.md`（UAT 规格）
-- `36_project_plan.md`（项目计划）
-- `37_pr_template.md`（PR 模板）
-- `38_code_review_checklist.md`（CR 清单）
-- `40_postmortem_template.md`（事故复盘）
+- `31_pilot_integration_agreement.md` / `32_system_test_spec_template.md`
+- `34_uat_plan_template.md` / `35_uat_spec_template.md` / `36_project_plan.md`
+- `37_pr_template.md` / `38_code_review_checklist.md` / `40_postmortem_template.md`
+- [`BUILD_VERIFICATION.md`](../../BUILD_VERIFICATION.md) —— §2.8 / §2.11 / §2.12 / §6
+- [`CHANGELOG.md`](../../CHANGELOG.md)
 
 ## 7. Release 签字
 
