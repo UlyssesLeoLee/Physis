@@ -148,8 +148,17 @@ CI 阶段加 `markdown-link-check` / `markdownlint` 验证内链。MVP 阶段手
 ## 3. 已知坑
 
 - `cargo check` 首次会从 crates.io 拉取依赖,约 1-2 分钟(取决于网络)。
-- CI 多平台矩阵见 `.github/workflows/ci.yml`;当前 commit 仅 Windows + Rust 1.95 stable 实测过。
-- `cargo test -p gvpe-ffi` **不**会自动启用 `mock` feature,需手动加 `--features gvpe-ffi/mock`。
+- CI 多平台矩阵见 `.github/workflows/ci.yml`;v0.10.2 修订(2026-10-03)仅在
+  **Windows + Rust 1.98.1 stable** 实测过,MSRV 1.75 / 跨平台 / `cargo deny`
+  **未经本地验证**,需以 CI 结果为准。
+- **构建目录必须隔离**:本机 `CARGO_TARGET_DIR` 是 **User 级环境变量**
+  (`E:\DevCache\cargo\target`),所有 session 与 worktree 共享一个 target 目录 →
+  并行编译会互相抢构建锁并使验证串行化。跑 worktree 验证时应显式覆盖:
+  `$env:CARGO_TARGET_DIR = "D:\DevCache\<project>-<lane>"`。
+- **链接失败先查磁盘**:`error: linking with \`link.exe\` failed: exit code: 1104`
+  是磁盘空间耗尽(E 盘曾只剩 9.4 GB),不是代码问题。
+- `cargo test -p gvpe-ffi` **不**会自动启用 `mock` feature,需手动加 `--features gvpe-ffi/mock`;
+  但 `cargo test --workspace` 会因 feature union 带上 mock(见开发计划 §7.1 缺陷 1)。
 - `cargo +nightly miri` 与 release profile 部分组合会触发 LTO 冲突,需 `cargo +nightly miri test -p X` 而非 `--release`。
 - PowerShell 跑测脚本(`run_mock_tests.ps1` / `run_it_tests.ps1`)用 `cmd.exe /c` 包装,需 Windows 或 pwsh 兼容 shell。
 
