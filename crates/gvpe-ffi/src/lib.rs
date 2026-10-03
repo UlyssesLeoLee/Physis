@@ -12,9 +12,7 @@
 //! - **不写引擎专用 wrapper**: Unity / Unreal / Godot 各自的 binding 留给各引擎侧
 //!   仓库（`gvpe-unity` / `gvpe-unreal` / `gvpe-godot`,post-MVP 规划）。
 //!
-//! ## v0.10 范围
-//!
-//! 本轮新增 body state storage + 真实物理推进 + 3 个场景控制入口。
+//! ## 入口清单（v0.10 + v0.11）
 //!
 //! ### 生命周期入口（5 个）
 //!
@@ -24,11 +22,40 @@
 //! 4. [`gvpe_ffi_body_count`] — 查询 body 数量（读 storage,不读 descriptor）。
 //! 5. [`gvpe_ffi_body_get_transform`] — 读取 body **积分后**的 transform。
 //!
-//! ### 场景控制入口（3 个,本轮新增）
+//! ### 场景控制入口（3 个,v0.10）
 //!
 //! 6. [`gvpe_ffi_body_set_transform`] — 写 body 位置 / 旋转（teleport）。
 //! 7. [`gvpe_ffi_collision_query`] — 两 body 窄相位查询（GJK + EPA）。
 //! 8. [`gvpe_ffi_step_advanced`] — 带 substeps / flags 的参数化步进。
+//!
+//! ### 场景构建入口（5 个,v0.11）
+//!
+//! 9.  [`gvpe_ffi_add_body`] — 追加 body（形状 / 初始位姿 / 质量 / 阻尼）。
+//! 10. [`gvpe_ffi_remove_body`] — 移除 body（索引压缩,见下"索引语义"）。
+//! 11. [`gvpe_ffi_set_gravity`] — 改写场景重力（影响后续 [`gvpe_ffi_step`]）。
+//! 12. [`gvpe_ffi_body_set_velocity`] — 写 body 线速度 / 角速度（注入初速度）。
+//! 13. [`gvpe_ffi_body_get_velocity`] — 读 body 线速度 / 角速度。
+//!
+//! ## 索引语义（`add_body` / `remove_body`,C 端易踩坑点）
+//!
+//! FFI body 索引是**当前存活 body 集合上的稠密 0 基索引**,取值范围恒为
+//! `0 .. gvpe_ffi_body_count()`。契约:
+//!
+//! - [`gvpe_ffi_add_body`] **只在尾部追加**:新 body 的索引 = 调用前的
+//!   [`gvpe_ffi_body_count`] 返回值。
+//! - [`gvpe_ffi_remove_body`] **做保序压缩**:删除索引 `i` 后,原索引 `> i` 的
+//!   所有 body **各自下移一格**（`i` 号位变成原来的 `i+1` 号 body）。
+//!   压缩后最高索引变为 `body_count() - 1`,原 `body_count()` 索引立即失效
+//!   （返 [`FfiError::BodyOutOfBounds`]）。
+//! - **索引不承诺跨集合变更的稳定性**:被删 body 的存储槽位可能被后续
+//!   [`gvpe_ffi_add_body`] 复用,因此 C 端不得缓存索引跨越
+//!   add / remove 操作;需要稳定标识时应由 C 侧自行维护 id → 索引 映射。
+//!
+//! 选择"保序压缩"而非"swap-with-last"或"世代句柄"的原因:稠密 `0..n`
+//! 与既有 [`gvpe_ffi_body_count`] / [`gvpe_ffi_body_get_transform`] 契约
+//! （`0 <= idx < body_count`）一致,C 侧无需处理空洞索引或失效标记。
+//! 代价是移除为 O(n) 内存搬移 —— body 集合变更属于**建场景期**操作,
+//! 不是每帧热路径。
 //!
 //! ### body state storage（T10）
 //!
@@ -50,11 +77,23 @@
 //!
 //! ## 不做（per `ROADMAP.md` §2.3 + `GVPE-DOC-10`）
 //!
-//! - 不暴露 `add_body` / `remove_body` / `set_gravity` 等场景构建 API
-//!   （body 集合在 [`gvpe_ffi_runtime_create`] / descriptor 灌入时固定）。
-//! - 不写引擎 wrapper（同上）。
+//! - 不写引擎 wrapper（binding 留给各引擎侧仓库
+//!   `gvpe-unity` / `gvpe-unreal` / `gvpe-godot`,post-MVP 规划）。
 //! - 不暴露 [`RuntimeDescriptor`] 内部结构（C 端只接触 [`GvpeTransform`]
-//!   + 本轮新增的 [`GvpeQuery`] / [`GvpeCollisionResult`] / [`GvpeStepParams`]）。
+//!   + [`GvpeQuery`] / [`GvpeCollisionResult`] / [`GvpeStepParams`]
+//!   + 本轮新增的 [`GvpeBodyDesc`] / [`GvpeVelocity`]）。
+//! - **不做逐体批量交换接口**（`GVPE-DOC-10` §10.3 要求批量数据交换走批量入口）。
+//!   本 crate 现有 13 个入口全是**逐体**形态:场景构建 / 稀疏访问用得上,
+//!   但每帧全量状态搬运需要后续补批量入口（本轮不实现）。
+//!
+//! ## C 头文件
+//!
+//! `crates/gvpe-ffi/include/gvpe.h` 是由 [`cbindgen`] 从本 crate 的
+//! `#[no_mangle]` / `#[repr(C)]` 表面生成并**提交入库**的产物
+//! （per `GVPE-FR-008` + `26_tech_selection.md` §"FFI 头生成"）。
+//! 重新生成:`cbindgen --config cbindgen.toml --crate gvpe-ffi`
+//! （版本按 `27_qa_register.md` QA-T-03 的要求锁定）。
+//! 布局漂移由 `tests/abi.rs` / `tests/scene.rs` 的 ABI 快照测试拦截。
 //!
 //! ## 错误模型
 //!
@@ -90,7 +129,9 @@ use std::ptr;
 
 use bytemuck::{Pod, Zeroable};
 use gvpe_collision::{epa, gjk, GjkResult, Shape as CollisionShape};
-use gvpe_core::{BodySpec, CoreError, RuntimeDescriptor, ShapeDesc};
+use gvpe_core::{
+    BodySpec, CoreError, InitialTransform, PhysicsProfile, RuntimeDescriptor, ShapeDesc,
+};
 use gvpe_math::{Quat, Vec3};
 use gvpe_memory::{Slab, SlabHandle};
 use thiserror::Error;
@@ -191,15 +232,89 @@ impl From<FfiError> for i32 {
 }
 
 // ============================================================================
+// C 端错误码常量
+// ============================================================================
+//
+// 语义来源:`FfiError::code()`。本组常量是**纯追加**的 C 端可读别名,
+// 让 C 侧能写 `GVPE_ERR_BODY_OUT_OF_BOUNDS` 而不是魔法数字 `4`。
+// 数值与 `FfiError::code()` 的对应关系由 `tests/scene.rs` 的
+// `error_code_constants_match_ffi_error_codes` 测试锁定,改一处必被 CI 捕获。
+
+/// 成功（无错误）。
+///
+/// 注意:`0` 既是成功码,也是 [`FfiError::code`] 的保留值 ——
+/// [`FfiError`] 的所有变体都映射到 `1..=9`,不占用 `0`。
+pub const GVPE_OK: i32 = 0;
+
+/// 句柄或必需指针为 null（[`FfiError::NullHandle`],错误码 `1`）。
+pub const GVPE_ERR_NULL_HANDLE: i32 = 1;
+
+/// 句柄已销毁 / 无效（[`FfiError::DanglingHandle`],错误码 `2`）。
+pub const GVPE_ERR_DANGLING_HANDLE: i32 = 2;
+
+/// Runtime 为空（无 body）（[`FfiError::EmptyRuntime`],错误码 `3`）。
+pub const GVPE_ERR_EMPTY_RUNTIME: i32 = 3;
+
+/// body 索引越界（[`FfiError::BodyOutOfBounds`],错误码 `4`）。
+pub const GVPE_ERR_BODY_OUT_OF_BOUNDS: i32 = 4;
+
+/// `gvpe-core` 错误透传（[`FfiError::Core`],错误码 `5`）。
+pub const GVPE_ERR_CORE: i32 = 5;
+
+/// 边界 panic 被捕获（[`FfiError::Panic`],错误码 `6`）。
+pub const GVPE_ERR_PANIC: i32 = 6;
+
+/// 未知 / 兜底错误（[`FfiError::Unknown`],错误码 `7`）。
+pub const GVPE_ERR_UNKNOWN: i32 = 7;
+
+/// 参数非法（[`FfiError::InvalidArgument`],错误码 `8`）。
+pub const GVPE_ERR_INVALID_ARGUMENT: i32 = 8;
+
+/// 形状不被窄相位支持（[`FfiError::ShapeUnsupported`],错误码 `9`）。
+pub const GVPE_ERR_SHAPE_UNSUPPORTED: i32 = 9;
+
+// ============================================================================
 // Opaque handle 设计
 // ============================================================================
 
 /// Runtime opaque 句柄（C ABI 端类型 = `GvpeRuntime*`）。
 ///
-/// `#[repr(transparent)]` 保证 Rust 端和 C 端布局一致（`GvpeRuntime*` ≡ `*mut ()` 兼容）。
 /// C 端不可解引用,只能传回 destroy / step / query 系列函数。
-#[repr(transparent)]
-pub struct GvpeRuntime(*mut RuntimeInner);
+///
+/// 布局不变式:单字段 `#[repr(C)]` 结构体与其唯一字段（裸指针）逐位同布局,
+/// 因此各 `#[no_mangle]` 入口的 `*mut GvpeRuntime` ABI 与等价于 `*mut ()`
+/// 的写法一致;该不变式由 `tests/scene.rs` 的
+/// `gvpe_runtime_handle_layout_is_one_pointer` 测试守护。
+//
+// 下面这些是设计说明,用 `//` 而非 `///` —— cbindgen 会把 `///` 原样抄进
+// `gvpe.h`,而它们是实现细节,不该出现在 C 端可见的文档里;其中还含有
+// `tests/scene.rs` 的 `header_gvpe_h_declares_opaque_handle_and_hides_internals`
+// 用来做整文件匹配的禁留字符串,若进头文件会让该守护测试自我否定。
+//
+// 为什么是"单私有字段 + `#[repr(C)]`"（两个设计都是为了头文件正确）:
+//
+// 1. 字段类型必须是 cbindgen 解析不出的类型(见字段注释),否则会牵连出私有实现
+//    类型。元组结构体 `pub struct GvpeRuntime(*mut RuntimeInner);` 会被 cbindgen
+//    直接引用并泄漏内部类型。
+// 2. **必须用 `#[repr(C)]` 而不是 `#[repr(transparent)]`**:cbindgen 0.29.4
+//    对 `#[repr(transparent)]` 结构体一律降级成"其唯一字段类型的 typedef"
+//    （`ir::Struct::as_typedef` → `write_struct_or_typedef`）—— C 端写
+//    `GvpeRuntime *rt` 就会变成二级指针（少一层解引用）。
+#[repr(C)]
+pub struct GvpeRuntime {
+    /// 指向 runtime 内部状态的裸指针。**C 端不要读取此字段** ——
+    /// 句柄语义上是不透明的。
+    //
+    // 字段类型写成 `*mut c_void` 而**不是** `*mut RuntimeInner`:cbindgen 会递归
+    // 解析裸指针的指向类型,`RuntimeInner` 是私有实现类型,一旦被解析出来就会在
+    // `gvpe.h` 里生成一个内部类型的 typedef 与 `struct ... *inner;` 字段 ——
+    // 对 C 端泄漏内部类型名,且该 struct 无完整定义,照抄头文件编译不过
+    // (实测:把该类型加进 cbindgen `exclude` 只会得到
+    // `WARN: Can't find RuntimeInner` 并留下一个没有定义的指针类型)。
+    // 改用 `c_void` 后 cbindgen 只生成 `void *inner;`,内部类型完全不可见。
+    // `c_void` → `RuntimeInner` 的转换收敛在 `inner_mut()` / `inner_raw()` 两处。
+    inner: *mut core::ffi::c_void,
+}
 
 // 仅打印类型名,不暴露原始指针地址（避免 leak + 让 Debug 输出在测试中断言更稳定）。
 impl std::fmt::Debug for GvpeRuntime {
@@ -243,21 +358,44 @@ impl BodyState {
     /// 由 `BodySpec` 的 `initial_transform` + `profile` 构造初始 body state。
     ///
     /// 初始线速度 / 角速度为 [`Vec3::ZERO`] —— `BodySpec` 不携带初速度字段。
+    /// [`gvpe_ffi_body_set_velocity`] 是注入初速度的入口。
     fn from_spec(spec: &BodySpec) -> Self {
         let [yaw, pitch, roll] = spec.initial_transform.rotation_yaw_pitch_roll;
+        Self::from_parts(
+            spec.shape,
+            spec.initial_transform.translation,
+            Quat::from_euler_ypr(yaw, pitch, roll),
+            spec.is_static,
+            spec.profile.mass,
+            spec.profile.damping_linear,
+        )
+    }
+
+    /// 由显式分量的构造器（[`from_spec`](Self::from_spec) 与
+    /// [`body_desc_to_state`] 共用）。
+    ///
+    /// 语义约定（与 [`from_spec`](Self::from_spec) 完全一致）:
+    /// - 初始线速度 / 角速度为 [`Vec3::ZERO`];
+    /// - `rotation` 由调用方保证已归一化或为零四元数（[`Quat::normalize`]
+    ///   对零四元数返回 [`Quat::IDENTITY`]）;
+    /// - `mass <= 0.0` → `inv_mass = 0.0`（static body）。
+    fn from_parts(
+        shape: ShapeDesc,
+        position: Vec3,
+        rotation: Quat,
+        is_static: bool,
+        mass: f32,
+        damping_linear: f32,
+    ) -> Self {
         Self {
-            position: spec.initial_transform.translation,
-            rotation: Quat::from_euler_ypr(yaw, pitch, roll),
+            position,
+            rotation,
             linear_velocity: Vec3::ZERO,
             angular_velocity: Vec3::ZERO,
-            shape: spec.shape,
-            is_static: spec.is_static,
-            inv_mass: if spec.profile.mass > 0.0 {
-                1.0 / spec.profile.mass
-            } else {
-                0.0
-            },
-            damping_linear: spec.profile.damping_linear,
+            shape,
+            is_static,
+            inv_mass: if mass > 0.0 { 1.0 / mass } else { 0.0 },
+            damping_linear,
         }
     }
 
@@ -340,18 +478,31 @@ fn rotation_is_finite(q: Quat) -> bool {
     q.x.is_finite() && q.y.is_finite() && q.z.is_finite() && q.w.is_finite()
 }
 
-/// Runtime 内部状态（descriptor 只读 + body state storage + 步进计数）。
+/// Runtime 内部状态（descriptor + body state storage + 索引表 + 步进计数）。
 ///
-/// **T10**: `bodies` 是真正的 body 状态存储（`Slab<BodyState>`）,
+/// **T10**: `bodies` 是真正的 body 状态存储（`Slab<BodyState>`),
 /// [`gvpe_ffi_runtime_create`](super::gvpe_ffi_runtime_create) 时由
 /// `RuntimeDescriptor` 灌入;之后 FFI 读写的都是这份 storage。
 ///
-/// `descriptor` 保留为**只读**的重力 / 形状 / profile 来源 + body 数量真值。
+/// **索引表 `body_index`**:`body_index[i]` = 第 `i` 个存活 body 的
+/// [`SlabHandle`]。FFI body 索引是稠密的 `0..body_count()`,而
+/// [`Slab`] 的 slot index 在 free / 复用后不再等于 FFI 索引,故两者
+/// 必须经本表解耦 —— 这也是 [`gvpe_ffi_remove_body`] 能做**保序压缩**
+/// 的前提（删中间项时只需从 `body_index` 移除对应元素）。
+///
+/// **不变式**: `body_index.len() == bodies.active_count()
+/// == descriptor.body_count()`,且 `descriptor.bodies[i]` 与
+/// `body_index[i]` 描述同一个 body。[`add_body`] / [`remove_body`]
+/// 成对维护 descriptor 与本表。
+///
+/// `descriptor` 保留为只读的形状 / profile 来源 + 重力真值。
 struct RuntimeInner {
     /// 场景描述符（body 列表 + 重力 / 确定性模式等）。
     descriptor: RuntimeDescriptor,
-    /// body 状态池（T10）;slot index = descriptor body index（构造顺序一致）。
+    /// body 状态池（T10）;通过 `body_index` 间接寻址,不直接用 slot index 当 FFI 索引。
     bodies: Slab<BodyState>,
+    /// FFI body 索引 → [`Slab`] 句柄的稠密映射（见本结构体文档的"索引表"）。
+    body_index: Vec<SlabHandle>,
     /// 已推进步数。
     step_count: u64,
     /// **Only under `mock` feature**: mark handle as destroyed so next FFI entry
@@ -383,15 +534,19 @@ impl RuntimeInner {
     /// 统一走本构造器后,新增 `mock_*` 字段只需改这一处,不会再破坏其他构建配置。
     ///
     /// 同时完成 **T10 的 body state 灌入**:按 `descriptor.bodies` 顺序
-    /// 逐个 `allocate` 到 [`Slab`],使 slot index 与 descriptor body index 一致。
+    /// 逐个 `allocate` 到 [`Slab`] 并压入 `body_index`,使 FFI 索引与
+    /// descriptor body 索引一致。
     fn new(descriptor: RuntimeDescriptor) -> Self {
-        let mut bodies = Slab::with_capacity(descriptor.body_count());
+        let count = descriptor.body_count();
+        let mut bodies = Slab::with_capacity(count);
+        let mut body_index = Vec::with_capacity(count);
         for spec in &descriptor.bodies {
-            bodies.allocate(BodyState::from_spec(spec));
+            body_index.push(bodies.allocate(BodyState::from_spec(spec)));
         }
         Self {
             descriptor,
             bodies,
+            body_index,
             step_count: 0,
             #[cfg(feature = "mock")]
             mock_mark_destroyed: false,
@@ -404,24 +559,31 @@ impl RuntimeInner {
         }
     }
 
-    /// 有效 body 数量（storage 真值,而非 descriptor）。
+    /// 有效 body 数量（`body_index` 真值,与 `bodies.active_count()` 恒等）。
     #[inline]
     #[must_use]
     fn body_count(&self) -> usize {
-        self.bodies.active_count()
+        self.body_index.len()
+    }
+
+    /// 把 FFI body 索引翻译成 [`SlabHandle`];越界返 [`FfiError::BodyOutOfBounds`]。
+    #[inline]
+    fn handle_of(&self, body_idx: u32) -> Result<SlabHandle, FfiError> {
+        let count = u32::try_from(self.body_index.len()).unwrap_or(u32::MAX);
+        self.body_index
+            .get(body_idx as usize)
+            .copied()
+            .ok_or(FfiError::BodyOutOfBounds {
+                idx: body_idx,
+                count,
+            })
     }
 
     /// 取 body 状态（按 FFI `body_idx`）;越界返 [`FfiError::BodyOutOfBounds`]。
-    ///
-    /// slot index 与 descriptor body index 一致（构造顺序保证）,
-    /// 故可直接用 `SlabHandle { index: idx, generation: 0 }` 寻址。
     #[inline]
     fn body(&self, body_idx: u32) -> Result<&BodyState, FfiError> {
-        let handle = SlabHandle {
-            index: body_idx,
-            generation: 0,
-        };
-        let count = u32::try_from(self.bodies.active_count()).unwrap_or(u32::MAX);
+        let handle = self.handle_of(body_idx)?;
+        let count = u32::try_from(self.body_index.len()).unwrap_or(u32::MAX);
         self.bodies
             .get(handle)
             .map_err(|_| FfiError::BodyOutOfBounds {
@@ -433,17 +595,58 @@ impl RuntimeInner {
     /// 取 body 状态可变借用。
     #[inline]
     fn body_mut(&mut self, body_idx: u32) -> Result<&mut BodyState, FfiError> {
-        let handle = SlabHandle {
-            index: body_idx,
-            generation: 0,
-        };
-        let count = u32::try_from(self.bodies.active_count()).unwrap_or(u32::MAX);
+        let handle = self.handle_of(body_idx)?;
+        let count = u32::try_from(self.body_index.len()).unwrap_or(u32::MAX);
         self.bodies
             .get_mut(handle)
             .map_err(|_| FfiError::BodyOutOfBounds {
                 idx: body_idx,
                 count,
             })
+    }
+
+    /// 追加一个 body（[`gvpe_ffi_add_body`] 的存储层实现）。
+    ///
+    /// `spec` 与 `state` 必须描述同一个 body:`spec` 进 `descriptor`（保
+    /// 持"descriptor 与索引表同序"的不变式）,`state` 进 [`Slab`] 存储。
+    /// 两者都校验过,故一致性由 [`body_desc_to_spec`] 与
+    /// [`body_desc_to_state`] 的共用校验逻辑保证。
+    ///
+    /// 返回新 body 的 FFI 索引（= 追加前的 `body_count()`）。
+    fn add_body(&mut self, spec: BodySpec, state: BodyState) -> u32 {
+        self.descriptor.add_body(spec);
+        let handle = self.bodies.allocate(state);
+        self.body_index.push(handle);
+        // 追加前的长度即新索引;容量溢出时饱和到 u32::MAX（C 端随后会读到越界错误码）。
+        u32::try_from(self.body_index.len() - 1).unwrap_or(u32::MAX)
+    }
+
+    /// 移除一个 body（[`gvpe_ffi_remove_body`] 的存储层实现）。
+    ///
+    /// **保序压缩**:`body_index` 与 `descriptor.bodies` 同时删除第 `body_idx`
+    /// 项,其后元素整体前移一格 —— 存活 body 的 FFI 索引区间因此始终是
+    /// 稠密的 `0..body_count()`。被释放的 [`Slab`] 槽位进 free list,
+    /// 可能被后续 [`add_body`](Self::add_body) 复用（故 FFI 索引不承诺跨
+    /// 集合变更稳定,见 crate 文档"索引语义"）。
+    ///
+    /// 三处状态（`descriptor.bodies` / `body_index` / [`Slab`]）按同一
+    /// 下标同步增删,维持 [`RuntimeInner`] 文档中的不变式。若 [`Slab::free`]
+    /// 失败,说明索引表与 slab 已不一致（内部不变式破坏,非调用方错误）,
+    /// 返 [`FfiError::Unknown`]。
+    fn remove_body(&mut self, body_idx: u32) -> Result<(), FfiError> {
+        let handle = self.handle_of(body_idx)?;
+        let count = u32::try_from(self.body_index.len()).unwrap_or(u32::MAX);
+        let spec_idx = body_idx as usize;
+        if spec_idx >= self.descriptor.bodies.len() {
+            return Err(FfiError::BodyOutOfBounds {
+                idx: body_idx,
+                count,
+            });
+        }
+        self.descriptor.bodies.remove(spec_idx);
+        self.body_index.remove(spec_idx);
+        self.bodies.free(handle).map_err(|_| FfiError::Unknown)?;
+        Ok(())
     }
 
     /// 用重力推进全部 body 一个时间步（T11 核心;`dt == 0` 为 no-op）。
@@ -469,17 +672,42 @@ impl RuntimeInner {
 impl GvpeRuntime {
     /// 创建新 Runtime（v0.9 skeleton 使用空 descriptor）。
     fn new() -> *mut Self {
-        let handle = Self(Box::into_raw(Box::new(RuntimeInner::new(
-            RuntimeDescriptor::empty(),
-        ))));
+        let handle = Self {
+            inner: Box::into_raw(Box::new(RuntimeInner::new(RuntimeDescriptor::empty()))).cast(),
+        };
         Box::into_raw(Box::new(handle))
     }
     /// Use the given descriptor to construct a runtime. **Mock/test only.**
     #[doc(hidden)]
     #[cfg(any(test, feature = "mock"))]
     pub fn with_descriptor(descriptor: RuntimeDescriptor) -> *mut Self {
-        let handle = Self(Box::into_raw(Box::new(RuntimeInner::new(descriptor))));
+        let handle = Self {
+            inner: Box::into_raw(Box::new(RuntimeInner::new(descriptor))).cast(),
+        };
         Box::into_raw(Box::new(handle))
+    }
+
+    /// 取内部状态的可变引用（`c_void` → `RuntimeInner` 的**唯一**转换点）。
+    ///
+    /// # Safety
+    ///
+    /// 句柄必须来自 [`gvpe_ffi_runtime_create`] 且未被 destroy 两次 —— 与本 crate
+    /// 其余所有 `extern "C"` 入口的句柄契约相同。
+    #[inline]
+    unsafe fn inner_mut(&mut self) -> &mut RuntimeInner {
+        // SAFETY: 调用方保证句柄有效;`inner` 由 `Box::into_raw::<RuntimeInner>`
+        // 产生,`cast` 不改变地址,故反解出的引用指向一个活着的 `RuntimeInner`。
+        unsafe { &mut *self.inner.cast::<RuntimeInner>() }
+    }
+
+    /// 取回内部状态的裸指针（`destroy` 路径需要,要在 drop 之前取出）。
+    ///
+    /// # Safety
+    ///
+    /// 同 [`GvpeRuntime::inner_mut`]。
+    #[inline]
+    const unsafe fn inner_raw(&self) -> *mut RuntimeInner {
+        self.inner.cast::<RuntimeInner>()
     }
 }
 
@@ -512,7 +740,7 @@ pub unsafe extern "C" fn gvpe_ffi_mock_mark_destroyed(handle: *mut GvpeRuntime) 
         return;
     }
     let runtime = unsafe { &mut *handle };
-    let inner = unsafe { &mut *runtime.0 };
+    let inner = unsafe { runtime.inner_mut() };
     inner.mock_mark_destroyed = true;
 }
 
@@ -524,7 +752,7 @@ pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntim
         return;
     }
     let runtime = unsafe { &mut *handle };
-    let inner = unsafe { &mut *runtime.0 };
+    let inner = unsafe { runtime.inner_mut() };
     inner.mock_inject_core_error = Some(code);
 }
 
@@ -536,7 +764,7 @@ pub unsafe extern "C" fn gvpe_ffi_mock_panic_on_next(handle: *mut GvpeRuntime) {
         return;
     }
     let runtime = unsafe { &mut *handle };
-    let inner = unsafe { &mut *runtime.0 };
+    let inner = unsafe { runtime.inner_mut() };
     inner.mock_panic_on_next = true;
 }
 
@@ -548,7 +776,7 @@ pub unsafe extern "C" fn gvpe_ffi_mock_strict_empty_once(handle: *mut GvpeRuntim
         return;
     }
     let runtime = unsafe { &mut *handle };
-    let inner = unsafe { &mut *runtime.0 };
+    let inner = unsafe { runtime.inner_mut() };
     inner.mock_strict_empty_once = true;
 }
 
@@ -661,6 +889,236 @@ pub const GVPE_STEP_FLAG_APPLY_GRAVITY: u32 = 1 << 0;
 pub const GVPE_STEP_FLAG_APPLY_DAMPING: u32 = 1 << 1;
 
 // ============================================================================
+// FFI 数据结构（v0.11 新增: 场景构建入口所需 POD）
+// ============================================================================
+
+/// [`GvpeBodyDesc::shape_kind`] 值:球体（[`ShapeDesc::Sphere`]）。
+pub const GVPE_SHAPE_SPHERE: u32 = 0;
+
+/// [`GvpeBodyDesc::shape_kind`] 值:轴对齐盒（[`ShapeDesc::Box3`]）。
+pub const GVPE_SHAPE_BOX3: u32 = 1;
+
+/// [`GvpeBodyDesc::shape_kind`] 值:平面（[`ShapeDesc::Plane`];窄相位
+/// [`gvpe_ffi_collision_query`] 不支持,见 [`FfiError::ShapeUnsupported`]）。
+pub const GVPE_SHAPE_PLANE: u32 = 2;
+
+/// 跨 FFI 边界的 body 描述（[`gvpe_ffi_add_body`] 的输入）。
+///
+/// C 端定义:
+/// ```c
+/// #define GVPE_SHAPE_SPHERE 0u
+/// #define GVPE_SHAPE_BOX3   1u
+/// #define GVPE_SHAPE_PLANE  2u
+///
+/// typedef struct {
+///     uint32_t shape_kind;       // GVPE_SHAPE_*
+///     float    shape_params[4];  // sphere: [r, -, -, -]
+///                                // box3:   [hx, hy, hz, -]
+///                                // plane:  [nx, ny, nz, offset]
+///     float    translation[3];   // 世界坐标初始位置(米)
+///     float    rotation[4];      // 初始四元数 xyzw;全 0 视为单位四元数
+///     float    mass;             // kg;<= 0 → static body
+///     float    linear_damping;   // 线性阻尼系数,须 ∈ [0, 1]
+/// } GvpeBodyDesc;
+/// ```
+///
+/// 布局:`u32 + [f32;4] + [f32;3] + [f32;4] + f32 + f32`
+/// = `4+16+12+16+4+4` = 56 字节,4 字节对齐,无 padding。
+///
+/// `shape_params` 是**打平的可选参数槽**（不是 union,保证 `Pod` 无效位）:
+/// 各 kind 只读前若干个分量,其余分量被忽略。
+/// 初始线速度 / 角速度**不**在本结构体内 —— 用
+/// [`gvpe_ffi_body_set_velocity`] 注入（[`BodySpec`] 亦不携带初速度字段）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GvpeBodyDesc {
+    /// 形状种类（[`GVPE_SHAPE_SPHERE`] / [`GVPE_SHAPE_BOX3`] / [`GVPE_SHAPE_PLANE`]）。
+    pub shape_kind: u32,
+    /// 形状参数槽（按 `shape_kind` 解释,见类型文档）。
+    pub shape_params: [f32; 4],
+    /// 世界坐标初始位置（米）。
+    pub translation: [f32; 3],
+    /// 初始旋转四元数 `xyzw`（全 0 → 单位四元数;非单位四元数会被归一化）。
+    pub rotation: [f32; 4],
+    /// 质量（kg）;`<= 0.0` 表示 static body（不受重力 / 积分影响）。
+    pub mass: f32,
+    /// 线速度阻尼系数,须落在 `[0, 1]`;`0.0` = 无阻尼。
+    pub linear_damping: f32,
+}
+
+/// 跨 FFI 边界的速度（[`gvpe_ffi_body_set_velocity`] 的输入 /
+/// [`gvpe_ffi_body_get_velocity`] 的输出）。
+///
+/// C 端定义:
+/// ```c
+/// typedef struct {
+///     float linear[3];   // 线速度(米/秒,世界系)
+///     float angular[3];  // 角速度(弧度/秒,世界系)
+/// } GvpeVelocity;
+/// ```
+///
+/// 布局:`[f32;3] + [f32;3]` = 24 字节,4 字节对齐,无 padding。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GvpeVelocity {
+    /// 线速度（米/秒,世界系）。
+    pub linear: [f32; 3],
+    /// 角速度（弧度/秒,世界系）。
+    pub angular: [f32; 3],
+}
+
+/// 校验 `f32` 分量有限（`NaN` / `Inf` 判否）。
+#[inline]
+#[must_use]
+fn is_finite3(v: &[f32; 3]) -> bool {
+    v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
+}
+
+/// 由 [`GvpeBodyDesc`] 校验并构造初始 [`BodyState`]
+/// （[`gvpe_ffi_add_body`] 的状态侧实现）。
+///
+/// 校验失败一律返 [`FfiError::InvalidArgument`]（错误码 `8`),字段名定位到
+/// 出问题的具体槽位,便于 C 端排查:
+/// - `shape_kind` 未知;
+/// - `shape_params` 缺失 / 非正 / 非有限（按 kind 取相应分量）;
+/// - `translation` / `rotation` 含 `NaN` / `Inf`;
+/// - `mass` 为 `NaN` / 负数;
+/// - `linear_damping` 非有限或不在 `[0, 1]`。
+///
+/// `rotation` 走与 [`gvpe_ffi_body_set_transform`] 相同的归一化路径
+/// （非有限 → [`Quat::IDENTITY`];[`Quat::normalize`] 对零四元数返回
+/// [`Quat::IDENTITY`]),故 C 端传全 0 即可表达"无旋转"。
+fn body_desc_to_state(desc: &GvpeBodyDesc) -> Result<BodyState, FfiError> {
+    let shape = match desc.shape_kind {
+        GVPE_SHAPE_SPHERE => {
+            let radius = desc.shape_params[0];
+            if !radius.is_finite() || radius <= 0.0 {
+                return Err(FfiError::InvalidArgument {
+                    field: "shape_params[0]",
+                    value: radius,
+                });
+            }
+            ShapeDesc::Sphere { radius }
+        }
+        GVPE_SHAPE_BOX3 => {
+            let half_extents = [
+                desc.shape_params[0],
+                desc.shape_params[1],
+                desc.shape_params[2],
+            ];
+            if !is_finite3(&half_extents) || half_extents.iter().any(|&h| h <= 0.0) {
+                return Err(FfiError::InvalidArgument {
+                    field: "shape_params",
+                    value: half_extents[0],
+                });
+            }
+            ShapeDesc::Box3 { half_extents }
+        }
+        GVPE_SHAPE_PLANE => {
+            let normal = [
+                desc.shape_params[0],
+                desc.shape_params[1],
+                desc.shape_params[2],
+            ];
+            let offset = desc.shape_params[3];
+            if !is_finite3(&normal) || !offset.is_finite() {
+                return Err(FfiError::InvalidArgument {
+                    field: "shape_params",
+                    value: normal[0],
+                });
+            }
+            ShapeDesc::Plane { normal, offset }
+        }
+        other => {
+            return Err(FfiError::InvalidArgument {
+                field: "shape_kind",
+                // u32 → f32 仅用于错误信息展示,超出 f32 精确范围时误差不影响定位。
+                value: other as f32,
+            });
+        }
+    };
+
+    if !is_finite3(&desc.translation) {
+        return Err(FfiError::InvalidArgument {
+            field: "translation",
+            value: desc.translation[0],
+        });
+    }
+    if !rotation_is_finite(Quat::new(
+        desc.rotation[0],
+        desc.rotation[1],
+        desc.rotation[2],
+        desc.rotation[3],
+    )) {
+        return Err(FfiError::InvalidArgument {
+            field: "rotation",
+            value: desc.rotation[0],
+        });
+    }
+    if desc.mass.is_nan() || desc.mass < 0.0 {
+        return Err(FfiError::InvalidArgument {
+            field: "mass",
+            value: desc.mass,
+        });
+    }
+    if !desc.linear_damping.is_finite() || !(0.0..=1.0).contains(&desc.linear_damping) {
+        return Err(FfiError::InvalidArgument {
+            field: "linear_damping",
+            value: desc.linear_damping,
+        });
+    }
+
+    let rotation = Quat::new(
+        desc.rotation[0],
+        desc.rotation[1],
+        desc.rotation[2],
+        desc.rotation[3],
+    )
+    .normalize();
+    Ok(BodyState::from_parts(
+        shape,
+        Vec3::new(
+            desc.translation[0],
+            desc.translation[1],
+            desc.translation[2],
+        ),
+        rotation,
+        desc.mass <= 0.0,
+        desc.mass,
+        desc.linear_damping,
+    ))
+}
+
+/// 由 [`GvpeBodyDesc`] 校验并构造 descriptor 侧的 [`BodySpec`]
+/// （[`gvpe_ffi_add_body`] 的 descriptor 侧实现,保持"descriptor 与索引表同序"）。
+///
+/// 校验与 [`body_desc_to_state`] **共用同一套前置校验**:本函数先跑一次
+/// [`body_desc_to_state`] 拿校验结果（丢弃 state）,再用 [`gvpe-core`] 的
+/// [`BodySpecBuilder`] 构造 spec,使 `PhysicsProfile::validate` 的不变式
+/// （如 `friction ∈ [0, 1]`）仍然生效 —— 本描述符只暴露 `mass` 与
+/// `linear_damping`,其余 profile 字段取 [`PhysicsProfile::default_solid`]。
+fn body_desc_to_spec(desc: &GvpeBodyDesc) -> Result<BodySpec, FfiError> {
+    let state = body_desc_to_state(desc)?;
+    let is_static = desc.mass <= 0.0;
+    let mut profile = if is_static {
+        PhysicsProfile::default_static()
+    } else {
+        PhysicsProfile::from_mass(desc.mass)
+    };
+    profile.damping_linear = desc.linear_damping;
+    BodySpec::builder()
+        .shape(state.shape)
+        .transform(InitialTransform {
+            translation: state.position,
+            rotation_yaw_pitch_roll: [0.0, 0.0, 0.0],
+        })
+        .profile(profile)
+        .static_(is_static)
+        .build()
+        .map_err(FfiError::Core)
+}
+
+// ============================================================================
 // 5 个 extern "C" 入口（per ROADMAP §5.3）
 // ============================================================================
 
@@ -694,7 +1152,7 @@ pub extern "C" fn gvpe_ffi_runtime_destroy(handle: *mut GvpeRuntime) {
         // `Box::from_raw` 重建 Box 所有权,drop 时释放 RuntimeInner + 外层 GvpeRuntime。
         unsafe {
             let outer = Box::from_raw(handle);
-            let inner_ptr = outer.0;
+            let inner_ptr = outer.inner_raw();
             drop(outer);
             drop(Box::from_raw(inner_ptr));
         }
@@ -731,7 +1189,7 @@ pub extern "C" fn gvpe_ffi_step(handle: *mut GvpeRuntime, dt: f32) -> i32 {
         // SAFETY: handle 非空 + 来自 create + 未被 free;仅 mutate 不释放。
         let runtime = unsafe { &mut *handle };
         // SAFETY: outer 句柄由 create 创建,Box 拥有 RuntimeInner;此处仅取借用 mutate。
-        let inner = unsafe { &mut *runtime.0 };
+        let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
         #[cfg(feature = "mock")]
@@ -776,7 +1234,7 @@ pub extern "C" fn gvpe_ffi_body_count(handle: *mut GvpeRuntime) -> i32 {
         }
         // SAFETY: 同 `gvpe_ffi_step` —— handle 有效,仅读取 body storage。
         let runtime = unsafe { &mut *handle };
-        let inner = unsafe { &mut *runtime.0 };
+        let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
         #[cfg(feature = "mock")]
@@ -824,7 +1282,7 @@ pub extern "C" fn gvpe_ffi_body_get_transform(
         }
         // SAFETY: handle 有效;仅读取 storage 与 out（写 out 单独走下方 unsafe 块）。
         let runtime = unsafe { &mut *handle };
-        let inner = unsafe { &mut *runtime.0 };
+        let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
         #[cfg(feature = "mock")]
@@ -887,7 +1345,7 @@ pub extern "C" fn gvpe_ffi_body_set_transform(
         }
         // SAFETY: handle 有效;仅取借用 mutate。transform 的解引用在下方单独 unsafe 块。
         let runtime = unsafe { &mut *handle };
-        let inner = unsafe { &mut *runtime.0 };
+        let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
         #[cfg(feature = "mock")]
@@ -959,7 +1417,7 @@ pub extern "C" fn gvpe_ffi_collision_query(
         }
         // SAFETY: handle 有效;仅取借用读 storage。query / out 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
-        let inner = unsafe { &mut *runtime.0 };
+        let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
         #[cfg(feature = "mock")]
@@ -1063,7 +1521,7 @@ pub extern "C" fn gvpe_ffi_step_advanced(
         }
         // SAFETY: handle 有效;仅取借用 mutate。params 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
-        let inner = unsafe { &mut *runtime.0 };
+        let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
         #[cfg(feature = "mock")]
@@ -1118,13 +1576,320 @@ pub extern "C" fn gvpe_ffi_step_advanced(
 }
 
 // ============================================================================
+// v0.11: 5 个场景构建 extern "C" 入口
+// ============================================================================
+//
+// C 端建场景的最小完整链路:
+//   create → set_gravity → add_body × N → (body_set_velocity) → step × M
+//   → body_get_transform / body_get_velocity → remove_body → destroy
+//
+// 索引语义（add / remove 的稠密 0 基索引 + 保序压缩契约）见 crate 文档
+// "索引语义"一节。
+
+/// 追加一个 body;成功返 `0`,失败返错误码。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_add_body(GvpeRuntime* handle, const GvpeBodyDesc* desc);
+/// ```
+///
+/// **追加语义**:新 body 的 FFI 索引 = 调用前的
+/// [`gvpe_ffi_body_count`] 返回值（只在尾部追加,不重排既有索引）。
+///
+/// **新 body 的状态**取自 `desc`（形状 / 初始位姿 / 质量 / 阻尼）,
+/// 线速度与角速度初始化为 0 —— 需要初速度时紧随其后调
+/// [`gvpe_ffi_body_set_velocity`]。`mass <= 0.0` 的 body 为 static
+/// （不受 [`gvpe_ffi_step`] 的重力 / 积分影响）。
+///
+/// 校验失败时**不**改动 runtime（原子失败）:descriptor 与 body 存储在
+/// [`body_desc_to_spec`] / [`body_desc_to_state`] 全部成功之后才写入。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): handle 或 `desc` 为 null。
+/// - `8` (`InvalidArgument`): `shape_kind` 未知、`shape_params` 非正 /
+///   非有限、`translation` / `rotation` 含 `NaN` / `Inf`、`mass` 为 `NaN` /
+///   负数、`linear_damping` 非有限或不在 `[0, 1]`。
+/// - `6` (`Panic`): 内部 panic。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_add_body(handle: *mut GvpeRuntime, desc: *const GvpeBodyDesc) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() || desc.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。desc 的解引用在下方 unsafe 块。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        // SAFETY: 调用方保证 desc 指向至少 1 个 GvpeBodyDesc 大小的有效可读内存,
+        // 且在本调用返回前保持有效（FFI 契约:输入参数生命周期覆盖本次调用）。
+        let incoming = unsafe { *desc };
+        // 先跑完两侧校验再落盘:失败时 runtime 状态完全不变。
+        let spec = body_desc_to_spec(&incoming)?;
+        let state = body_desc_to_state(&incoming)?;
+        inner.add_body(spec, state);
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 移除一个 body;成功返 `0`,失败返错误码。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_remove_body(GvpeRuntime* handle, uint32_t body_idx);
+/// ```
+///
+/// **保序压缩语义**（C 端易踩坑点,务必照此使用）:
+/// - `body_idx` 是**当前存活集合上的稠密 0 基索引**,合法区间
+///   `0 .. gvpe_ffi_body_count()`;
+/// - 删除后原索引 `> body_idx` 的 body **各自下移一格**（`body_idx` 号位
+///   变成原来的 `body_idx + 1` 号 body）;
+/// - 新的最高索引为 `body_count() - 1`,原 `body_count()` 索引**立即失效**
+///   （后续访问返 `4`）;
+/// - 被删 body 的存储槽位可能被后续 [`gvpe_ffi_add_body`] 复用,因此
+///   **索引不承诺跨集合变更稳定** —— 需要稳定标识时由 C 侧维护
+///   `id → index` 映射,并在每次 add / remove 后重建。
+///
+/// 移除是 `O(n)` 内存搬移,属**建场景期**操作,不是每帧热路径。
+/// 被移除的 body 不再参与 [`gvpe_ffi_step`] 与
+/// [`gvpe_ffi_collision_query`]。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): handle 为 null。
+/// - `4` (`BodyOutOfBounds`): `body_idx >= body_count()`。
+/// - `6` (`Panic`): 内部 panic。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_remove_body(handle: *mut GvpeRuntime, body_idx: u32) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        inner.remove_body(body_idx)?;
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 改写场景重力（影响**之后**的 [`gvpe_ffi_step`] / [`gvpe_ffi_step_advanced`]）;
+/// 成功返 `0`,失败返错误码。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_set_gravity(GvpeRuntime* handle, float gx, float gy, float gz);
+/// ```
+///
+/// 单位为 `m/s²`。不改写 body 已有速度 —— 已积累的下落速度保持不变
+/// （与真实引擎"改重力不清速度"一致）。static body 不受重力影响。
+/// [`gvpe_ffi_runtime_create`] 建出的 runtime 默认重力为 `(0, -9.81, 0)`
+/// （见 [`gvpe_core::RuntimeDescriptor::empty`]）,本入口用于覆盖它
+/// （如设为 `(0, 0, 0)` 关重力,或用于无阻尼自由落体的数值实验）。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): handle 为 null。
+/// - `8` (`InvalidArgument`): `gx` / `gy` / `gz` 任一为 `NaN` / `Inf`
+///   （字段名报为 `gravity.x` / `gravity.y` / `gravity.z`）。
+/// - `6` (`Panic`): 内部 panic。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_set_gravity(handle: *mut GvpeRuntime, gx: f32, gy: f32, gz: f32) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        // 逐分量校验并给出最具体的字段名（C 端按名定位）。
+        for (field, value) in [("gravity.x", gx), ("gravity.y", gy), ("gravity.z", gz)] {
+            if !value.is_finite() {
+                return Err(FfiError::InvalidArgument { field, value });
+            }
+        }
+        inner.descriptor.gravity = Vec3::new(gx, gy, gz);
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 写 body 的线速度 / 角速度;成功返 `0`,失败返错误码。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_body_set_velocity(
+///     GvpeRuntime* handle, uint32_t body_idx, const GvpeVelocity* velocity
+/// );
+/// ```
+///
+/// 与 [`gvpe_ffi_body_set_transform`] 的"teleport"语义一样,本入口**只
+/// 写速度、不动位姿**。注入初速度是让 C 端能搭出真实场景（如抛体、
+/// 旋转陀螺）的必要入口 —— [`GvpeBodyDesc`] 与
+/// [`gvpe_core::BodySpec`] 均不携带初速度字段。
+///
+/// static body（`mass <= 0`）允许写入速度,但 [`gvpe_ffi_step`] 的积分器
+/// 对 static body 是 no-op,故该速度不会被使用。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): handle 或 `velocity` 为 null。
+/// - `4` (`BodyOutOfBounds`): `body_idx >= body_count()`。
+/// - `8` (`InvalidArgument`): `linear` / `angular` 任一分量为 `NaN` /
+///   `Inf`（字段名报为 `linear.x` … / `angular.z`）。
+/// - `6` (`Panic`): 内部 panic。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_body_set_velocity(
+    handle: *mut GvpeRuntime,
+    body_idx: u32,
+    velocity: *const GvpeVelocity,
+) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() || velocity.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。velocity 的解引用在下方 unsafe 块。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        // SAFETY: 调用方保证 velocity 指向至少 1 个 GvpeVelocity 大小的有效可读内存,
+        // 且在本调用返回前保持有效（FFI 契约:输入参数生命周期覆盖本次调用）。
+        let v = unsafe { *velocity };
+        // 先校验全部分量再写,避免半写状态。
+        for (field, value) in [
+            ("linear.x", v.linear[0]),
+            ("linear.y", v.linear[1]),
+            ("linear.z", v.linear[2]),
+            ("angular.x", v.angular[0]),
+            ("angular.y", v.angular[1]),
+            ("angular.z", v.angular[2]),
+        ] {
+            if !value.is_finite() {
+                return Err(FfiError::InvalidArgument { field, value });
+            }
+        }
+        let state = inner.body_mut(body_idx)?;
+        state.linear_velocity = Vec3::new(v.linear[0], v.linear[1], v.linear[2]);
+        state.angular_velocity = Vec3::new(v.angular[0], v.angular[1], v.angular[2]);
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 读 body 的线速度 / 角速度;成功填 `out_velocity` 并返 `0`,失败返错误码。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_body_get_velocity(
+///     GvpeRuntime* handle, uint32_t body_idx, GvpeVelocity* out_velocity
+/// );
+/// ```
+///
+/// 读的是 body 状态存储中的**当前**速度,含 [`gvpe_ffi_step`] 累计的重力
+/// 累积项 —— 自由落体第 `n` 步后应读到 `v_n = g * n * dt`。
+/// 与 [`gvpe_ffi_body_get_transform`] 一致:失败时**不触碰** `out_velocity`。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): handle 或 `out_velocity` 为 null。
+/// - `4` (`BodyOutOfBounds`): `body_idx >= body_count()`。
+/// - `6` (`Panic`): 内部 panic。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_body_get_velocity(
+    handle: *mut GvpeRuntime,
+    body_idx: u32,
+    out_velocity: *mut GvpeVelocity,
+) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() || out_velocity.is_null() {
+            return Err(FfiError::NullHandle); // 复用 NullHandle 表示 null 输出
+        }
+        // SAFETY: handle 有效;仅读取 storage。out_velocity 的写入在下方 unsafe 块。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        let state = inner.body(body_idx)?;
+        let v = GvpeVelocity {
+            linear: [
+                state.linear_velocity.x,
+                state.linear_velocity.y,
+                state.linear_velocity.z,
+            ],
+            angular: [
+                state.angular_velocity.x,
+                state.angular_velocity.y,
+                state.angular_velocity.z,
+            ],
+        };
+        // SAFETY: 调用方保证 out_velocity 指向至少 1 个 GvpeVelocity 大小的有效可写内存,
+        // 且生命周期内不与其他写线程并发（callers' responsibility per doc）。
+        unsafe {
+            *out_velocity = v;
+        }
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+// ============================================================================
 // 集成测试（仅保留需要访问私有状态的最小集）
 // ============================================================================
 //
 // 大部分测试已迁移到 `crates/gvpe-ffi/tests/abi.rs`（v0.9+ 拆分）,此处的
 // `mod tests` 仅保留需要访问 `RuntimeInner` 私有字段的 happy-path 测试
-// （构造含 body 的 runtime,绕开 FFI 侧缺失的 `add_body` 入口）。
-// 通用 API / ABI 错误码 / 确定性 / ABI 布局快照见 `tests/abi.rs`。
+// （含 descriptor / 索引表不变式的断言）。
+// 通用 API / ABI 错误码 / 确定性 / ABI 布局快照见 `tests/abi.rs`,
+// 场景构建入口（add / remove / set_gravity / velocity）的端到端与 ABI
+// 快照见 `tests/scene.rs`。
 
 #[cfg(test)]
 mod tests {
@@ -1177,7 +1942,9 @@ mod tests {
             desc.add_body(b);
         }
         let inner = RuntimeInner::new(desc);
-        let handle = GvpeRuntime(Box::into_raw(Box::new(inner)));
+        let handle = GvpeRuntime {
+            inner: Box::into_raw(Box::new(inner)).cast(),
+        };
         Box::into_raw(Box::new(handle))
     }
 
@@ -1831,5 +2598,335 @@ mod tests {
         assert!(rotation_is_finite(Quat::IDENTITY));
         assert!(!rotation_is_finite(Quat::new(f32::NAN, 0.0, 0.0, 1.0)));
         assert!(!rotation_is_finite(Quat::new(0.0, f32::INFINITY, 0.0, 1.0)));
+    }
+
+    // ------------------------------------------------------------------------
+    // v0.11: 场景构建入口 —— 私有状态层（descriptor / 索引表 / slab 三方不变式）
+    // ------------------------------------------------------------------------
+
+    /// 构造一份合法的球体 [`GvpeBodyDesc`]（半径 0.5、质量 1.0、无阻尼）。
+    fn make_sphere_desc(y: f32) -> GvpeBodyDesc {
+        GvpeBodyDesc {
+            shape_kind: GVPE_SHAPE_SPHERE,
+            shape_params: [0.5, 0.0, 0.0, 0.0],
+            translation: [0.0, y, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            mass: 1.0,
+            linear_damping: 0.0,
+        }
+    }
+
+    /// 经 FFI 入口追加一个 body（内部复用 `body_desc_to_*` 校验链）。
+    fn add_desc(inner: &mut RuntimeInner, desc: &GvpeBodyDesc) -> Result<u32, FfiError> {
+        let spec = body_desc_to_spec(desc)?;
+        let state = body_desc_to_state(desc)?;
+        Ok(inner.add_body(spec, state))
+    }
+
+    /// 三方不变式断言：`body_index` / `Slab` / `descriptor.bodies` 必须同长同序。
+    fn assert_invariant(inner: &RuntimeInner, context: &str) {
+        assert_eq!(
+            inner.body_index.len(),
+            inner.bodies.active_count(),
+            "{context}: body_index 与 slab active_count 应一致"
+        );
+        assert_eq!(
+            inner.body_index.len(),
+            inner.descriptor.body_count(),
+            "{context}: body_index 与 descriptor 应一致"
+        );
+        // 每个索引都必须能经索引表命中 slab 槽位。
+        for i in 0..inner.body_count() {
+            let idx = u32::try_from(i).unwrap_or(u32::MAX);
+            assert!(
+                inner.body(idx).is_ok(),
+                "{context}: 索引 {i} 应命中存活 body"
+            );
+        }
+    }
+
+    #[test]
+    // 这里比较的是"按精确构造值写入、未经任何运算即读回"的位级往返契约
+    // （y 由 `make_sphere_desc` 直接给定，`add_body` 不参与计算），
+    // 故要求逐位相等而非带容差比较。
+    #[allow(clippy::float_cmp)]
+    fn add_body_returns_appended_index_and_keeps_invariant() {
+        let mut inner = RuntimeInner::new(gvpe_core::RuntimeDescriptor::empty());
+        for i in 0..3_u32 {
+            let idx = add_desc(&mut inner, &make_sphere_desc(i as f32))
+                .expect("合法球体 desc 应构造成功");
+            assert_eq!(idx, i, "add_body 应返回追加前的 body_count");
+        }
+        assert_eq!(inner.body_count(), 3);
+        assert_invariant(&inner, "连续追加 3 个 body 后");
+        // 追加的 body 位置按写入值保留,且顺序与写入顺序一致。
+        for i in 0..3_u32 {
+            assert_eq!(inner.body(i).expect("应命中").position.y, i as f32);
+        }
+    }
+
+    #[test]
+    // 同上：42.0 是精确构造的写入值，读回应逐位相等。
+    #[allow(clippy::float_cmp)]
+    fn add_body_appends_to_existing_descriptor_scene() {
+        // 由 descriptor 建出的 runtime 上追加,新 body 索引接在既有之后。
+        let handle = runtime_with_bodies(vec![make_test_body(), make_test_body()]);
+        {
+            // SAFETY: handle 由本模块 helper 创建且尚未 destroy;借用不跨越下方 destroy。
+            let inner = unsafe { (*handle).inner_mut() };
+            assert_eq!(inner.body_count(), 2);
+            let idx = add_desc(inner, &make_sphere_desc(42.0)).expect("应构造成功");
+            assert_eq!(idx, 2, "新 body 索引 = 追加前的 body_count");
+            assert_invariant(inner, "descriptor 场景上追加后");
+            assert_eq!(inner.body(2).expect("应命中").position.y, 42.0);
+        }
+        gvpe_ffi_runtime_destroy(handle);
+    }
+
+    #[test]
+    // 同上：0.0 / 2.0 是精确构造的写入值，压缩后的读回应逐位相等。
+    #[allow(clippy::float_cmp)]
+    fn remove_body_compacts_indices_preserving_order() {
+        // 3 个 body（y = 0, 1, 2）删中间 → 剩 2 个,y 依次为 0, 2（保序,不与末尾交换）。
+        let mut inner = RuntimeInner::new(gvpe_core::RuntimeDescriptor::empty());
+        for i in 0..3_u32 {
+            add_desc(&mut inner, &make_sphere_desc(i as f32)).expect("应构造成功");
+        }
+        inner.remove_body(1).expect("索引 1 应可删");
+        assert_eq!(inner.body_count(), 2);
+        assert_invariant(&inner, "删除中间项后");
+        assert_eq!(inner.body(0).expect("应命中").position.y, 0.0);
+        assert_eq!(
+            inner.body(1).expect("应命中").position.y,
+            2.0,
+            "保序压缩:原索引 2 的 body 下移到 1"
+        );
+        // descriptor 同步压缩。
+        assert_eq!(inner.descriptor.bodies.len(), 2);
+    }
+
+    #[test]
+    fn remove_body_invalidates_previous_last_index() {
+        let mut inner = RuntimeInner::new(gvpe_core::RuntimeDescriptor::empty());
+        for i in 0..3_u32 {
+            add_desc(&mut inner, &make_sphere_desc(i as f32)).expect("应构造成功");
+        }
+        inner.remove_body(0).expect("应可删");
+        // 压缩后最高索引为 1;原 2 号索引必须失效。
+        assert!(inner.body(2).is_err(), "原最高索引应失效");
+        assert_eq!(
+            inner.body(2).unwrap_err().code(),
+            FfiError::BodyOutOfBounds { idx: 2, count: 2 }.code()
+        );
+        // 删到空之后,索引 0 也失效。
+        assert!(inner.remove_body(0).is_ok());
+        assert!(inner.remove_body(0).is_ok());
+        assert_eq!(inner.body_count(), 0);
+        assert!(inner.body(0).is_err(), "空集合上索引 0 应失效");
+        assert_invariant(&inner, "删空后");
+    }
+
+    #[test]
+    // 同上：99.0 是精确构造的写入值，复用槽位后的读回应逐位相等。
+    #[allow(clippy::float_cmp)]
+    fn remove_body_frees_slot_for_reuse_by_later_add() {
+        // 被删槽位进 free list,后续 add 复用之;索引表因此必须按句柄（含世代）寻址,
+        // 不能像旧实现那样硬编码 generation = 0。
+        let mut inner = RuntimeInner::new(gvpe_core::RuntimeDescriptor::empty());
+        for i in 0..3_u32 {
+            add_desc(&mut inner, &make_sphere_desc(i as f32)).expect("应构造成功");
+        }
+        inner.remove_body(1).expect("应可删");
+        let new_idx = add_desc(&mut inner, &make_sphere_desc(99.0)).expect("应构造成功");
+        assert_eq!(new_idx, 2, "复用槽位后索引仍按稠密顺序追加");
+        assert_invariant(&inner, "复用槽位后");
+        // 新 body 可读,且读到的是它自己的数据（而非被删 body 的残留）。
+        assert_eq!(inner.body(2).expect("应命中").position.y, 99.0);
+    }
+
+    #[test]
+    fn body_desc_to_state_zero_rotation_means_identity() {
+        // C 端常见写法：rotation 全 0 → 单位四元数（不产生 NaN）。
+        let mut desc = make_sphere_desc(0.0);
+        desc.rotation = [0.0; 4];
+        let state = body_desc_to_state(&desc).expect("全 0 四元数应被接受");
+        assert_eq!(state.rotation, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn body_desc_to_state_normalizes_non_unit_rotation() {
+        let mut desc = make_sphere_desc(0.0);
+        desc.rotation = [0.0, 0.0, 0.0, 5.0];
+        let state = body_desc_to_state(&desc).expect("非单位四元数应被归一化");
+        assert!((state.rotation.w - 1.0).abs() < 1e-6, "长度 5 → identity");
+    }
+
+    #[test]
+    fn body_desc_to_state_mass_zero_yields_static_body() {
+        let mut desc = make_sphere_desc(5.0);
+        desc.mass = 0.0;
+        let state = body_desc_to_state(&desc).expect("mass = 0 应被接受");
+        assert!(state.is_static, "mass = 0 → static body");
+        assert!(!state.is_dynamic(), "static body 不受积分");
+        assert!(state.inv_mass.abs() <= F32_EPS, "static 的 inv_mass 应为 0");
+    }
+
+    #[test]
+    fn body_desc_to_state_rejects_invalid_inputs() {
+        // 逐项非法输入 → InvalidArgument(8),且错误码与既有契约一致。
+        let mut desc = make_sphere_desc(0.0);
+
+        desc.shape_kind = 99;
+        assert_eq!(
+            body_desc_to_state(&desc).unwrap_err().code(),
+            FfiError::InvalidArgument {
+                field: "shape_kind",
+                value: 99.0
+            }
+            .code()
+        );
+
+        let base = make_sphere_desc(0.0);
+        desc = base;
+        desc.shape_params[0] = 0.0;
+        assert!(matches!(
+            body_desc_to_state(&desc),
+            Err(FfiError::InvalidArgument { .. })
+        ));
+
+        desc = base;
+        desc.translation[1] = f32::NAN;
+        assert!(matches!(
+            body_desc_to_state(&desc),
+            Err(FfiError::InvalidArgument { .. })
+        ));
+
+        desc = base;
+        desc.rotation[2] = f32::INFINITY;
+        assert!(matches!(
+            body_desc_to_state(&desc),
+            Err(FfiError::InvalidArgument { .. })
+        ));
+
+        desc = base;
+        desc.mass = -1.0;
+        assert!(matches!(
+            body_desc_to_state(&desc),
+            Err(FfiError::InvalidArgument { .. })
+        ));
+
+        desc = base;
+        desc.linear_damping = 1.5;
+        assert!(matches!(
+            body_desc_to_state(&desc),
+            Err(FfiError::InvalidArgument { .. })
+        ));
+
+        desc = base;
+        desc.shape_kind = GVPE_SHAPE_BOX3;
+        desc.shape_params = [0.0, 1.0, 1.0, 0.0];
+        assert!(matches!(
+            body_desc_to_state(&desc),
+            Err(FfiError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn body_desc_to_spec_and_state_agree_on_shape_and_position() {
+        // descriptor 侧与状态侧必须描述同一个 body（索引表不变式的前提）。
+        let desc = make_sphere_desc(3.5);
+        let state = body_desc_to_state(&desc).expect("应构造成功");
+        let spec = body_desc_to_spec(&desc).expect("应构造成功");
+        assert_eq!(spec.shape, state.shape);
+        assert_eq!(spec.initial_transform.translation, state.position);
+        assert_eq!(spec.is_static, state.is_static);
+        assert!(
+            (spec.profile.mass - 1.0).abs() < 1e-6,
+            "mass 应透传到 profile"
+        );
+        assert!(
+            (spec.profile.damping_linear - desc.linear_damping).abs() <= F32_EPS,
+            "阻尼应透传到 profile"
+        );
+    }
+
+    #[test]
+    fn set_gravity_zero_disables_acceleration_but_keeps_velocity() {
+        // 关重力后 step 不再加速,但已有速度仍推进位置（"改重力不清速度"）。
+        let handle = gvpe_ffi_runtime_create();
+        let desc = make_sphere_desc(10.0);
+        assert_eq!(
+            gvpe_ffi_add_body(handle, std::ptr::addr_of!(desc)),
+            0,
+            "add_body 应成功"
+        );
+        assert_eq!(gvpe_ffi_set_gravity(handle, 0.0, 0.0, 0.0), 0);
+        let v = GvpeVelocity {
+            linear: [1.0, 0.0, 0.0],
+            angular: [0.0; 3],
+        };
+        assert_eq!(
+            gvpe_ffi_body_set_velocity(handle, 0, std::ptr::addr_of!(v)),
+            0
+        );
+        let dt = 0.5_f32;
+        assert_eq!(gvpe_ffi_step(handle, dt), 0);
+        assert_eq!(gvpe_ffi_step(handle, dt), 0);
+        let out = read_transform(handle, 0);
+        assert_f32_slice_close(
+            &out.translation,
+            &[1.0, 10.0, 0.0],
+            "零重力下应匀速直线运动 1.0",
+        );
+        let mut vel = GvpeVelocity {
+            linear: [0.0; 3],
+            angular: [0.0; 3],
+        };
+        assert_eq!(
+            gvpe_ffi_body_get_velocity(handle, 0, std::ptr::addr_of_mut!(vel)),
+            0
+        );
+        assert_f32_slice_close(&vel.linear, &[1.0, 0.0, 0.0], "零重力不应改变速度");
+        gvpe_ffi_runtime_destroy(handle);
+    }
+
+    #[test]
+    fn add_body_then_advance_matches_semi_implicit_euler() {
+        // 半隐式 Euler 的闭式解（v_0 = 0, x_0 = 0, 每步 v += g*dt, x += v*dt）:
+        //   v_n = n * g * dt
+        //   x_n = g * dt^2 * n(n+1)/2
+        // 这里逐项与理论式比对（计算结果 → 带容差比较）。
+        let handle = gvpe_ffi_runtime_create();
+        assert_eq!(gvpe_ffi_set_gravity(handle, 0.0, -9.81, 0.0), 0);
+        let desc = make_sphere_desc(0.0);
+        assert_eq!(gvpe_ffi_add_body(handle, std::ptr::addr_of!(desc)), 0);
+        let (dt, steps) = (1.0_f32 / 60.0, 60_u32);
+        let g = -9.81_f32;
+        for _ in 0..steps {
+            assert_eq!(gvpe_ffi_step(handle, dt), 0);
+        }
+        let out = read_transform(handle, 0);
+        let n = steps as f32;
+        let expected_v = g * n * dt;
+        let expected_x = g * dt * dt * (n * (n + 1.0) * 0.5);
+        assert!(
+            (out.translation[1] - expected_x).abs() < 1e-3,
+            "半隐式 Euler 下落位移应 ≈ {expected_x}, 实际 {}",
+            out.translation[1]
+        );
+        let mut vel = GvpeVelocity {
+            linear: [0.0; 3],
+            angular: [0.0; 3],
+        };
+        assert_eq!(
+            gvpe_ffi_body_get_velocity(handle, 0, std::ptr::addr_of_mut!(vel)),
+            0
+        );
+        assert!(
+            (vel.linear[1] - expected_v).abs() < 1e-4,
+            "累积速度应 ≈ {expected_v}, 实际 {}",
+            vel.linear[1]
+        );
+        gvpe_ffi_runtime_destroy(handle);
     }
 }
