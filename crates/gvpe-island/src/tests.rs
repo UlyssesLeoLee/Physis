@@ -28,10 +28,7 @@ fn members(islands: &Islands, id: IslandId) -> Vec<BodyIndex> {
 
 /// 一个以 `origin.x` 为中心、半尺寸 0.5 的立方体 AABB。
 fn box_at(x: f32) -> Aabb {
-    Aabb::new(
-        Vec3::new(x - 0.5, -0.5, -0.5),
-        Vec3::new(x + 0.5, 0.5, 0.5),
-    )
+    Aabb::new(Vec3::new(x - 0.5, -0.5, -0.5), Vec3::new(x + 0.5, 0.5, 0.5))
 }
 
 // ===== 基础形态 =====
@@ -120,7 +117,10 @@ fn star_topology_single_island() {
     let contacts = pairs(&(1..=9).map(|i| (0u32, i)).collect::<Vec<_>>());
     let islands = Islands::from_contacts(10, &contacts);
     assert_eq!(islands.count(), 1);
-    assert_eq!(members(&islands, IslandId::new(0)), (0..10).collect::<Vec<_>>());
+    assert_eq!(
+        members(&islands, IslandId::new(0)),
+        (0..10).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -169,7 +169,10 @@ fn out_of_range_queries_are_none_or_empty() {
     assert_eq!(islands.island_of(2), None);
     assert_eq!(islands.island_of(u32::MAX), None);
     assert_eq!(islands.members(IslandId::new(2)), &[] as &[BodyIndex]);
-    assert_eq!(islands.members(IslandId::new(u32::MAX)), &[] as &[BodyIndex]);
+    assert_eq!(
+        islands.members(IslandId::new(u32::MAX)),
+        &[] as &[BodyIndex]
+    );
 }
 
 #[test]
@@ -187,7 +190,10 @@ fn contact_pair_helpers() {
 #[test]
 fn from_contacts_checked_rejects_overflow() {
     let err = Islands::from_contacts_checked(usize::MAX, &[]);
-    assert_eq!(err, Err(IslandBuildError::BodyCountOverflow(usize::MAX, u32::MAX)));
+    assert_eq!(
+        err,
+        Err(IslandBuildError::BodyCountOverflow(usize::MAX, u32::MAX))
+    );
     let ok = Islands::from_contacts_checked(3, &pairs(&[(0, 2)]));
     assert_eq!(ok.expect("3 body 合法").count(), 2);
 }
@@ -351,12 +357,21 @@ fn batches_are_stable_and_complete() {
     assert_eq!(batches.len(), islands.count());
     for (idx, batch) in batches.iter().enumerate() {
         // 下标 == 编号，顺序稳定
-        assert_eq!(batch.island, IslandId::new(u32::try_from(idx).unwrap_or(u32::MAX)));
+        assert_eq!(
+            batch.island,
+            IslandId::new(u32::try_from(idx).unwrap_or(u32::MAX))
+        );
         // 成员严格升序
-        assert!(batch.bodies.windows(2).all(|w| w[0] < w[1]), "成员必升序: {batch:?}");
+        assert!(
+            batch.bodies.windows(2).all(|w| w[0] < w[1]),
+            "成员必升序: {batch:?}"
+        );
     }
     // 展平后恰好覆盖 0..body_count 且无重复
-    let flat: Vec<BodyIndex> = batches.iter().flat_map(|b| b.bodies.iter().copied()).collect();
+    let flat: Vec<BodyIndex> = batches
+        .iter()
+        .flat_map(|b| b.bodies.iter().copied())
+        .collect();
     let mut sorted = flat.clone();
     sorted.sort_unstable();
     sorted.dedup();
@@ -378,11 +393,11 @@ fn handles_bridge_roundtrip() {
     let islands = Islands::from_contacts(5, &pairs(&[(0, 1), (2, 3)]));
     let handles = islands.handles();
     assert_eq!(handles.len(), 3);
-    let ids: Vec<IslandId> = handles
-        .iter()
-        .map(|&h| IslandId::from_handle(h))
-        .collect();
-    assert_eq!(ids, vec![IslandId::new(0), IslandId::new(1), IslandId::new(2)]);
+    let ids: Vec<IslandId> = handles.iter().map(|&h| IslandId::from_handle(h)).collect();
+    assert_eq!(
+        ids,
+        vec![IslandId::new(0), IslandId::new(1), IslandId::new(2)]
+    );
     // to_handle 无损
     assert_eq!(IslandId::new(7).to_handle().0, 7);
     assert_eq!(Islands::from_contacts(0, &[]).handles().len(), 0);
@@ -393,7 +408,10 @@ fn stats_consistency() {
     let islands = Islands::from_contacts(7, &pairs(&[(0, 1), (1, 2), (4, 5), (4, 4), (9, 9)]));
     let stats = islands.stats();
     assert_eq!(stats.body_count, 7);
-    assert_eq!(stats.island_count, u32::try_from(islands.count()).unwrap_or(u32::MAX));
+    assert_eq!(
+        stats.island_count,
+        u32::try_from(islands.count()).unwrap_or(u32::MAX)
+    );
     assert_eq!(stats.largest_size, 3);
     assert_eq!(stats.largest_island, Some(IslandId::new(0)));
     assert_eq!(stats.singleton_count, 2); // {3} 与 {6}
@@ -424,7 +442,10 @@ fn large_scale_smoke_10k() {
         }
     }
     let islands = Islands::from_contacts(u32::try_from(TOTAL).unwrap_or(u32::MAX), &contacts);
-    assert_eq!(islands.body_count(), u32::try_from(TOTAL).unwrap_or(u32::MAX));
+    assert_eq!(
+        islands.body_count(),
+        u32::try_from(TOTAL).unwrap_or(u32::MAX)
+    );
     assert_eq!(islands.count(), ISLANDS);
     assert!(islands.sizes().iter().all(|&s| s == PER));
     assert_eq!(islands.stats().singleton_count, 0);

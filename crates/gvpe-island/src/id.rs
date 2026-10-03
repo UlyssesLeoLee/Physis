@@ -108,7 +108,10 @@ impl ContactPair {
         if self.a <= self.b {
             self
         } else {
-            Self { a: self.b, b: self.a }
+            Self {
+                a: self.b,
+                b: self.a,
+            }
         }
     }
 
@@ -116,7 +119,10 @@ impl ContactPair {
     #[inline]
     #[must_use]
     pub const fn flipped(self) -> Self {
-        Self { a: self.b, b: self.a }
+        Self {
+            a: self.b,
+            b: self.a,
+        }
     }
 
     /// 是否自环（`a == b`）。

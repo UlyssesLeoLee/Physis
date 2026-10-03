@@ -21,7 +21,7 @@
 //! 4. **成员升序**：同一扫描顺带把 body 追加进所属批次，故每个
 //!    [`IslandBatch::bodies`] 严格升序。
 //!
-//! 全流程不使用 `HashMap`（SipHash 随机种子会破坏可复现性）、不使用浮点
+//! 全流程不使用 `HashMap`（`SipHash` 随机种子会破坏可复现性）、不使用浮点
 //! 比较、不使用线程。`deterministic` feature（与 `gvpe-core` / `gvpe-collision`
 //! 同名对齐 per DEC-006）在本 crate 是**占位**：上述确定性是无条件生效的，
 //! 不需要开关。
@@ -213,7 +213,7 @@ impl Islands {
         // root → island 编号的临时映射；按 body 升序首次遇到时分配，实现
         // "编号按分量最小成员升序"（确定性机制第 3 条）。
         let mut root_to_island: Vec<IslandId> = vec![IslandId::new(UNSET); n];
-        for body in 0..n {
+        for (body, slot) in island_of_body.iter_mut().enumerate().take(n) {
             let root = uf.find(u32::try_from(body).unwrap_or(u32::MAX)) as usize;
             let existing = root_to_island[root].index();
             let id = if existing == UNSET {
@@ -231,7 +231,7 @@ impl Islands {
             batches[id.index() as usize]
                 .bodies
                 .push(u32::try_from(body).unwrap_or(u32::MAX));
-            island_of_body[body] = id;
+            *slot = id;
         }
 
         let sizes: Vec<usize> = batches.iter().map(|b| b.bodies.len()).collect();
@@ -250,7 +250,7 @@ impl Islands {
             }
         }
 
-        debug_assert!(island_of_body.len() == n);
+        debug_assert_eq!(island_of_body.len(), n);
         debug_assert_eq!(batches.len(), sizes.len());
         let island_count = to_u32_saturating(batches.len());
 
@@ -371,10 +371,7 @@ impl Islands {
     /// `IslandHandle::is_invalid()`，理由见 [`IslandId::to_handle`]）。
     #[must_use]
     pub fn handles(&self) -> Vec<gvpe_core::IslandHandle> {
-        self.batches
-            .iter()
-            .map(|b| b.island.to_handle())
-            .collect()
+        self.batches.iter().map(|b| b.island.to_handle()).collect()
     }
 
     /// 测试专用：返回 `(island_of_body, batches)` 两个内部缓冲的容量。
@@ -452,7 +449,11 @@ fn overlapping_pairs(aabbs: &[Aabb]) -> (Vec<ContactPair>, u32) {
         active.retain(|&other| aabbs[other].max.x >= min_x);
         for &other in &active {
             if aabbs[idx].overlaps(aabbs[other]) {
-                let (lo, hi) = if idx < other { (idx, other) } else { (other, idx) };
+                let (lo, hi) = if idx < other {
+                    (idx, other)
+                } else {
+                    (other, idx)
+                };
                 pairs.push(ContactPair::new(
                     u32::try_from(lo).unwrap_or(u32::MAX),
                     u32::try_from(hi).unwrap_or(u32::MAX),

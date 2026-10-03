@@ -18,15 +18,18 @@
 //! `find` 用**迭代**实现（不用递归），避免长链（星形 / 链式拓扑）下的栈溢出。
 
 /// 并查集：body 索引 `[0, count)` 上的等价关系。
+///
+/// `mod union_find` 本身是 crate 私有的，故内部项用 `pub` 即可 —— `redundant_pub_crate`
+/// 指出 `pub(super)` / `pub(crate)` 在私有模块内属冗余可见性（不会泄漏到 crate 外）。
 #[derive(Clone, Debug)]
-pub(crate) struct UnionFind {
+pub struct UnionFind {
     /// `parent[i]` 为 i 的父指针；根节点满足 `parent[root] == root`。
     parent: Vec<u32>,
 }
 
 impl UnionFind {
     /// 构造 `count` 个互不连通的节点。
-    pub(crate) fn with_count(count: usize) -> Self {
+    pub fn with_count(count: usize) -> Self {
         let mut parent = Vec::with_capacity(count);
         for i in 0..count {
             parent.push(u32::try_from(i).unwrap_or(u32::MAX));
@@ -35,7 +38,7 @@ impl UnionFind {
     }
 
     /// 节点数量。
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.parent.len()
     }
 
@@ -45,7 +48,7 @@ impl UnionFind {
     ///
     /// `x >= self.len()` 时索引越界 panic —— 调用方（[`crate::Islands`]）保证
     /// 传入索引合法。
-    pub(crate) fn find(&mut self, x: u32) -> u32 {
+    pub fn find(&mut self, x: u32) -> u32 {
         let mut root = x;
         while self.parent[root as usize] != root {
             root = self.parent[root as usize];
@@ -65,7 +68,7 @@ impl UnionFind {
     /// # Panics
     ///
     /// `a` / `b` 越界时 panic（见 [`find`](Self::find)）。
-    pub(crate) fn union(&mut self, a: u32, b: u32) {
+    pub fn union(&mut self, a: u32, b: u32) {
         let ra = self.find(a);
         let rb = self.find(b);
         if ra == rb {

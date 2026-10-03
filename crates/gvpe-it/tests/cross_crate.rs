@@ -256,9 +256,9 @@ fn case_it_06_end_to_end_round_trip() {
         let actual = scenario
             .get_transform(i)
             .unwrap_or_else(|e| panic!("body {} get_transform 失败 rc={}", i, e));
-        // DeterministicFixture::bodies() 风格:idx=0→(0,0,0),idx=1→(1,0,0),...
-        // 但我们这里用 builder 默认 0,0,0 位置;且 builder 不按 idx 偏移
-        // —— 这是 v0.9 skeleton 的简化 fixture。断言"5 body 全部有限且 translation 一致"
+        // builder 默认所有 body 初始 translation 均为 (0,0,0)(不按 idx 偏移),
+        // 因此 5 个 body 在同样重力下应落到同一 y。断言覆盖:
+        // 全部有限 + 下落位移等于解析解 + x/z 不受重力影响。
         for c in actual.translation.iter() {
             assert!(
                 c.is_finite(),
@@ -267,16 +267,27 @@ fn case_it_06_end_to_end_round_trip() {
                 actual
             );
         }
-        // builder 默认所有 body translation 都是 (0,0,0)
-        let expected_translation = [0.0_f32; 3];
-        for j in 0..3 {
+        // v0.10 起 `gvpe_ffi_step` 真做半隐式(symplectic)Euler 积分,不再是只递增
+        // 计数器。10 步 @dt=1/60、重力 (0,-9.81,0) 的解析位移:
+        //   y_N = g*dt^2 * (1+2+...+N) = -9.81/3600 * 55 = -0.149875
+        // 故此处按该解析值精确断言(比"位置不变"更强的契约),x/z 仍为 0。
+        let dt = 1.0_f32 / 60.0;
+        let steps = 10.0_f32;
+        let expected_y = -9.81 * dt * dt * steps * (steps + 1.0) / 2.0;
+        assert!(
+            (actual.translation[1] - expected_y).abs() < 1e-5,
+            "body {} 下落位移失配: ffi={} expected={}",
+            i,
+            actual.translation[1],
+            expected_y
+        );
+        for j in [0_usize, 2_usize] {
             assert!(
-                (actual.translation[j] - expected_translation[j]).abs() < 1e-5,
-                "body {} translation[{}] 失配: ffi={} expected={}",
+                actual.translation[j].abs() < 1e-6,
+                "body {} translation[{}] 不应被重力改变: {}",
                 i,
                 j,
-                actual.translation[j],
-                expected_translation[j]
+                actual.translation[j]
             );
         }
         checker.add_pass();

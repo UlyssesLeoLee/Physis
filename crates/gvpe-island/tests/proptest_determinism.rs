@@ -24,17 +24,20 @@ use proptest::prelude::*;
 /// 接触对策略：`body_count` 个 body 内的任意端点对（含自环 / 重复 / 反向）。
 fn contact_pairs_strategy(body_count: u32) -> impl Strategy<Value = Vec<ContactPair>> {
     let n = body_count.max(1);
-    proptest::collection::vec((0..n, 0..n), 0..48)
-        .prop_map(|raw| {
-            raw.into_iter()
-                .map(|(a, b)| ContactPair::new(a, b))
-                .collect()
-        })
+    proptest::collection::vec((0..n, 0..n), 0..48).prop_map(|raw| {
+        raw.into_iter()
+            .map(|(a, b)| ContactPair::new(a, b))
+            .collect()
+    })
 }
 
 /// 确定性洗牌：xorshift64 + Fisher–Yates。
 fn shuffle<T>(items: &mut [T], seed: u64) {
-    let mut state = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
+    let mut state = if seed == 0 {
+        0x9E37_79B9_7F4A_7C15
+    } else {
+        seed
+    };
     for i in (1..items.len()).rev() {
         state ^= state << 13;
         state ^= state >> 7;

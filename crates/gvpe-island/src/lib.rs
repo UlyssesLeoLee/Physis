@@ -33,7 +33,7 @@
 //!
 //! 详见下方 `KNOWN_GAPS`。
 //!
-//! ## 已知缺口（KNOWN_GAPS）— v0.10 → v0.11 待补
+//! ## 已知缺口（`KNOWN_GAPS`）— v0.10 → v0.11 待补
 //!
 //! | # | 维度 | v0.10 现状 | v0.11 候选 |
 //! |---|---|---|---|
@@ -45,7 +45,6 @@
 //! | 6 | 重叠判定来源 | [ `Islands::from_aabbs` ] 自带最小 SAP（为使 AABB 入口自洽 + 定义 NaN 行为）;生产应消费 `gvpe-collision::broad_phase` | 视依赖面决策是否改为薄适配层（会新增 `gvpe-collision` 依赖）|
 //! | 7 | `deterministic` feature | 与 `gvpe-core` / `gvpe-collision` 同名对齐 per DEC-006 的**占位**开关;本 crate 无条件确定性（无浮点排序 / 无 `HashMap` / 无线程）| 若 v0.11 引入并行构建,以此开关切换"串行规范序"与"并行分块后按代表元归并" |
 //! | 8 | 性能基准 / miri | **未做**（无 `[[bench]]`;未跑 miri）| v0.11 补 criterion 基准（10k body 扫描耗时）与 miri |
-
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]
