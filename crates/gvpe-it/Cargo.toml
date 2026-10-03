@@ -10,7 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = false
-description = "集成测试 (Integration Test) —— gvpe-math + gvpe-core + gvpe-ffi 跨 crate 调用路径验证 (per docs/IT_TEST_DESIGN.md)"
+description = "集成测试 (Integration Test) —— 跨 crate 调用路径验证: math/core/ffi 数据流 + dynamics/collision/solver 物理集成 (per docs/IT_TEST_DESIGN.md)"
 
 [lints]
 workspace = true
@@ -23,6 +23,12 @@ crate-type = ["rlib"]
 gvpe-math = { workspace = true }
 gvpe-core = { workspace = true }
 gvpe-ffi  = { workspace = true, features = ["mock"] }
+# --- 第 2 阶段 (T7): 物理 crate 集成 ---
+# gvpe-solver 已在 [workspace.dependencies]; gvpe-dynamics / gvpe-collision 尚未登记进
+# workspace.dependencies,故此处直接用 path + version(与 workspace 内其余成员写法一致)。
+gvpe-solver    = { workspace = true }
+gvpe-dynamics  = { path = "../gvpe-dynamics", version = "0.1.0" }
+gvpe-collision = { path = "../gvpe-collision", version = "0.1.0" }
 bytemuck = { workspace = true }
 thiserror = { workspace = true }
 
