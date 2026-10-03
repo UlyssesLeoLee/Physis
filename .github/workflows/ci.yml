@@ -32,8 +32,9 @@ jobs:
           # 锁 MSRV 验证（DEC-001）
       - name: Install Rust toolchain (MSRV 1.75)
         uses: dtolnay/rust-toolchain@1.75.0
-        with:
-          components: clippy
+        # 不装 clippy 组件：本 job 从不在 1.75 上跑 clippy（clippy 一律由
+        # rust-toolchain.toml 的 stable 提供，见下方 "Clippy (PR)" 步骤）。
+        # 装一个从不使用的组件只是白白拖慢 runner。
 
       - name: Cache cargo registry
         uses: Swatinem/rust-cache@v2
@@ -41,12 +42,47 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
 
-      - name: MSRV build check
+      # ==========================================================================
+      # MSRV 门禁:用 **rustc 1.75.0 本身**验证,不是用 clippy 模拟。
+      #
+      # 为什么 `cargo check` 能拦住 clippy 抓不到的东西:
+      #   1.75 的 rustc 遇到"在 const 上下文调用了当时还非常数的 API"时报
+      #   **E0015**(`cannot call non-const fn in constants` —— 官方 error index
+      #   https://doc.rust-lang.org/error_codes/E0015.html),这是**硬错误**,
+      #   不是 lint,`-D warnings` 与否都会红。
+      #   典型例子:`Vec::len` / `Vec::is_empty` 直到 Rust **1.87** 才 const 化
+      #   (std 源码上的 `#[rustc_const_stable(feature = "const_vec_string_slice",
+      #   since = "1.87.0")]`),所以 `const fn` 里调它们在 1.75 下必炸。
+      #   本仓已真实踩过一次:commit d0aceb6 修掉的 `gvpe-it` `fail_count()`。
+      #
+      # 工具链解析(rustup 优先级,高 → 低):
+      #   `+1.75.0` 命令行参数 > RUSTUP_TOOLCHAIN > `rustup override set` >
+      #   仓库根 rust-toolchain.toml > `rustup default`。
+      # `dtolnay/rust-toolchain` 内部会跑 `rustup default <tc>`,而本步骤在
+      # "Install (stable)" 之后执行,若无 rust-toolchain.toml 则 stable 会被
+      # 顶掉。本仓有 rust-toolchain.toml(channel = "stable"),它优先于
+      # `rustup default`,所以 Clippy / Test 步骤仍跑在 stable 上。
+      # 本步骤只依赖 `+1.75.0` 显式指定,**不**使用 `rustup override set`:
+      # override 若在步骤中途失败会残留在 runner 上,给后续步骤留下隐患。
+      #
+      # 已知覆盖边界(**不要**贸然加 `--all-targets`,见下方说明):
+      #   `cargo check` 不编译 `#[cfg(test)]` / `tests/` / `benches`,因此这几处
+      #   的 MSRV 违规当前**不在**本门禁覆盖范围内。
+      #   加 `--all-targets` 会引入 dev-deps,而实测 proptest 1.11.0 声明
+      #   `rust-version = 1.85` > 1.75,会直接让本门禁恒为红。
+      #   修法:先把 proptest 钉到 1.75 兼容版本并提交 Cargo.lock(本仓当前
+      #   .gitignore 忽略 Cargo.lock,见 BUILD_VERIFICATION.md §2.8),
+      #   之后才谈把测试目标纳入 MSRV 门禁。
+      # ==========================================================================
+      - name: MSRV build check (rustc 1.75.0)
         run: |
-          rustup override set 1.75.0
+          # 三种 feature 组合都要过:--all-features / 默认 / --no-default-features。
+          # `--all-features` 是超集但不是"默认组合"的超集(某个 crate 的 default
+          # feature 关闭、别的 feature 打开的组合只能由无参调用覆盖),故显式补。
           cargo +1.75.0 check --workspace --all-features
+          cargo +1.75.0 check --workspace
           cargo +1.75.0 check --workspace --no-default-features
-          rustup override unset
+          echo "MSRV 1.75 OK (all-features / default / no-default-features)"
 
       - name: Clippy (PR)
         run: cargo clippy --workspace --all-features --all-targets
@@ -56,6 +92,14 @@ jobs:
 
       - name: Test (PR — no default features)
         run: cargo test --workspace --no-default-features
+
+      # examples/rust 是**独立** workspace(自带空 `[workspace]` 表),不属于本
+      # workspace 的成员,所以上面的 `--workspace` 系列命令不会覆盖它。
+      # 这里显式跑一遍,防止 README 里的"怎么用"示例随 crate 演进而腐坏。
+      - name: Examples (Rust 使用示例)
+        run: |
+          cargo run --manifest-path examples/rust/Cargo.toml --bin free_fall
+          cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 
       - name: cargo tree artifact (AC-02 验证)
         run: |
@@ -135,6 +179,13 @@ jobs:
           cargo test --workspace --no-default-features
 
       - name: cargo deny check
+        # cargo-deny 未在本地实测(见 BUILD_VERIFICATION.md §2.8)。
+        # 预期:licenses / bans / sources 通过;`multiple-versions = "warn"` 与
+        # `unused-allowed-license` 默认 warn 只出告警(实测图里有 6 个 crate 存在
+        # 多版本、allow 列表有 7 个未被用到),不会让本步失败。
+        # 真正会让本步失败的是 advisories(yanked = "deny")或 bans 命中拒绝清单。
+        # 本仓未提交 Cargo.lock(.gitignore 第 11 行),故解析结果随时间漂移 ——
+        # 依赖侧引入高 MSRV / 被 yank 的版本时本步可能突然变红。
         run: |
           cargo install --locked cargo-deny
           cargo deny check
@@ -167,6 +218,22 @@ jobs:
           path: artifacts/
 
   # ========== 跨平台编译验证（main / dev）==========
+  #
+  # 矩阵依据(GitHub 官方 runner-images README 的 YAML label 表):
+  #   ubuntu-latest      = Ubuntu 24.04 **x64**   → x86_64-unknown-linux-gnu  原生
+  #   ubuntu-22.04-arm   = Ubuntu 22.04 **arm64**(GA,非 preview) → aarch64-unknown-linux-gnu 原生
+  #   macos-latest       = macOS 26 **arm64**    → aarch64-apple-darwin 原生 / x86_64-apple-darwin 交叉
+  #   windows-latest     = Windows Server 2025 x64 → x86_64-pc-windows-msvc 原生
+  #
+  # ⚠️ macos-latest 是 **arm64** 主机,所以 `x86_64-apple-darwin` 那一行是
+  # **交叉编译**(host=arm64-apple-darwin)。dtolnay/rust-toolchain 会用
+  # `targets:` 装上 x86_64 的 std,链接依赖 Xcode 的 universal SDK —— 通常可行,
+  # 但这是本矩阵里唯一"host ≠ target"的组合,历史上没有实测记录,首次跑通/跑红
+  # 都请记录到 BUILD_VERIFICATION.md §3。
+  #
+  # crate-type 兼容性:`gvpe-ffi` 的 `crate-type = ["staticlib", "rlib"]`
+  # (crates/gvpe-ffi/Cargo.toml)在这 5 个 target 上都是受支持的 crate 类型
+  # (staticlib 是 tier-1 target 的标准类型);注意它**不含** `cdylib`。
   cross-platform:
     name: Cross-Platform Build (${{ matrix.os }} / ${{ matrix.target }})
     runs-on: ${{ matrix.os }}

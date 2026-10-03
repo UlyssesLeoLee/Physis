@@ -1,0 +1,15 @@
+# 独立 workspace（空 [workspace] 表）—— 使本目录下的示例不受仓库根 workspace
+# 的成员解析约束，详见 examples/README.md。
+[workspace]
+
+[package]
+name = "gvpe-examples"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Physis Rust 侧可运行示例（非发布包）"
+
+[dependencies]
+gvpe-math = { path = "../../crates/gvpe-math" }
+gvpe-collision = { path = "../../crates/gvpe-collision" }
+gvpe-dynamics = { path = "../../crates/gvpe-dynamics" }
