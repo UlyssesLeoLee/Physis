@@ -90,6 +90,39 @@ impl Shape {
             }
         }
     }
+
+    /// 形状是否全部有限（`NaN` / `Inf` 检查）。
+    ///
+    /// **数据契约**：GJK / EPA 对含 `NaN` 的输入无定义输出（不 panic，但会产出
+    /// `NaN` 字段）；调用方应先用本方法校验。新增的 SAT / 多点流形入口
+    /// （[`crate::sat_box_box`] / [`crate::narrow_phase_manifold`]）对非有限输入
+    /// 返回 `None` 而非产生 `NaN` 接触点。
+    #[inline]
+    #[must_use]
+    pub fn is_finite(&self) -> bool {
+        match self {
+            Self::Sphere { center, radius } => vec3_is_finite(*center) && radius.is_finite(),
+            Self::Box {
+                center,
+                half_extents,
+                rotation,
+            } => {
+                vec3_is_finite(*center)
+                    && vec3_is_finite(*half_extents)
+                    && rotation.x.is_finite()
+                    && rotation.y.is_finite()
+                    && rotation.z.is_finite()
+                    && rotation.w.is_finite()
+            }
+            Self::ConvexHull { points } => points.iter().all(|p| vec3_is_finite(*p)),
+        }
+    }
+}
+
+/// 分量级有限性检查。
+#[inline]
+fn vec3_is_finite(v: Vec3) -> bool {
+    v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
 /// 严格三分量符号：`> 0 → 1.0`，`< 0 → -1.0`，`== 0 → 0.0`。

@@ -2,10 +2,13 @@
 //!
 //! 依据 `GVPE-DOC-06`（06_collision_design.md）：
 //!
-//! - **粗筛**：[`broad_phase`] —— MVP 选 Sweep-and-Prune（SAP），沿 X 轴 sweep + 3D 二次检查。
+//! - **粗筛**：[`broad_phase`] —— Sweep-and-Prune（SAP）主入口，沿 X 轴 sweep + 3D 二次检查；
+//!   [`bvh_broad_phase`] —— 并存的 AABB BVH 路径（median split 构建 + 显式栈遍历）。
 //! - **精筛**：[`narrow_phase::gjk`] —— GJK（Minkowski difference + 单纯形迭代）；
-//!   [`epa::epa`] —— 穿透深度（与 GJK 配对）。
-//! - **接触流形**：[`ContactManifold`] / [`ContactPoint`]（per §7.1）。
+//!   [`epa::epa`] —— 穿透深度（与 GJK 配对）；
+//!   [`sat_box_box`] / [`sat_plane_box`] / [`sat_sphere_box`] —— SAT 专路径（design doc §6.3 MVP 选型）。
+//! - **接触流形**：[`ContactManifold`] / [`ContactPoint`] / [`ContactPoints`]（per §7.1，容量 4）；
+//!   生成入口 [`narrow_phase_manifold`] / [`clip_box_box_manifold`]。
 //!
 //! ## Crate 级 lint 允许说明
 //!
@@ -22,12 +25,13 @@
 //!
 //! ## 与 `06_collision_design.md` 的偏差
 //!
-//! | 维度 | design doc MVP 选型 | v0.7 实现 | 备注 |
+//! | 维度 | design doc MVP 选型 | 当前实现 | 备注 |
 //! |---|---|---|---|
-//! | 精筛算法 | SAT（§6.3） | **GJK + EPA** | brief 显式要求 GJK+EPA；SAT 留 v0.8 补全 |
-//! | Plane 形状 | MVP（§6.2） | **跳过** | Plane 非闭合，GJK 不适用；落 post-MVP |
-//! | Convex Hull | post-MVP（§6.2） | **v0.7 落地** | point cloud → 隐式凸包 MVP 实现 |
-//! | Multi-point manifold | — | **单点** | design doc §7.1 示例用 `SmallVec<[ContactPoint; 4]>`；本 crate v0.7 用 `Vec` 简化 |
+//! | 精筛算法 | SAT（§6.3） | GJK + EPA **+ SAT 专路径** | SAT 落地 Box-Box / Plane-Box / Sphere-Box 三条专路径；GJK+EPA 保留为通用兜底（支持 ConvexHull） |
+//! | Plane 形状 | MVP（§6.2） | `Shape` 枚举未含 Plane | Plane 非闭合，GJK 不适用；本 crate 改以独立 [`Plane`] 结构承载，仅供 [`sat_plane_box`] 专路径使用，不进 `Shape` 枚举 |
+//! | Convex Hull | post-MVP（§6.2） | 已落地 | point cloud → 隐式凸包 MVP 实现（GJK / EPA 路径） |
+//! | Multi-point manifold | —（§7.1 用 `SmallVec<[ContactPoint; 4]>`） | **多点（≤ 4）** | 固定内联缓冲 [`ContactPoints`]（无 `smallvec` 依赖）+ Box-Box 裁剪生成 |
+//! | 粗筛算法 | SAP（§6.1） | SAP 主入口 **+ BVH 并存路径** | [`broad_phase`] 保持 SAP 签名与语义；[`bvh_broad_phase`] 为并存的新增路径 |
 //!
 //! 详见下方 `KNOWN_GAPS`。
 //!
@@ -36,33 +40,54 @@
 //! - 不消费 `ContactManifold` 的求解器行（属 `gvpe-constraint` crate，本 crate 仅产出）；
 //! - 不写 `Constraint` 节点到图（运行时约束不是图节点）；
 //! - 不做三角网 / Heightfield 精筛（post-MVP）；
-//! - 不暴露 `broad_phase` 之外的内部状态（SAP 的 active list / EPA 的 polytope 全部私有）。
+//! - 不暴露 SAP / BVH 的内部状态（active list / 节点池 / EPA polytope 全部私有）。
 //!
 //! ## 安全政策
 //!
-//! - 无 `unsafe` 代码（GJK / EPA / SAP 全部 safe + 标量数学）；
+//! - 无 `unsafe` 代码（GJK / EPA / SAT / SAP / BVH 全部 safe + 标量数学）；
 //! - 所有公开类型实现 `Debug`（`workspace.lints` `missing_debug_implementations` 强制）；
 //! - 所有公开项均文档化（`workspace.lints` `missing_docs` 强制）。
 //!
 //! ## 已知缺口（KNOWN_GAPS）— DDD Review 必查
 //!
-//! 1. **与 design doc §6.3 MVP 选型偏差**：brief 要求 GJK+EPA，design doc MVP 选 SAT。
-//!    v0.7 选 GJK+EPA（brief 优先），SAT 在 v0.8 补全（Box-Box / Box-Plane / Sphere-Box
-//!    路径仍可用 GJK 兜底，但 performance 差于 SAT 专路径）。
-//! 2. **Plane 形状未实现**：非闭合体，GJK 不适用；post-MVP 由半空间测试实现。
-//! 3. **Single-point manifold**：v0.7 manifold 限 1 接触点；v0.8 改 `SmallVec<[ContactPoint; 4]>`
-//!    + clipping 生成多接触点。
-//! 4. **`gvpe-memory` 暂未实际消费**：broad/narrow 内部用 `Vec` 暂存；v0.8+ 集成
-//!    `Arena` / `Pool` 做"零分配热路径"（`gvpe-memory` 依赖仍声明以备扩展）。
-//! 5. **未与 `gvpe-core::ShapeDesc` 桥接**：本 crate 自有 [`Shape`] 枚举（需 OBB 旋转 +
-//!    凸包点云，`gvpe-core::ShapeDesc` 不含这些）；v0.8+ `gvpe-shape` 落地后写适配器。
-//! 6. **未做 miri 测试**（CI 强制 miri：见 `gvpe-memory` §0）；本 crate 全 safe 代码，
-//!    v0.8+ 在 miri stable 后补全。
-//! 7. **未做性能基准**（`criterion` 已在 workspace deps 但本 crate 未引入 `[[bench]]`）；
-//!    SAP / GJK / EPA 性能基线留 v0.8+。
-//! 8. **确定性模式 `deterministic` feature 占位**（与 `gvpe-memory` 对齐，DEC-006）；
-//!    本 crate v0.7 内部已按 IEEE 754 严格运算（不依赖排序稳定性的浮点路径），
-//!    feature 实质效果留 v0.8+ 实测。
+//! 状态取值：**已关闭** / **部分关闭** / **开放**。
+//!
+//! | # | 缺口 | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | design doc §6.3 MVP 选型为 SAT，实现为 GJK+EPA | **部分关闭** | [`sat_box_box`] / [`sat_plane_box`] / [`sat_sphere_box`] 三条 SAT 专路径已落地（15 轴最小穿透轴 / 最小分离量）；GJK+EPA 保留为通用兜底。SAT 专路径覆盖面 = design doc 列的 3 个组合，其余形状组合仍走 GJK |
+//! | 2 | Plane 形状未实现（非闭合，GJK 不适用） | **部分关闭** | 新增独立 [`Plane`] 结构 + [`sat_plane_box`] 半空间测试（Box-Plane 场景可用）。`Shape` 枚举不含 Plane 变体（约束"不改已有 pub 类型"），故纯 GJK 路径仍不支持 Plane |
+//! | 3 | Single-point manifold（design doc §7.1 要求 ≤ 4 点） | **已关闭** | [`ContactPoints`] 固定内联容量 4（等价 `SmallVec<[ContactPoint; 4]>`，无新依赖）+ [`clip_box_box_manifold`]（Sutherland–Hodgman 裁剪）+ [`narrow_phase_manifold`] 阶段化入口；输出按位置字典序排序保证确定性 |
+//! | 4 | `gvpe-memory` 未实际消费 | **开放** | broad / narrow 内部仍用 `Vec` 暂存候选对与节点池。BVH 路径的节点池与遍历栈为栈上固定容量 + `Vec`，未接 `Arena` / `Pool` 的"零分配热路径" |
+//! | 5 | 未与 `gvpe-core::ShapeDesc` 桥接 | **开放** | 本 crate 维持自有 [`Shape`] 枚举（需 OBB 旋转 + 凸包点云）；`gvpe-shape` 适配器不在本 crate 域内 |
+//! | 6 | 未做 miri 测试 | **开放** | 本 crate 全 safe 代码、无 `unsafe`；miri 验证不在本 crate 的测试编排内 |
+//! | 7 | 未做性能基准 | **部分关闭** | 新增 `tests_v010::bvh_perf_report` 以 `std::time::Instant` 实测 SAP vs BVH（N = 100 / 1000 / 10000 × grid / slab / dense）并 `--nocapture` 打印构建 / 遍历 / 总耗时与 pair 数；未引入 `[[bench]]` + `criterion`（工作区内无任何 crate 用 `[[bench]]`，引入会拉高 CI 编译时间，见测试模块文档）。结论见下方"性能实测结论" |
+//! | 8 | `deterministic` feature 占位（DEC-006） | **部分关闭** | 内部按 IEEE 754 严格运算；本轮新增的 BVH / SAT / 多点流形路径显式消除了排序不稳定来源（稳定排序 + 固定归约 + 位置字典序输出），`deterministic` feature 下同输入恒同输出。跨平台逐位一致未实测 |
+//!
+//! ## 退化 / 非有限输入契约
+//!
+//! | 入口 | 非有限（`NaN` / `Inf`）输入行为 |
+//! |---|---|
+//! | [`broad_phase`] | 不 panic；含 `NaN` 的 AABB 与任何 AABB 均不重叠（不产出 pair） |
+//! | [`bvh_broad_phase`] | 同 [`broad_phase`]（两者逐对一致） |
+//! | [`sat_box_box`] / [`sat_plane_box`] / [`sat_sphere_box`] | 返 `None`（形状组合不支持或输入非有限），调用方回退 GJK+EPA |
+//! | [`clip_box_box_manifold`] / [`narrow_phase_manifold`] | 返 `None`（不产出 `NaN` 接触点） |
+//! | [`gjk`] / [`epa`] | 不 panic；`NaN` 输入产生 `NaN` 字段（无定义输出）。调用方应先用 [`Shape::is_finite`] 校验 |
+//!
+//! 零半径、零体积 AABB、极端尺度（`1e-30` / `1e30`）均不 panic，行为见各模块文档。
+//!
+//! ## 性能实测结论（debug 模式，N = 10000，实测自 `tests_v010::bvh_perf_report`）
+//!
+//! | 场景 | 布局 | SAP | BVH（构建 + 遍历） | 结论 |
+//! |---|---|---|---|---|
+//! | `slab` | X 区间全同、Y/Z 分布 | 783.531 ms | 38.855 + 2.469 = 41.324 ms | BVH 约 **19x** 更快：SAP 的 active list 恒为 n（X 轴全重叠）→ `O(n²)`；BVH 沿 Y/Z 逐层剪枝 |
+//! | `grid` | 网格 + 抖动 | 25.418 ms | 44.614 + 5.838 = 50.452 ms | SAP 更快：BVH **构建**成本（median split `O(n log² n)`）超过遍历节省 |
+//! | `dense`（N=1000） | 全部重叠 | 12.672 ms | 1.060 + 35.310 = 36.370 ms | 两者同为 `O(k)` 输出主导，BVH 多付构建成本 |
+//!
+//! **选型含义**：[`bvh_broad_phase`] 每次调用都重建整棵树，未暴露可跨帧复用的持久
+//! 树，因此其收益**只体现在 SAP 的对抗性布局**（X 区间高度重叠）上；常规网格布局
+//! 下 SAP 仍更快。若要让 BVH 在常规布局下也占优，需要把树提升为可持久化结构
+//! （构建成本跨帧摊销）—— 该改动不在本轮范围内（见 `KNOWN_GAPS` #4 相关的
+//! "零分配热路径"议题）。
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]
@@ -72,16 +97,25 @@
 #![allow(clippy::missing_const_for_fn, clippy::module_name_repetitions)]
 
 mod broad_phase;
+mod bvh;
 mod epa;
 mod manifold;
 mod narrow_phase;
+mod sat;
 mod shape;
 
 pub use broad_phase::{broad_phase, BodyIndex};
+pub use bvh::bvh_broad_phase;
 pub use epa::{epa, PenetrationInfo};
-pub use manifold::{ContactManifold, ContactPoint};
+pub use manifold::{
+    clip_box_box_manifold, narrow_phase_manifold, ContactManifold, ContactPoint, ContactPoints,
+    MAX_CONTACT_POINTS,
+};
 pub use narrow_phase::{gjk, GjkResult};
+pub use sat::{sat_box_box, sat_plane_box, sat_sphere_box, Plane, SatResult};
 pub use shape::Shape;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_v010;
