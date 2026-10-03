@@ -16,15 +16,15 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 
 ## At a glance
 
-| Item | Status (2026-09-19) |
+| Item | Status (2026-10-03) |
 |---|---|
-| Crates | **12 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `solver` / `scheduler` / `ffi` / `graph` / `mock` / `it`); 5 reserved (`gvpe-vector` / `compiler` / `inference` / `3dgs` / `constraint` / `island` / `runtime`) |
-| Tests | **357** unit + integration tests across all crates |
+| Crates | **13 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `solver` / `scheduler` / `ffi` / `graph` / `mock` / `it` / `island`); 6 reserved (`gvpe-vector` / `compiler` / `inference` / `3dgs` / `constraint` / `runtime`) |
+| Tests | **509** unit + integration tests across all crates (35 test binaries) |
 | MSRV | Rust **1.75** (per `rust-version = "1.75"` in workspace) |
 | Toolchain | Stable only — no nightly required |
 | Branches | `main` (releases) + `dev` (integration). Feature branches short-lived. |
 | License | MIT OR Apache-2.0 |
-| Status | **M2 阶段**:math/memory/core/solver/dynamics/scheduler/skeleton-runtime 已落地;碰撞/shape/FFI skeleton 在位;Graph/Vector/Compiler/3DGS/AI 接口预留 |
+| Status | **M2 阶段**:math/memory/core/solver/dynamics/scheduler/island 已落地;collision 已含 BVH + SAT + 多点接触;FFI 达 v0.10(真做半隐式积分 + 3 个新入口);Graph/Vector/Compiler/3DGS/AI 接口预留 |
 
 > Mavis 接手 agent per DEC-008 维护;本仓库接受 v0.3+ 实质性代码已合入,旧 `V0.1 Draft, no implementation code yet` 描述已于 2026-09-19 重写替换。
 
@@ -47,11 +47,14 @@ rustc --version   # 应 ≥ 1.75
 ./BUILD_VERIFICATION.md   # 即 §Building & Testing 一节
 
 # 4. 跑你想看的某个 crate
-cargo test -p gvpe-math       # 60 tests
+cargo test -p gvpe-math       # 62 tests
 cargo test -p gvpe-solver     # 34 tests
-cargo test -p gvpe-mock       # 25 tests,FFI mock + 错误码矩阵
-cargo test -p gvpe-it         # 21 tests,跨 crate 集成
-cargo test --workspace        # 357 tests total
+cargo test -p gvpe-ffi        # 65 tests,C ABI + ABI 布局快照
+cargo test -p gvpe-collision  # 84 tests,BVH / SAT / 多点接触
+cargo test -p gvpe-island     # 36 tests,union-find + 顺序不变性
+cargo test -p gvpe-mock       # 24 tests,FFI mock + 错误码矩阵
+cargo test -p gvpe-it         # 55 tests,跨 crate 集成
+cargo test --workspace        # 509 tests total
 ```
 
 ---
@@ -76,7 +79,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 ```
 
 - 箭头方向 = "被依赖",编译期 + CI 阻断反向(`60_module_dependency_matrix.md`)。
-- **仿真空间 12 crate 必须 self-contained**:不依赖 Graph / Vector / Compiler / AI / 3DGS。
+- **仿真空间 13 crate 必须 self-contained**:不依赖 Graph / Vector / Compiler / AI / 3DGS。
 - 唯一的跨空间依赖入口是 `gvpe-compiler`(编译期把高维知识降到 POD,Post-MVP 落地)。
 
 ---
@@ -85,22 +88,23 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
 |---|---|---|---|---|
-| `gvpe-math` | **v0.8** 累计 23 项 API | 自研向量/四元数/矩阵/几何基础 | `Vec3` / `Quat` / `Mat3` / `Aabb` / `Transform` | 60 |
-| `gvpe-core` | **v0.8** 累计 15 项 API | 句柄 / `PhysicsProfile` / `RuntimeDescriptor` | `BodyHandle` / `BodySpecBuilder` / `RuntimeDescriptor::with_capacity` | 62 |
+| `gvpe-math` | **v0.8** 累计 23 项 API | 自研向量/四元数/矩阵/几何基础 | `Vec3` / `Quat` / `Mat3` / `Aabb` / `Transform` | 62 |
+| `gvpe-core` | **v0.8** 累计 15 项 API | 句柄 / `PhysicsProfile` / `RuntimeDescriptor` | `BodyHandle` / `BodySpecBuilder` / `RuntimeDescriptor::with_capacity` | 63 |
 | `gvpe-memory` | **v0.8** 累计 17 项 API | arena / pool / slab 分配器 | `Arena::try_alloc` / `Pool::for_each_active` / `Slab::active_handles` | 26 |
 | `gvpe-shape` | v0.7 起步 | 形状描述(Sphere/Box3/Capsule/...) | `ShapeDesc` enum + 子项 | 12 |
-| `gvpe-collision` | v0.7 起步 | broad/narrow phase | SAP broad + SAT narrow | 26 |
+| `gvpe-collision` | v0.7 起步 + **v0.10 深化** | broad/narrow phase | `broad_phase`(SAP) / `bvh_broad_phase` / `sat` / `gjk` / `epa` / `ContactManifold`(多点) | 84 |
 | `gvpe-dynamics` | **v0.3** 主体 | 刚体动力学主体 | `BodyStateSoA` / `integrate_*` | 19 |
 | `gvpe-solver` | **v0.3** 主体 | Sequential Impulse + warm-start + sleep | `Solver::solve_si` | 34 |
 | `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
-| `gvpe-ffi` | v0.9 skeleton + v0.10 mock feature | C ABI 表面 | 4 个 `extern "C"` 入口(常态)+ 4 mock 钩子(#[cfg(feature="mock")]) | 25 |
+| `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
+| `gvpe-ffi` | **v0.10** C ABI | C ABI 表面(step 真做半隐式积分) | 8 个 `extern "C"` 入口(含 `body_set_transform` / `collision_query` / `step_advanced`)+ 4 mock 钩子 | 65 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
-| `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 25 |
-| `gvpe-it` | **v0.8** 工具 crate | 跨 crate 集成测试 | `run_it_tests.ps1` (9 用例) | 21 |
+| `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
+| `gvpe-it` | **v0.8** 工具 crate + **v0.10 第 2 阶段** | 跨 crate 集成测试(math/core/ffi + dynamics/solver/collision) | `run_it_tests.ps1` | 55 |
 
-> **保留(未激活)**: `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` / `gvpe-constraint` / `gvpe-island` / `gvpe-runtime`(其中 runtime 当前仅作 FFI skeleton 内的 `RuntimeInner` 字段类型)。详见 `60_module_dependency_matrix.md`。
+> **保留(未激活)**: `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` / `gvpe-constraint` / `gvpe-runtime`(其中 runtime 当前仅作 FFI 内的 `RuntimeInner` 字段类型)。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace 357 tests,全部 `cargo test --workspace` 一键跑过。
+**测试统计**: workspace 509 tests(35 个 test binary),全部 `cargo test --workspace --all-features` 一键跑过。
 
 ---
 

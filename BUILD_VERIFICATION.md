@@ -8,6 +8,7 @@
 > |---|---|---|---|
 > | v0.1 | 2026-08-26 | 架构师（Mavis 接手 agent per DEC-008） | 初版 (v0.5 基线) |
 > | v0.2 | 2026-09-19 | 架构师（Mavis 接手 agent per DEC-008） | 同步当前 12 crate / 357 tests 状态;补 mock / it 跑测步骤;补 gvpe-ffi mock feature 启用 |
+> | v0.3 | 2026-10-03 | 架构师（Mavis 接手 agent per DEC-008） | 同步 13 crate / 509 tests 实测状态（v0.10 四域并入后）;补 gvpe-ffi v0.10 入口与 gvpe-island 说明 |
 
 ## 1. 前置条件
 
@@ -43,7 +44,7 @@ rustup install 1.75.0
 cargo +1.75.0 check --workspace
 ```
 
-### 2.3 全部测试 (~3-5 min,357 tests)
+### 2.3 全部测试 (~3-5 min,509 tests)
 
 ```bash
 cargo test --workspace
@@ -55,16 +56,17 @@ cargo test --workspace
 
 | Crate | 命令 | 用途 |
 |---|---|---|
-| `gvpe-math` | `cargo test -p gvpe-math` | 60 tests,基础数学 |
-| `gvpe-core` | `cargo test -p gvpe-core` | 62 tests,Profile/Descriptor/Handle |
+| `gvpe-math` | `cargo test -p gvpe-math` | 62 tests,基础数学 |
+| `gvpe-core` | `cargo test -p gvpe-core` | 63 tests,Profile/Descriptor/Handle |
 | `gvpe-memory` | `cargo test -p gvpe-memory` | 26 tests,Arena/Pool/Slab |
 | `gvpe-shape` | `cargo test -p gvpe-shape` | 12 tests |
-| `gvpe-collision` | `cargo test -p gvpe-collision` | 26 tests,broad + narrow |
+| `gvpe-collision` | `cargo test -p gvpe-collision` | 84 tests,SAP + BVH broad + GJK/EPA + SAT + 多点接触 |
 | `gvpe-dynamics` | `cargo test -p gvpe-dynamics` | 19 tests,刚体动力学 |
 | `gvpe-solver` | `cargo test -p gvpe-solver` | 34 tests,Sequential Impulse + warm-start + sleep |
 | `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
+| `gvpe-island` | `cargo test -p gvpe-island` | 36 tests,union-find island + 顺序不变性 proptest |
 | `gvpe-graph` | `cargo test -p gvpe-graph` | 13 tests,接口预留 |
-| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 25 tests,ABI 内嵌单测 |
+| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 65 tests,ABI 内嵌单测(27)+ ABI 布局快照(38) |
 
 ### 2.5 工具 crate (mock / it) —— **必须**带 `mock` feature
 
@@ -72,7 +74,7 @@ cargo test --workspace
 # gvpe-mock:FFI 错误码全矩阵回归(13 用例)
 cargo test -p gvpe-mock --features gvpe-ffi/mock
 
-# gvpe-it:跨 crate 数据流 / byte layout / 9 集成用例
+# gvpe-it:跨 crate 数据流 / byte layout(覆盖 math / core / ffi + dynamics / solver / collision)
 cargo test -p gvpe-it --features gvpe-ffi/mock
 
 # PowerShell 包装(同 cargo test,但合并 stdout/stderr 到 build_gvpe_mock.log)
