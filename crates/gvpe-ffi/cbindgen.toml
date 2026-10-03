@@ -1,0 +1,82 @@
+# cbindgen 配置 —— `gvpe-ffi` C 头文件生成
+#
+# 依据：
+# - `GVPE-FR-008`（C ABI 表面须可被 Unity / Unreal / Godot 消费）
+# - `26_tech_selection.md` §"FFI 头生成" / §"实现约束"：
+#   **头文件由 cbindgen 从 `gvpe-ffi` 的 `cbindgen.toml` 自动生成，提交至
+#   `gvpe-ffi/include/`，版本化随 crate 版本号**。
+# - `27_qa_register.md` QA-T-03（CI 锁定 cbindgen 版本；升级前需 spike）。
+#
+# ## 生成命令（在 `crates/gvpe-ffi/` 目录下执行）
+#
+# ```powershell
+# cbindgen --config cbindgen.toml --crate gvpe-ffi -o include/gvpe.h
+# ```
+#
+# ## 为什么是"生成 + 提交"而不是 build.rs 自动生成
+#
+# 1. **零构建期依赖**：`build.rs` + cbindgen 会把 cbindgen 及其整棵依赖树
+#    （syn / toml / clap / heck …）拉进**每个**下游构建的编译路径，
+#    并让 C 端产物的可复现性依赖构建机上的 cbindgen 版本。
+# 2. **头文件是硬 ABI 契约**：提交入库后由 `tests/abi.rs` / `tests/scene.rs`
+#    的布局快照测试与本文件一起 review；每次 PR 的 diff 里能直接看到
+#    ABI 是否变化。build.rs 在构建期改写源树文件会产生"构建即 diff"的噪声。
+# 3. **CI 无需额外工具链**：`cargo build` / `cargo test` / `cargo clippy`
+#    不需要安装 cbindgen；仅在"有意更新 ABI"时手工跑一次上面的命令。
+#
+# 因此：**头文件是入库产物，cbindgen.toml 是它的单一真源**。
+# 若改了任何 `#[repr(C)]` 结构体或 `#[no_mangle]` 签名，必须重跑生成命令。
+
+language = "C"
+include_guard = "GVPE_FFI_INCLUDE_GVPE_H"
+pragma_once = true
+autogen_warning = "/* 由 cbindgen 自动生成，请勿手工编辑（per 26_tech_selection.md）。\n * 重新生成：crates/gvpe-ffi/ 下执行\n *   cbindgen --config cbindgen.toml --crate gvpe-ffi -o include/gvpe.h\n */"
+
+# 每个函数 / 结构体都带 doxygen 风格注释（`/** ... */`）。
+documentation = true
+documentation_style = "doxy"
+
+# 产出纯 C 头（C++ 可直接 `#include`）。
+cpp_compat = true
+# 同时输出 `typedef struct X {...} X;` 与匿名 typedef，便于 C / C++ 两侧书写。
+style = "both"
+tab_width = 4
+line_length = 100
+
+# 保持源码书写顺序（与 lib.rs 一致），便于与 Rust 侧对照 review。
+sort_by = "None"
+
+[export]
+# 只导出跨边界契约。以下项**不得**出现在头文件里：
+# - `FfiError`: Rust 侧错误枚举，C 端只见 i32 错误码（错误码表见各入口文档
+#   与 `GVPE_ERR_*` / `GVPE_OK` 常量）。
+# - mock 注入入口与 `with_descriptor`: 均为 `#[cfg(feature = "mock")]` /
+#   `#[doc(hidden)]` 的测试设施，不属于 C ABI 契约。显式 exclude 以防在
+#   误开 `mock` feature 的构建里重新生成头文件时泄漏出去。
+#
+# 注：`RuntimeInner` **不**在此列表里。`GvpeRuntime` 的唯一字段是具名私有
+# 字段，cbindgen 因此把它输出成 `typedef struct GvpeRuntime GvpeRuntime;`
+# 的不透明前置声明，且不再引用 `RuntimeInner`；把 `RuntimeInner` 写进 exclude
+# 反而会让 cbindgen 报 "Can't find RuntimeInner" 并把 `GvpeRuntime` 的前置声明
+# 一并丢掉（头文件将无法编译）。`tests/scene.rs` 的头文件快照测试断言
+# `RuntimeInner` 不出现在任何 C 声明中。
+exclude = [
+    "FfiError",
+    "GvpeRuntime::with_descriptor",
+    "gvpe_ffi_mock_mark_destroyed",
+    "gvpe_ffi_mock_inject_core_error",
+    "gvpe_ffi_mock_panic_on_next",
+    "gvpe_ffi_mock_strict_empty_once",
+]
+
+# `GvpeRuntime` 的唯一字段是私有的,cbindgen 因此输出空 body
+# `typedef struct GvpeRuntime { } GvpeRuntime;` —— 空 body 不是合法 C。
+# 这里注入一个零长度数组占位（各编译器均接受的标准不透明句柄写法）:
+#   typedef struct GvpeRuntime { uint8_t _opaque[0]; } GvpeRuntime;
+# C 端只持有 `GvpeRuntime *`,从不分配 / 解引用该类型,因此占位成员不影响
+# ABI（Rust 侧结构体布局仍是"一个裸指针",见 `lib.rs` 的 `GvpeRuntime` 文档）。
+
+[enum]
+# 本 crate 跨边界的形状种类是 u32 常量（GVPE_SHAPE_*）而非 enum，
+# 保持 u32 定义可避免 C 端枚举底层类型不确定。
+prefix_with_name = true
