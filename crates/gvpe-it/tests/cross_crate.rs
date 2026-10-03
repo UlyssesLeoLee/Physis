@@ -57,6 +57,15 @@ fn case_it_01_math_to_core_data_flow() {
         eprintln!("YPR 失配: expected=[0.5,0,0] actual={:?}", core_ypr);
     }
 
+    // 验证:用 core 侧读回的 YPR 反解 Quat == math 侧原始 Quat(math → core → math 往返)
+    let core_derived_quat = Quat::from_euler_ypr(core_ypr[0], core_ypr[1], core_ypr[2]);
+    checker.check_quat_approx_eq(
+        "math_to_core_quat_roundtrip",
+        rotation,
+        core_derived_quat,
+        1e-6,
+    );
+
     checker.assert_all_pass();
 }
 

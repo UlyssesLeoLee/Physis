@@ -2,7 +2,8 @@
 
 > 适用版本: gvpe-mock v0.1.0 / Physis v0.9 skeleton
 > 维护: 架构师（Mavis 接手 agent per DEC-008）
-> 最后更新: 2026-08-31
+> 最后更新: 2026-10-02
+> 关联文档: [`IT_TEST_DESIGN.md`](./IT_TEST_DESIGN.md)（姊妹工程 `gvpe-it`，见 §9 联动维护规范）
 
 ---
 
@@ -76,8 +77,10 @@
 
 - C 端 native 编译产物 (`*.a` / `*.dll` / `*.so`) 的 ABI 兼容性 ——
   那是 `gvpe-unity` / `gvpe-unreal` / `gvpe-godot` binding crate 的活。
-- 真正的物理推进 (integrate / project / 碰撞) —— v0.9 skeleton 还没接
-  `gvpe-dynamics`,v0.10+ 集成后本工程补对应 fixture。
+- 真正的物理推进 (integrate / project / 碰撞) —— `gvpe-ffi` 的 `step` 在 v0.9 只递增
+  计数器,本工程不测物理量。**物理量断言由姊妹工程 `gvpe-it` 承担**
+  （`IT_TEST_DESIGN.md` §4.10,覆盖 `gvpe-dynamics` 自由落体 / `gvpe-collision` 球对 /
+  `gvpe-solver` 堆叠收敛),本工程不重复测。
 - 性能基准 —— 那是 `criterion` bench 的活,本工程不抢。
 - 内存安全 sanitizer (ASan / MSan / TSan) —— CI 层做,本工程不重复。
 
@@ -309,39 +312,82 @@ v0.9 skeleton 在不引入 mock 钩子的情况下,4 个错误码变体**结构�
 | ------ | ---- | ---- |
 | 4 个错误码外部触发 | ✅ 已补 (case_09~12 + case_13 矩阵回归) | mock feature 钩子 |
 | `add_body` FFI 入口 | ⏳ v0.10+ 集成 `gvpe-dynamics` 后加 | 同时删除 `with_descriptor` / `mock_*` 测试钩子 |
-| 真正的物理推进 (integrate) | ⏳ v0.10+ 集成后 | 加物理不变量测试 (动量守恒 / 能量有界) |
+| 真正的物理推进 (integrate) | ✅ 已由姊妹工程覆盖（2026-10-02） | `gvpe-it` 第 2 阶段绕开 FFI 直测 `gvpe-dynamics` / `gvpe-collision` / `gvpe-solver`,见 `IT_TEST_DESIGN.md` §4.10;FFI 路径的物理读回待 `RuntimeInner` 接入后回接 |
 | `DanglingHandle` 真 generation 校验 | ⏳ v0.10+ 集成 `Slab` 后 | 真 generation 字段替代 mock 标志 |
 
 ---
 
-## 7. CI 集成 (建议)
+## 7. CI 集成
+
+已落地 —— `.github/workflows/ci.yml` 的 `it-tests` job(2026-10-02,替代本节早前的
+"建议"草案)。该 job 把 `gvpe-mock` 与姊妹工程 `gvpe-it` 放在**同一个 job** 里跑,
+共用一次 checkout / 工具链 / cargo 缓存。
 
 ```yaml
-# .github/workflows/mock.yml (建议)
-name: gvpe-mock
-on: [push, pull_request]
-jobs:
-  mock:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Run mock tests
-        shell: pwsh
-        run: ./crates/gvpe-mock/scripts/run_mock_tests.ps1
-      - name: Upload log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvpe-mock-log
-          path: build_gvpe_mock.log
+# .github/workflows/ci.yml（实际内容节选）
+it-tests:
+  name: Integration Tests (gvpe-it + gvpe-mock)
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - name: Cache cargo registry
+      uses: Swatinem/rust-cache@v2
+    - name: Cross-crate integration tests
+      run: cargo test -p gvpe-it -p gvpe-mock --all-features
 ```
+
+要点:
+
+- `gvpe-mock` 以 `features = ["mock"]` 依赖 `gvpe-ffi`(见 `crates/gvpe-mock/Cargo.toml`),
+  故 4 个 mock 注入钩子在该命令下自动生效,**无需**额外 `--features gvpe-ffi/mock`。
+- 该 job 无 `if:` 门控,每次 push / PR 到 `main` 或 `dev` 都跑(集成分支名为 `dev`)。
 
 ---
 
 ## 8. 修订历史
 
-| 版本 | 日期       | 修订人                                      | 摘要                                              |
-| ---- | ---------- | ------------------------------------------- | ------------------------------------------------- |
-| v0.1 | 2026-08-31 | 架构师（Mavis 接手 agent per DEC-008）       | 初版: 5 入口 + 错误码矩阵 + deterministic + statistical fixture |
-| v0.2 | 2026-08-31 | 架构师（Mavis 接手 agent per DEC-008）       | 补缺口: `gvpe-ffi` mock feature 加 4 个错误码注入钩子 (mark_destroyed / strict_empty_once / inject_core_error / panic_on_next),mock crate 加 case_09~13,7 错误码全矩阵回归 |
+| 版本 | 日期       | 修订人                                      | 审批                                   | 摘要                                              |
+| ---- | ---------- | ------------------------------------------- | -------------------------------------- | ------------------------------------------------- |
+| v0.1 | 2026-08-31 | Ulysses                                     | 架构师（Mavis 接手 agent per DEC-008） | 初版: 5 入口 + 错误码矩阵 + deterministic + statistical fixture |
+| v0.2 | 2026-08-31 | Ulysses                                     | 架构师（Mavis 接手 agent per DEC-008） | 补缺口: `gvpe-ffi` mock feature 加 4 个错误码注入钩子 (mark_destroyed / strict_empty_once / inject_core_error / panic_on_next),mock crate 加 case_09~13,7 错误码全矩阵回归 |
+| v0.3 | 2026-10-02 | Ulysses                                     | 架构师（Mavis 接手 agent per DEC-008） | §7 CI 段由"建议"改为已落地的 `it-tests` job(与 `gvpe-it` 合并为一个 job);新增 §9 IT↔MOCK 联动维护规范 (T6) |
+
+---
+
+## 9. IT ↔ MOCK 文档联动维护规范（T6）
+
+本文档与 [`IT_TEST_DESIGN.md`](./IT_TEST_DESIGN.md) 是姊妹工程，**互补不重叠**。
+完整规范（边界定义 / 触发场景表 / 一致性检查）写在 `IT_TEST_DESIGN.md` §3.3，
+本节只列 `gvpe-mock` 侧的义务，避免两份文档各维护一份会漂移的副本。
+
+### 9.1 本工程负责什么
+
+| 判据 | 归属 |
+|------|------|
+| 断言对象是 `extern "C"` 入口的**返回值 / 错误码** | → **本工程** |
+| 断言对象是 `mock` feature **注入钩子**的可达性 | → **本工程** |
+| 断言对象是 C 端集成方能观察到的**契约**（null / 越界 / 边界 dt） | → **本工程** |
+
+### 9.2 本工程**不**负责什么（交给 `gvpe-it`）
+
+| 判据 | 归属 |
+|------|------|
+| 跨 crate 的**数值一致性**（`Vec3` ↔ `GvpeTransform` ↔ `BodySpec`) | → `IT_TEST_DESIGN.md` §4.1 ~ 4.9 |
+| **byte layout**（`GvpeTransform` size / align / 字段偏移) | → `IT_TEST_DESIGN.md` §4.5 |
+| **物理量**（`gvpe-dynamics` 自由落体 / `gvpe-collision` 球对 / `gvpe-solver` 堆叠收敛） | → `IT_TEST_DESIGN.md` §4.10 |
+| 7 错误码的**跨 crate 透传**最小验证 | → `IT_TEST_DESIGN.md` §4.3（case_it_03） |
+
+> 7 错误码的**全矩阵**回归在**本工程**（case_13）;`gvpe-it` 只做最小透传,
+> 不重复矩阵。两侧分工不重叠。
+
+### 9.3 改动本工程时的同步义务
+
+1. 改了 `extern "C"` 入口 / 错误码 / mock 钩子 → 改本工程 §2.1 / §2.2 / §6.2,
+   并检查 `IT_TEST_DESIGN.md` §6「已知缺口」里是否有依赖该行为的条目需同步状态;
+2. 改了跑测脚本参数 → 只改本工程 §5.2（`run_mock_tests.ps1` 与 `run_it_tests.ps1`
+   互不引用，各自维护）;
+3. 改了 CI job → 改本工程 §7 与 `IT_TEST_DESIGN.md` §7 **两处**（同一个 workflow 文件的
+   同一个 job，不允许两边各写一份会漂移的副本）;
+4. 用例编号**各自独立**（本工程 `case_NN`，`gvpe-it` `case_it_NN`），不互相编号。

@@ -5,9 +5,12 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    # 集成分支名是 `dev`(2026-09-19 从本地 main 顶端创建并 push,见
+    # docs/v0.10_development_plan.md §6.1 #1)。此处原先写的是另一个分支名,
+    # 导致 dev 上的 push / PR 完全不触发本 workflow。
+    branches: [main, dev]
   pull_request:
-    branches: [main, develop]
+    branches: [main, dev]
 
 env:
   CARGO_TERM_COLOR: always
@@ -84,11 +87,31 @@ jobs:
           name: cargo-tree-pr
           path: artifacts/
 
-  # ========== main 分支：完整检查 ==========
-  full-ci:
-    name: Full CI (main only)
+  # ========== 集成测试: gvpe-it + gvpe-mock 跨 crate ==========
+  # 独立于 pr-checks 的全量 `cargo test --workspace`,单独跑这两个工具 crate:
+  # 跑得快 + 失败时能直接定位到 IT / mock 层(不是"某个 workspace crate 挂了")。
+  # `gvpe-mock` 以 `features = ["mock"]` 依赖 `gvpe-ffi`(见 crates/gvpe-mock/Cargo.toml),
+  # `gvpe-it` 同样如此,故此处无需额外 `--features gvpe-ffi/mock` 也能覆盖 4 个 mock 钩子。
+  it-tests:
+    name: Integration Tests (gvpe-it + gvpe-mock)
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cross-crate integration tests
+        run: cargo test -p gvpe-it -p gvpe-mock --all-features
+
+  # ========== main / dev 分支：完整检查 ==========
+  full-ci:
+    name: Full CI (main / dev)
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     steps:
       - uses: actions/checkout@v4
 
@@ -132,11 +155,11 @@ jobs:
           name: cargo-tree-full
           path: artifacts/
 
-  # ========== 跨平台编译验证（main only）==========
+  # ========== 跨平台编译验证（main / dev）==========
   cross-platform:
     name: Cross-Platform Build (${{ matrix.os }} / ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     strategy:
       fail-fast: false
       matrix:
