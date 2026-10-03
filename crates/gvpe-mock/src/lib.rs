@@ -2,10 +2,10 @@
 //!
 //! 设计目标（per `docs/MOCK_TEST_DESIGN.md`）:
 //!
-//! 1. **覆盖 C ABI 全表面**: 5 个 `extern "C"` 入口（create/destroy/step/body_count/
-//!    body_get_transform）每个都有正向路径 + 至少 1 条异常路径。
+//! 1. **覆盖 C ABI 全表面**: 5 个 `extern "C"` `入口（create/destroy/step/body_count`/
+//!    `body_get_transform）每个都有正向路径` + 至少 1 条异常路径。
 //! 2. **错误码矩阵**: 验证 `FfiError::code()` 与 C 端 `i32` 返回值的一致性。
-//! 3. **边界输入**: null 句柄 / null 输出指针 / NaN dt / 负 dt / 越界 body_idx /
+//! 3. **边界输入**: null 句柄 / null 输出指针 / NaN dt / 负 dt / 越界 `body_idx` /
 //!    double-free 防御。
 //! 4. **两套 fixture**: `DeterministicFixture`（固定 seed,byte-for-byte 复现） +
 //!    `StatisticalFixture`（小颗粒 `SmallRng` 种子,仅断言不变量）。
@@ -13,7 +13,7 @@
 //! ## 与 `gvpe-ffi::tests` 的差异
 //!
 //! `gvpe-ffi` 内嵌 `mod tests` 覆盖单入口 smoke test。`gvpe-mock` 是**对外的
-//! 演示 + 验收工程**: 跑在独立的 crate、独立的 PowerShell 脚本下,失败时
+//! 演示 + 验收工程**: 跑在独立的 crate、独立的 `PowerShell` 脚本下,失败时
 //! 输出**错误码 + 入口名 + 期望值/实际值** 的人类可读报告,不污染主仓 CI。
 //!
 //! ## 公开 API

@@ -2,14 +2,14 @@
 //!
 //! 覆盖（per `docs/MOCK_TEST_DESIGN.md` §4）:
 //!
-//! 1. **5 个 extern "C" 入口的 happy path**: create/destroy/step/body_count/body_get_transform。
+//! 1. **5 个 extern "C" 入口的 happy path**: `create/destroy/step/body_count/body_get_transform`。
 //! 2. **错误码矩阵**: NullHandle(1) / DanglingHandle(2) / EmptyRuntime(3) /
 //!    BodyOutOfBounds(4) / Core(5) / Panic(6) / Unknown(7) 全部覆盖。
-//! 3. **边界输入**: null handle / null out pointer / NaN dt / 负 dt / 越界 body_idx。
+//! 3. **边界输入**: null handle / null out pointer / NaN dt / 负 dt / 越界 `body_idx`。
 //! 4. **Deterministic + Statistical 两套 fixture**: 验证确定性 + 不变量。
 //!
 //! 用 `gvpe_mock::report::TestReport` 聚合结果,既走 `cargo test` 也走
-//! PowerShell 跑测脚本。
+//! `PowerShell` 跑测脚本。
 
 use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, RuntimeDescriptor, ShapeDesc};
 use gvpe_ffi::{
@@ -150,7 +150,7 @@ fn case_03_body_count_with_deterministic_fixture() {
     let handle = runtime_with_bodies(DeterministicFixture::bodies());
 
     let n = gvpe_ffi_body_count(handle);
-    let expected = DeterministicFixture::body_count() as i32;
+    let expected = DeterministicFixture::body_count_i32();
     if n == expected {
         report.add(TestCase::pass_error_code(
             "body_count_deterministic",
@@ -196,8 +196,17 @@ fn case_03_body_count_with_deterministic_fixture() {
 // 用例 4: body_get_transform happy path + 越界 + null out
 // ============================================================================
 
+// 逐位比较而非容差：被断言的两侧都是"按精确构造的初值"——`DeterministicFixture`
+// 的 `bodies[0].translation` 是字面量 `[0.0, 0.0, 0.0]`，整条
+// `FixtureBody` → `BodySpec` → `InitialTransform` → `body_get_transform` 链路上
+// 没有任何产生舍入的运算，契约就是原样透传。容差化会放过"分量写错但幅度仍小于
+// 容差"的透传回归（如把 x 分量写成极小值），逐位比较能立刻抓到；这正是本 mock
+// 的 byte-for-byte 复现目标。
 #[test]
+#[allow(clippy::float_cmp)]
 fn case_04_body_get_transform_happy_and_boundary() {
+    // BodyOutOfBounds 错误码(per FfiError::code = 4)
+    const OOB_CODE: i32 = 4;
     let mut report = TestReport::new();
     let bodies = DeterministicFixture::bodies();
     let handle = runtime_with_bodies(bodies);
@@ -207,7 +216,7 @@ fn case_04_body_get_transform_happy_and_boundary() {
         translation: [0.0; 3],
         rotation: [0.0; 4],
     };
-    let rc = gvpe_ffi_body_get_transform(handle, 0, &mut out as *mut _);
+    let rc = gvpe_ffi_body_get_transform(handle, 0, std::ptr::addr_of_mut!(out));
     if rc != 0 {
         report.add(TestCase::fail("get_transform_idx0", 0, rc, "idx=0 应成功"));
     } else if out.translation != bodies[0].translation {
@@ -215,7 +224,7 @@ fn case_04_body_get_transform_happy_and_boundary() {
             "get_transform_idx0_translation",
             0,
             -1,
-            &format!(
+            format!(
                 "expected {:?}, got {:?}",
                 bodies[0].translation, out.translation
             ),
@@ -223,13 +232,13 @@ fn case_04_body_get_transform_happy_and_boundary() {
     } else {
         report.add(TestCase::pass(
             "get_transform_idx0_translation",
-            &format!("{:?}", out.translation),
+            format!("{:?}", out.translation),
         ));
     }
 
-    // 越界: idx = body_count → BodyOutOfBounds 错误码(per FfiError::code = 4)
-    const OOB_CODE: i32 = 4;
-    let rc_oob = gvpe_ffi_body_get_transform(handle, bodies.len() as u32, &mut out as *mut _);
+    // 越界: idx = body_count
+    let rc_oob =
+        gvpe_ffi_body_get_transform(handle, bodies.len() as u32, std::ptr::addr_of_mut!(out));
     if rc_oob == OOB_CODE {
         report.add(TestCase::pass_error_code(
             "get_transform_idx_oob",
@@ -246,7 +255,7 @@ fn case_04_body_get_transform_happy_and_boundary() {
     }
 
     // 远超: idx = u32::MAX
-    let rc_max = gvpe_ffi_body_get_transform(handle, u32::MAX, &mut out as *mut _);
+    let rc_max = gvpe_ffi_body_get_transform(handle, u32::MAX, std::ptr::addr_of_mut!(out));
     if rc_max == OOB_CODE {
         report.add(TestCase::pass_error_code(
             "get_transform_idx_u32_max",
@@ -280,7 +289,7 @@ fn case_04_body_get_transform_happy_and_boundary() {
     }
 
     // null handle
-    let rc_null_h = gvpe_ffi_body_get_transform(ptr::null_mut(), 0, &mut out as *mut _);
+    let rc_null_h = gvpe_ffi_body_get_transform(ptr::null_mut(), 0, std::ptr::addr_of_mut!(out));
     if rc_null_h == FfiError::NullHandle.code() {
         report.add(TestCase::pass_error_code(
             "get_transform_null_handle",
@@ -323,21 +332,18 @@ fn case_05_deterministic_step_loop() {
                 "step_loop",
                 0,
                 rc,
-                &format!("第 {} 次 step 失败", i),
+                format!("第 {i} 次 step 失败"),
             ));
             // SAFETY: handle 由 runtime_with_bodies 产生
             unsafe { destroy_raw(handle) };
-            assert!(false, "{}", report.render());
+            panic!("{}", report.render());
         }
     }
-    report.add(TestCase::pass(
-        "step_loop",
-        &format!("{} 次全部成功", loops),
-    ));
+    report.add(TestCase::pass("step_loop", format!("{loops} 次全部成功")));
 
     // 跑完 body_count 仍应是 5（step 不增删 body）
     let n = gvpe_ffi_body_count(handle);
-    if n == DeterministicFixture::body_count() as i32 {
+    if n == DeterministicFixture::body_count_i32() {
         report.add(TestCase::pass_error_code(
             "body_count_after_step_loop",
             n,
@@ -346,7 +352,7 @@ fn case_05_deterministic_step_loop() {
     } else {
         report.add(TestCase::fail(
             "body_count_after_step_loop",
-            DeterministicFixture::body_count() as i32,
+            DeterministicFixture::body_count_i32(),
             n,
             "step 1024 次后 body_count 应不变",
         ));
@@ -367,9 +373,9 @@ fn case_05_deterministic_step_loop() {
 
 #[test]
 fn case_06_statistical_fixture_invariants() {
-    let mut report = TestReport::new();
     const N: u32 = 100;
     const STEPS: usize = 256;
+    let mut report = TestReport::new();
 
     // 灌 100 body
     let mut fixture = StatisticalFixture::with_seed(N);
@@ -391,13 +397,13 @@ fn case_06_statistical_fixture_invariants() {
             translation: [0.0; 3],
             rotation: [0.0; 4],
         };
-        let rc = gvpe_ffi_body_get_transform(handle, i, &mut out as *mut _);
+        let rc = gvpe_ffi_body_get_transform(handle, i, std::ptr::addr_of_mut!(out));
         if rc != 0 {
             report.add(TestCase::fail(
                 "stat_get_transform",
                 0,
                 rc,
-                &format!("body {} 越界", i),
+                format!("body {i} 越界"),
             ));
             all_finite = false;
             break;
@@ -409,7 +415,7 @@ fn case_06_statistical_fixture_invariants() {
                     "stat_body_finite",
                     0,
                     -1,
-                    &format!("body {} 出现非 finite 值: {:?}", i, out),
+                    format!("body {i} 出现非 finite 值: {out:?}"),
                 ));
                 break;
             }
@@ -418,7 +424,7 @@ fn case_06_statistical_fixture_invariants() {
     if all_finite {
         report.add(TestCase::pass(
             "stat_body_finite",
-            &format!("{} body 全 finite", N),
+            format!("{N} body 全 finite"),
         ));
     }
 
@@ -431,16 +437,16 @@ fn case_06_statistical_fixture_invariants() {
                 "stat_step_loop",
                 0,
                 rc,
-                &format!("第 {} 次 step 失败 dt={}", i, dt),
+                format!("第 {i} 次 step 失败 dt={dt}"),
             ));
             // SAFETY: handle 由 runtime_with_bodies 产生
             unsafe { destroy_raw(handle) };
-            assert!(false, "{}", report.render());
+            panic!("{}", report.render());
         }
     }
     report.add(TestCase::pass(
         "stat_step_loop",
-        &format!("{} 次全部成功", STEPS),
+        format!("{STEPS} 次全部成功"),
     ));
 
     // step_count 单调增：仅能间接验证 —— 再调一次仍为 0 表示无副作用
@@ -478,6 +484,8 @@ fn case_07_error_code_matrix_coverage() {
     // v0.9 skeleton 下不可触发,5 = Core 透传尚未在外部 crate 触发条件)。
     // 真正的全覆盖在 gvpe-ffi 内部已有单测。
 
+    // BodyOutOfBounds 错误码(per FfiError::code = 4)
+    const OOB_CODE: i32 = 4;
     let mut report = TestReport::new();
 
     // 直接重放每条错误码触发路径,确认 codepath 在本 crate 下也能命中。
@@ -500,7 +508,6 @@ fn case_07_error_code_matrix_coverage() {
     });
 
     // BodyOutOfBounds(4): 越界 idx
-    const OOB_CODE: i32 = 4;
     let handle = runtime_with_bodies(&[FixtureBody {
         translation: [0.0; 3],
         rotation_ypr: [0.0; 3],
@@ -510,7 +517,7 @@ fn case_07_error_code_matrix_coverage() {
         translation: [0.0; 3],
         rotation: [0.0; 4],
     };
-    let r4_actual = gvpe_ffi_body_get_transform(handle, 99, &mut out as *mut _);
+    let r4_actual = gvpe_ffi_body_get_transform(handle, 99, std::ptr::addr_of_mut!(out));
     report.add(if r4_actual == OOB_CODE {
         TestCase::pass_error_code("matrix_body_oob", OOB_CODE, r4_actual)
     } else {
@@ -544,6 +551,8 @@ fn case_07_error_code_matrix_coverage() {
 
 #[test]
 fn case_08_end_to_end_smoke() {
+    // BodyOutOfBounds 错误码(per FfiError::code = 4)
+    const OOB_CODE: i32 = 4;
     let mut report = TestReport::new();
     let rt = MockRuntime::create();
 
@@ -551,12 +560,7 @@ fn case_08_end_to_end_smoke() {
     for i in 0..3 {
         let rc = gvpe_ffi_step(rt.as_raw(), 1.0 / 60.0);
         if rc != 0 {
-            report.add(TestCase::fail(
-                "e2e_step",
-                0,
-                rc,
-                &format!("第 {} 次 step", i),
-            ));
+            report.add(TestCase::fail("e2e_step", 0, rc, format!("第 {i} 次 step")));
         }
     }
     report.add(TestCase::pass("e2e_step", "3 次全部成功"));
@@ -575,12 +579,11 @@ fn case_08_end_to_end_smoke() {
     }
 
     // get_transform idx=0 越界 (空 runtime)
-    const OOB_CODE: i32 = 4;
     let mut out = GvpeTransform {
         translation: [0.0; 3],
         rotation: [0.0; 4],
     };
-    let rc = gvpe_ffi_body_get_transform(rt.as_raw(), 0, &mut out as *mut _);
+    let rc = gvpe_ffi_body_get_transform(rt.as_raw(), 0, std::ptr::addr_of_mut!(out));
     if rc == OOB_CODE {
         report.add(TestCase::pass_error_code("e2e_get_oob_empty", OOB_CODE, rc));
     } else {

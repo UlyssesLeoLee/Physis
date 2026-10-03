@@ -1,12 +1,12 @@
-//! 错误码矩阵补全用例 (case_09 ~ case_12)。
+//! 错误码矩阵补全用例 (`case_09` ~ `case_12`)。
 //!
 //! 覆盖 v0.9 skeleton 下原本**结构不可达**的 4 个错误码（per
 //! `docs/MOCK_TEST_DESIGN.md` §6）:
 //!
-//! - case_09: `DanglingHandle(2)` —— 用 `gvpe_ffi_mock_mark_destroyed` 注入。
-//! - case_10: `EmptyRuntime(3)` —— 用 `gvpe_ffi_mock_strict_empty_once` 注入。
-//! - case_11: `Core(5)` —— 用 `gvpe_ffi_mock_inject_core_error` 注入。
-//! - case_12: `Panic(6)` —— 用 `gvpe_ffi_mock_panic_on_next` 注入。
+//! - `case_09`: `DanglingHandle(2)` —— 用 `gvpe_ffi_mock_mark_destroyed` 注入。
+//! - `case_10`: `EmptyRuntime(3)` —— 用 `gvpe_ffi_mock_strict_empty_once` 注入。
+//! - `case_11`: `Core(5)` —— 用 `gvpe_ffi_mock_inject_core_error` 注入。
+//! - `case_12`: `Panic(6)` —— 用 `gvpe_ffi_mock_panic_on_next` 注入。
 //!
 //! 所有 mock 钩子都通过 `gvpe-ffi` 的 `mock` feature 暴露,生产构建不可见。
 //! 本测试文件在 `cargo test -p gvpe-mock` 默认会跑(已开启 `mock` feature)。
@@ -21,6 +21,8 @@ use std::ptr;
 
 #[test]
 fn case_09_dangling_handle_after_mark() {
+    // step / body_count / body_get_transform 三条入口在悬垂句柄上都应返 2
+    const DANGLING: i32 = 2;
     let mut report = TestReport::new();
     let handle = gvpe_ffi::gvpe_ffi_runtime_create();
     assert!(!handle.is_null());
@@ -29,8 +31,6 @@ fn case_09_dangling_handle_after_mark() {
     // SAFETY: handle 来自 create。
     unsafe { gvpe_ffi::gvpe_ffi_mock_mark_destroyed(handle) };
 
-    // step 应返 DanglingHandle(2)
-    const DANGLING: i32 = 2;
     let rc_step = gvpe_ffi_step(handle, 1.0 / 60.0);
     if rc_step == DANGLING {
         report.add(TestCase::pass_error_code(
@@ -69,7 +69,7 @@ fn case_09_dangling_handle_after_mark() {
         translation: [0.0; 3],
         rotation: [0.0; 4],
     };
-    let rc_get = gvpe_ffi_body_get_transform(handle, 0, &mut out as *mut _);
+    let rc_get = gvpe_ffi_body_get_transform(handle, 0, std::ptr::addr_of_mut!(out));
     if rc_get == DANGLING {
         report.add(TestCase::pass_error_code(
             "dangling_get_transform",
@@ -100,6 +100,8 @@ fn case_09_dangling_handle_after_mark() {
 
 #[test]
 fn case_10_empty_runtime_strict_once() {
+    // 严格模式下空 runtime step 应返 3
+    const EMPTY: i32 = 3;
     let mut report = TestReport::new();
     let handle = gvpe_ffi::gvpe_ffi_runtime_create();
     assert!(!handle.is_null());
@@ -121,7 +123,6 @@ fn case_10_empty_runtime_strict_once() {
     // SAFETY: handle 有效
     unsafe { gvpe_ffi::gvpe_ffi_mock_strict_empty_once(handle) };
 
-    const EMPTY: i32 = 3;
     let rc_strict = gvpe_ffi_step(handle, 1.0 / 60.0);
     if rc_strict == EMPTY {
         report.add(TestCase::pass_error_code(
@@ -165,6 +166,8 @@ fn case_10_empty_runtime_strict_once() {
 
 #[test]
 fn case_11_core_error_injected() {
+    // 注入 Core 错误后,step / body_count 应返 5
+    const CORE: i32 = 5;
     let mut report = TestReport::new();
     let handle = gvpe_ffi::gvpe_ffi_runtime_create();
     assert!(!handle.is_null());
@@ -173,7 +176,6 @@ fn case_11_core_error_injected() {
     // SAFETY: handle 有效
     unsafe { gvpe_ffi::gvpe_ffi_mock_inject_core_error(handle, 999) };
 
-    const CORE: i32 = 5;
     let rc_step = gvpe_ffi_step(handle, 1.0 / 60.0);
     if rc_step == CORE {
         report.add(TestCase::pass_error_code("core_step", CORE, rc_step));
@@ -224,6 +226,8 @@ fn case_11_core_error_injected() {
 
 #[test]
 fn case_12_panic_caught_returns_panic_code() {
+    // panic 被 catch_unwind 兜住后,step / body_count 应返 6
+    const PANIC: i32 = 6;
     let mut report = TestReport::new();
     let handle = gvpe_ffi::gvpe_ffi_runtime_create();
     assert!(!handle.is_null());
@@ -232,7 +236,6 @@ fn case_12_panic_caught_returns_panic_code() {
     // SAFETY: handle 有效
     unsafe { gvpe_ffi::gvpe_ffi_mock_panic_on_next(handle) };
 
-    const PANIC: i32 = 6;
     let rc_step = gvpe_ffi_step(handle, 1.0 / 60.0);
     if rc_step == PANIC {
         report.add(TestCase::pass_error_code("panic_step", PANIC, rc_step));
@@ -289,7 +292,7 @@ fn case_12_panic_caught_returns_panic_code() {
 #[test]
 fn case_13_full_7_code_matrix_regression() {
     use gvpe_mock::runtime::MockRuntime;
-    let mut report = TestReport::new();
+    // 7 个 C ABI 错误码的字面量
     const NULL: i32 = 1;
     const DANGLING: i32 = 2;
     const EMPTY: i32 = 3;
@@ -297,6 +300,7 @@ fn case_13_full_7_code_matrix_regression() {
     const CORE: i32 = 5;
     const PANIC: i32 = 6;
     const UNKNOWN: i32 = 7;
+    let mut report = TestReport::new();
 
     // 0: success —— 直接跑
     let rt = MockRuntime::create();
@@ -343,7 +347,7 @@ fn case_13_full_7_code_matrix_regression() {
         translation: [0.0; 3],
         rotation: [0.0; 4],
     };
-    let r4 = gvpe_ffi_body_get_transform(h4, 99, &mut out as *mut _);
+    let r4 = gvpe_ffi_body_get_transform(h4, 99, std::ptr::addr_of_mut!(out));
     report.add(if r4 == OOB {
         TestCase::pass_error_code("matrix_4_oob", OOB, r4)
     } else {
