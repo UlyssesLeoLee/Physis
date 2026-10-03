@@ -4,7 +4,7 @@
 //! 替代原 `lib.rs` 末尾的 `mod tests` 内联测试（v0.9+ 拆分到独立 integration
 //! test crate,保持 `lib.rs` 主体只含业务实现 + 必须访问私有状态的少量测试）。
 //!
-//! ## 测试矩阵（v0.9）
+//! ## 测试矩阵（v0.10）
 //!
 //! | # | 名称 | 类别 | 覆盖 |
 //! |---|---|---|---|
@@ -29,13 +29,32 @@
 //! | 19 | `determinism_get_transform_error_is_pure` | 确定性 | 相同 input → 相同 output |
 //! | 20 | `determinism_error_code_table_is_stable` | 确定性 | 错误码表 bit-equal |
 //! | 21 | `determinism_step_then_destroy_is_no_leak` | 确定性 | 50×100 循环无 panic |
+//! | 22 | `abi_snapshot_gvpe_query_layout` | ABI | GvpeQuery 尺寸 / 对齐 / 偏移 |
+//! | 23 | `abi_snapshot_gvpe_collision_result_layout` | ABI | GvpeCollisionResult 布局 |
+//! | 24 | `abi_snapshot_gvpe_step_params_layout` | ABI | GvpeStepParams 布局 |
+//! | 25 | `abi_new_structs_are_pod` | ABI | 3 个新结构体 Pod/Zeroable |
+//! | 26 | `error_codes_cover_all_variants` | ABI | 错误码矩阵完整性（含 8 / 9） |
+//! | 27 | `body_set_transform_null_handle_error` | API | set_transform(null) → 1 |
+//! | 28 | `body_set_transform_null_input_error` | API | transform=null → 1 |
+//! | 29 | `body_set_transform_out_of_bounds` | API | idx 越界 → 4 |
+//! | 30 | `collision_query_null_args` | API | query / out 为 null → 1 |
+//! | 31 | `collision_query_out_of_bounds` | API | body 索引越界 → 4 |
+//! | 32 | `collision_query_plane_shape_unsupported` | API | Plane → 9 |
+//! | 33 | `step_advanced_null_args` | API | params=null → 1 |
+//! | 34 | `step_advanced_zero_substeps` | API | substeps=0 → 8 |
+//! | 35 | `step_advanced_nan_dt` | API | dt=NaN → 8 |
+//! | 36 | `step_advanced_infinite_dt` | API | dt=Inf → 8 |
+//! | 37 | `step_advanced_negative_dt` | API | dt<0 → 8 |
+//! | 38 | `step_advanced_empty_runtime_ok` | API | 空 runtime + 合法 params → 0 |
 
 use std::ptr;
 
 use gvpe_core::CoreError;
 use gvpe_ffi::{
-    gvpe_ffi_body_count, gvpe_ffi_body_get_transform, gvpe_ffi_runtime_create,
-    gvpe_ffi_runtime_destroy, gvpe_ffi_step, FfiError, GvpeTransform,
+    gvpe_ffi_body_count, gvpe_ffi_body_get_transform, gvpe_ffi_collision_query,
+    gvpe_ffi_body_set_transform, gvpe_ffi_runtime_create, gvpe_ffi_runtime_destroy, gvpe_ffi_step,
+    gvpe_ffi_step_advanced, FfiError, GvpeCollisionResult, GvpeQuery, GvpeStepParams,
+    GvpeTransform, GVPE_STEP_FLAG_APPLY_GRAVITY,
 };
 
 // ============================================================================
@@ -329,4 +348,402 @@ fn determinism_step_then_destroy_is_no_leak() {
         }
         gvpe_ffi_runtime_destroy(handle);
     }
+}
+
+// ============================================================================
+// v0.10 ABI 布局快照（3 个新 POD 结构体）
+// ============================================================================
+//
+// C 端 binding（Unity P/Invoke / Unreal UFUNCTION / Godot GDExtension）按字节
+// 布局生成 marshal 代码,字段顺序或尺寸变化 = 跨语言静默数据损坏。
+// 下列测试把布局锁死,任何字段重排 / 类型替换都会被立即捕获。
+
+/// `GvpeQuery` 布局快照:2 × u32 = 8 字节,4 字节对齐,无 padding。
+#[test]
+fn abi_snapshot_gvpe_query_layout() {
+    use std::mem::{align_of, size_of};
+    assert_eq!(size_of::<GvpeQuery>(), 8, "GvpeQuery = 2 × u32 = 8 字节");
+    assert_eq!(align_of::<GvpeQuery>(), 4, "u32 对齐");
+
+    let q = GvpeQuery {
+        body_a: 0xAABB_CCDD,
+        body_b: 0x1122_3344,
+    };
+    let base = &q as *const GvpeQuery as *const u8;
+    let a_ptr = &q.body_a as *const u32 as *const u8;
+    let b_ptr = &q.body_b as *const u32 as *const u8;
+    // SAFETY: a_ptr / b_ptr 均由同一次&q 借用派生,减 base 的偏移在同一分配内。
+    let a_off = unsafe { a_ptr.offset_from(base) } as usize;
+    // SAFETY: 同上。
+    let b_off = unsafe { b_ptr.offset_from(base) } as usize;
+    assert_eq!(a_off, 0, "body_a 偏移应为 0, got {a_off}");
+    assert_eq!(b_off, 4, "body_b 偏移应为 4, got {b_off}");
+
+    let bytes: &[u8] = bytemuck::bytes_of(&q);
+    assert_eq!(&bytes[0..4], &0xAABB_CCDD_u32.to_ne_bytes());
+    assert_eq!(&bytes[4..8], &0x1122_3344_u32.to_ne_bytes());
+}
+
+/// `GvpeCollisionResult` 布局快照:i32 + f32 + [f32;3] + f32 = 24 字节。
+#[test]
+fn abi_snapshot_gvpe_collision_result_layout() {
+    use std::mem::{align_of, size_of};
+    assert_eq!(
+        size_of::<GvpeCollisionResult>(),
+        24,
+        "GvpeCollisionResult = 4+4+12+4 = 24 字节"
+    );
+    assert_eq!(align_of::<GvpeCollisionResult>(), 4, "全 f32 / i32 字段 → 4 字节对齐");
+
+    let r = GvpeCollisionResult {
+        intersecting: 1,
+        distance: 0.25,
+        normal: [0.0, 1.0, 0.0],
+        penetration: 0.5,
+    };
+    let base = &r as *const GvpeCollisionResult as *const u8;
+    // SAFETY: 各字段指针均由同一次 &r 借用派生,偏移在同一分配内计算。
+    let i_off = unsafe { (&r.intersecting as *const i32 as *const u8).offset_from(base) } as usize;
+    // SAFETY: 同上。
+    let d_off = unsafe { (&r.distance as *const f32 as *const u8).offset_from(base) } as usize;
+    // SAFETY: 同上。
+    let n_off = unsafe { (&r.normal as *const [f32; 3] as *const u8).offset_from(base) } as usize;
+    // SAFETY: 同上。
+    let p_off = unsafe { (&r.penetration as *const f32 as *const u8).offset_from(base) } as usize;
+    assert_eq!(i_off, 0, "intersecting 偏移应为 0");
+    assert_eq!(d_off, 4, "distance 偏移应为 4");
+    assert_eq!(n_off, 8, "normal 偏移应为 8");
+    assert_eq!(p_off, 20, "penetration 偏移应为 20");
+
+    // 无 padding:整段字节应恰好是 5 个 4 字节槽,无空洞。
+    let bytes: &[u8] = bytemuck::bytes_of(&r);
+    assert_eq!(bytes.len(), 24);
+    assert_eq!(&bytes[0..4], &1_i32.to_ne_bytes());
+    assert_eq!(&bytes[8..12], &0.0_f32.to_ne_bytes());
+    assert_eq!(&bytes[12..16], &1.0_f32.to_ne_bytes());
+    assert_eq!(&bytes[20..24], &0.5_f32.to_ne_bytes());
+}
+
+/// `GvpeStepParams` 布局快照:f32 + u32 + u32 = 12 字节。
+#[test]
+fn abi_snapshot_gvpe_step_params_layout() {
+    use std::mem::{align_of, size_of};
+    assert_eq!(size_of::<GvpeStepParams>(), 12, "GvpeStepParams = 4+4+4 = 12 字节");
+    assert_eq!(align_of::<GvpeStepParams>(), 4);
+
+    let p = GvpeStepParams {
+        dt: 0.125,
+        substeps: 4,
+        flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
+    };
+    let base = &p as *const GvpeStepParams as *const u8;
+    // SAFETY: 字段指针均由同一次 &p 借用派生。
+    let dt_off = unsafe { (&p.dt as *const f32 as *const u8).offset_from(base) } as usize;
+    // SAFETY: 同上。
+    let s_off = unsafe { (&p.substeps as *const u32 as *const u8).offset_from(base) } as usize;
+    // SAFETY: 同上。
+    let f_off = unsafe { (&p.flags as *const u32 as *const u8).offset_from(base) } as usize;
+    assert_eq!(dt_off, 0, "dt 偏移应为 0");
+    assert_eq!(s_off, 4, "substeps 偏移应为 4");
+    assert_eq!(f_off, 8, "flags 偏移应为 8");
+
+    let bytes: &[u8] = bytemuck::bytes_of(&p);
+    assert_eq!(&bytes[0..4], &0.125_f32.to_ne_bytes());
+    assert_eq!(&bytes[4..8], &4_u32.to_ne_bytes());
+    assert_eq!(&bytes[8..12], &GVPE_STEP_FLAG_APPLY_GRAVITY.to_ne_bytes());
+}
+
+/// 三个新结构体的 `Pod` / `Zeroable` 编译期 + 运行期兼容性。
+#[test]
+fn abi_new_structs_are_pod() {
+    use bytemuck::{Pod, Zeroable};
+    fn assert_pod<T: Pod + Zeroable>() {}
+    assert_pod::<GvpeQuery>();
+    assert_pod::<GvpeCollisionResult>();
+    assert_pod::<GvpeStepParams>();
+
+    // Zeroable:全 0 字节合法（GvpeCollisionResult 全 0 = "不相交 + 零法向"）。
+    let q: GvpeQuery = bytemuck::Zeroable::zeroed();
+    let c: GvpeCollisionResult = bytemuck::Zeroable::zeroed();
+    let s: GvpeStepParams = bytemuck::Zeroable::zeroed();
+    assert!(bytemuck::bytes_of(&q).iter().all(|&b| b == 0));
+    assert!(bytemuck::bytes_of(&c).iter().all(|&b| b == 0));
+    assert!(bytemuck::bytes_of(&s).iter().all(|&b| b == 0));
+}
+
+/// 错误码矩阵完整性:每个变体都有唯一且稳定的 i32。
+///
+/// 既有码 `1..=7` 是 C 端硬契约;v0.10 新增 `8` / `9` 只追加不重编号。
+#[test]
+fn error_codes_cover_all_variants() {
+    let all = [
+        FfiError::NullHandle.code(),
+        FfiError::DanglingHandle.code(),
+        FfiError::EmptyRuntime.code(),
+        FfiError::BodyOutOfBounds { idx: 0, count: 0 }.code(),
+        FfiError::Core(CoreError::DescriptorEmpty).code(),
+        FfiError::Panic.code(),
+        FfiError::Unknown.code(),
+        FfiError::InvalidArgument {
+            field: "dt",
+            value: f32::NAN,
+        }
+        .code(),
+        FfiError::ShapeUnsupported.code(),
+    ];
+    assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8, 9], "错误码必须连续且唯一");
+
+    // 新增码不得与既有码碰撞（C 端 switch 语义稳定性）。
+    let mut sorted = all.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), all.len(), "错误码不得重复");
+}
+
+// ============================================================================
+// v0.10 新入口:null 指针 / 越界 / 参数校验路径
+// ============================================================================
+
+/// 构造一个含 `n` 个球体的 runtime（走 `with_descriptor` 测试钩子）。
+#[cfg(any(test, feature = "mock"))]
+fn runtime_with_spheres(n: u32) -> *mut gvpe_ffi::GvpeRuntime {
+    use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, RuntimeDescriptor, ShapeDesc};
+    use gvpe_math::Vec3;
+    let mut desc = RuntimeDescriptor::empty();
+    for i in 0..n {
+        let spec = BodySpec::builder()
+            .shape(ShapeDesc::Sphere { radius: 0.5 })
+            .transform(InitialTransform {
+                translation: Vec3::new(i as f32, 0.0, 0.0),
+                rotation_yaw_pitch_roll: [0.0, 0.0, 0.0],
+            })
+            .profile(PhysicsProfile::default_solid())
+            .build()
+            .expect("测试用 body spec 应构造成功");
+        desc.add_body(spec);
+    }
+    gvpe_ffi::GvpeRuntime::with_descriptor(desc)
+}
+
+#[test]
+fn body_set_transform_null_handle_error() {
+    let t = GvpeTransform {
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+    };
+    let rc = gvpe_ffi_body_set_transform(ptr::null_mut(), 0, &t as *const _);
+    assert_eq!(rc, FfiError::NullHandle.code());
+}
+
+#[test]
+fn body_set_transform_null_input_error() {
+    let handle = runtime_with_spheres(1);
+    let rc = gvpe_ffi_body_set_transform(handle, 0, ptr::null());
+    assert_eq!(rc, FfiError::NullHandle.code());
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn body_set_transform_out_of_bounds() {
+    let handle = runtime_with_spheres(1);
+    let t = GvpeTransform {
+        translation: [9.0, 9.0, 9.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+    };
+    let rc = gvpe_ffi_body_set_transform(handle, 1, &t as *const _);
+    assert_eq!(
+        rc,
+        FfiError::BodyOutOfBounds { idx: 1, count: 1 }.code(),
+        "idx >= body_count 应返 BodyOutOfBounds"
+    );
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn collision_query_null_args() {
+    let handle = runtime_with_spheres(2);
+    let q = GvpeQuery { body_a: 0, body_b: 1 };
+    let mut out = GvpeCollisionResult {
+        intersecting: -1,
+        distance: -1.0,
+        normal: [0.0; 3],
+        penetration: -1.0,
+    };
+    // null handle
+    assert_eq!(
+        gvpe_ffi_collision_query(ptr::null_mut(), &q as *const _, &mut out as *mut _),
+        FfiError::NullHandle.code()
+    );
+    // null query
+    assert_eq!(
+        gvpe_ffi_collision_query(handle, ptr::null(), &mut out as *mut _),
+        FfiError::NullHandle.code()
+    );
+    // null out
+    assert_eq!(
+        gvpe_ffi_collision_query(handle, &q as *const _, ptr::null_mut()),
+        FfiError::NullHandle.code()
+    );
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn collision_query_out_of_bounds() {
+    let handle = runtime_with_spheres(2);
+    let mut out = GvpeCollisionResult {
+        intersecting: -1,
+        distance: -1.0,
+        normal: [0.0; 3],
+        penetration: -1.0,
+    };
+    let bad = GvpeQuery {
+        body_a: 0,
+        body_b: 99,
+    };
+    let rc = gvpe_ffi_collision_query(handle, &bad as *const _, &mut out as *mut _);
+    assert_eq!(
+        rc,
+        FfiError::BodyOutOfBounds { idx: 99, count: 2 }.code()
+    );
+    // 失败时不得触碰 out。
+    assert_eq!(out.intersecting, -1, "越界时 out 不应被改写");
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn collision_query_plane_shape_unsupported() {
+    use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, RuntimeDescriptor, ShapeDesc};
+    use gvpe_math::Vec3;
+    let mut desc = RuntimeDescriptor::empty();
+    for _ in 0..2 {
+        let spec = BodySpec::builder()
+            .shape(ShapeDesc::Plane {
+                normal: [0.0, 1.0, 0.0],
+                offset: 0.0,
+            })
+            .transform(InitialTransform {
+                translation: Vec3::ZERO,
+                rotation_yaw_pitch_roll: [0.0, 0.0, 0.0],
+            })
+            .profile(PhysicsProfile::default_solid())
+            .build()
+            .expect("plane body spec 应构造成功");
+        desc.add_body(spec);
+    }
+    let handle = gvpe_ffi::GvpeRuntime::with_descriptor(desc);
+    let q = GvpeQuery { body_a: 0, body_b: 1 };
+    let mut out = GvpeCollisionResult {
+        intersecting: -1,
+        distance: -1.0,
+        normal: [0.0; 3],
+        penetration: -1.0,
+    };
+    let rc = gvpe_ffi_collision_query(handle, &q as *const _, &mut out as *mut _);
+    assert_eq!(
+        rc,
+        FfiError::ShapeUnsupported.code(),
+        "Plane 非闭合体,GJK/EPA 不适用 → 9"
+    );
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn step_advanced_null_args() {
+    let p = GvpeStepParams {
+        dt: 1.0 / 60.0,
+        substeps: 1,
+        flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
+    };
+    // null handle
+    assert_eq!(
+        gvpe_ffi_step_advanced(ptr::null_mut(), &p as *const _),
+        FfiError::NullHandle.code()
+    );
+    // null params
+    let handle = gvpe_ffi_runtime_create();
+    assert_eq!(
+        gvpe_ffi_step_advanced(handle, ptr::null()),
+        FfiError::NullHandle.code()
+    );
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn step_advanced_zero_substeps() {
+    let handle = runtime_with_spheres(1);
+    let p = GvpeStepParams {
+        dt: 1.0 / 60.0,
+        substeps: 0,
+        flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
+    };
+    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
+    assert_eq!(rc, FfiError::InvalidArgument { field: "substeps", value: 0.0 }.code());
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn step_advanced_nan_dt() {
+    let handle = runtime_with_spheres(1);
+    let p = GvpeStepParams {
+        dt: f32::NAN,
+        substeps: 1,
+        flags: 0,
+    };
+    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
+    assert_eq!(rc, FfiError::InvalidArgument { field: "dt", value: f32::NAN }.code());
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn step_advanced_infinite_dt() {
+    let handle = runtime_with_spheres(1);
+    let p = GvpeStepParams {
+        dt: f32::INFINITY,
+        substeps: 1,
+        flags: 0,
+    };
+    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
+    assert_eq!(
+        rc,
+        FfiError::InvalidArgument {
+            field: "dt",
+            value: f32::INFINITY
+        }
+        .code()
+    );
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn step_advanced_negative_dt() {
+    let handle = runtime_with_spheres(1);
+    let p = GvpeStepParams {
+        dt: -0.5,
+        substeps: 2,
+        flags: 0,
+    };
+    let rc = gvpe_ffi_step_advanced(handle, &p as *const _);
+    assert_eq!(
+        rc,
+        FfiError::InvalidArgument {
+            field: "dt",
+            value: -0.5
+        }
+        .code()
+    );
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+#[test]
+fn step_advanced_empty_runtime_ok() {
+    // 空 runtime 上参数化 step 仍应成功（不产生 body 状态变化,也无越界）。
+    let handle = gvpe_ffi_runtime_create();
+    let p = GvpeStepParams {
+        dt: 1.0 / 60.0,
+        substeps: 8,
+        flags: GVPE_STEP_FLAG_APPLY_GRAVITY,
+    };
+    assert_eq!(gvpe_ffi_step_advanced(handle, &p as *const _), 0);
+    assert_eq!(gvpe_ffi_body_count(handle), 0);
+    gvpe_ffi_runtime_destroy(handle);
 }
