@@ -100,7 +100,7 @@ impl RigidBody {
     /// 构造静态体（`inv_mass = 0` / `inv_inertia = 0`）；永不睡眠。
     #[inline]
     #[must_use]
-    pub fn new_static(handle: BodyHandle, slot_index: u32) -> Self {
+    pub const fn new_static(handle: BodyHandle, slot_index: u32) -> Self {
         Self {
             handle,
             position: Vec3::ZERO,
@@ -128,7 +128,7 @@ impl RigidBody {
     /// 当前 `Transform`。
     #[inline]
     #[must_use]
-    pub fn transform(&self) -> Transform {
+    pub const fn transform(&self) -> Transform {
         Transform::new(self.position, self.rotation)
     }
 
@@ -145,23 +145,18 @@ impl RigidBody {
 /// 依据 [`GVPE-DOC-07`] §6.4：连续 N 帧速度低于阈值 → `Sleeping`；
 /// `Sleeping` body 从 island 活跃计数中排除，直到新接触 / 新外力唤醒。
 ///
-/// 语义（per 02_physics_ontology.md §6）：`Sleeping` 是 `State` 而非永久 `Property`。
+/// 语义（per `02_physics_ontology.md` §6）：`Sleeping` 是 `State` 而非永久 `Property`。
 ///
 /// [`GVPE-DOC-07`]: ../../../docs/02_modules/07_solver_design.md
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SleepState {
     /// 静态体（`inv_mass == 0`），永不睡眠，永不积分位移。
     Static,
     /// 活跃体，参与求解。
+    #[default]
     Active,
     /// 睡眠体：跳过积分、跳过求解，岛内计数排除。
     Sleeping,
-}
-
-impl Default for SleepState {
-    fn default() -> Self {
-        Self::Active
-    }
 }
 
 /// `BodySlab`：body 池。`Slab<RigidBody>` 的薄封装，提供 `iter` / `iter_active` 视图。
@@ -179,7 +174,7 @@ impl Default for BodySlab {
 impl BodySlab {
     /// 构造空 slab。
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self { slab: Slab::new() }
     }
 

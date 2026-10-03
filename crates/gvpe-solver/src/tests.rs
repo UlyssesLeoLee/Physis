@@ -18,19 +18,48 @@ fn dyn_body(mass: f32, inertia: [f32; 3]) -> RigidBody {
     RigidBody::new_dynamic(gvpe_core::BodyHandle::new(0, 0), 0, mass, inertia)
 }
 
+/// 断言浮点**逐位恰为** `0.0`（按位比较，不用 `==`）。
+///
+/// 专用于「`Default` / 构造器必须全零」这类契约：容差比较会漏掉
+/// `f32::MIN_POSITIVE` 量级的默认值漂移（`|1.2e-38| < 1e-6` 照样通过），
+/// 而把默认值手滑成 `1e-9` 也是真实回归类型。按位比较零容差，
+/// 且顺带排除 `-0.0` 与 NaN（两者 bit 模式都不等于正零）。
+fn assert_exact_zero(v: f32) {
+    assert_eq!(
+        v.to_bits(),
+        0.0f32.to_bits(),
+        "expected exact 0.0, got {v} (bits {:#010x})",
+        v.to_bits()
+    );
+}
+
 // ───────── ConstraintRow 测试 ─────────
 
 #[test]
 fn constraint_row_default_is_zeroed() {
     let row = ConstraintRow::default();
-    assert_eq!(row.lambda, 0.0);
-    assert_eq!(row.bias, 0.0);
-    assert_eq!(row.lower, 0.0);
-    assert_eq!(row.upper, 0.0);
-    assert_eq!(row.jacobian, [0.0; 12]);
+    // 零值契约用逐位比较（见 `assert_exact_zero`）：`Default` 字段被手滑成
+    // 极小非零值时，容差断言会假通过。
+    assert_exact_zero(row.lambda);
+    assert_exact_zero(row.bias);
+    assert_exact_zero(row.lower);
+    assert_exact_zero(row.upper);
+    for (i, c) in row.jacobian.iter().enumerate() {
+        assert_eq!(
+            c.to_bits(),
+            0.0f32.to_bits(),
+            "jacobian[{i}] 应逐位为 0.0, got {c} (bits {:#010x})",
+            c.to_bits()
+        );
+    }
 }
 
+// 布局契约用逐位比较而非容差：本测试的每个被断言值要么是 ±1.0（f32 精确表示），
+// 要么是对精确 0 取负得到的 ±0.0，`bias` 则是入参 0.1 原样透传——都不经过任何
+// 产生舍入的运算。容差化会放过"槽位写错但幅度仍小于容差"的布局回归，
+// 反而削弱判别力（混合布局会让 ±1.0 落到别的槽位，精确比较能立刻抓到）。
 #[test]
+#[allow(clippy::float_cmp)]
 fn contact_normal_jacobian_layout() {
     // 法向 n = (0, 1, 0)，接触点 r_a = r_b = 0（原点） → J_a_lin = -n, J_b_lin = +n。
     let n = Vec3::new(0.0, 1.0, 0.0);
@@ -42,6 +71,7 @@ fn contact_normal_jacobian_layout() {
         Vec3::ZERO,
         0.1,
     );
+    // J_a_lin = -n with n = (0, 1, 0) → x 分量由 0 直接取负得到（±0.0）。
     assert_eq!(row.jacobian[0], 0.0);
     assert_eq!(row.jacobian[1], -1.0);
     assert_eq!(row.jacobian[2], 0.0);
@@ -88,7 +118,11 @@ fn solve_single_clamps_to_lower_upper() {
     assert!((applied - (-0.5)).abs() < 1e-6);
 }
 
+// `f32::clamp` 的契约是"越界时精确返回边界值"：lambda 必须逐位为 0.0。
+// warm-start 累积冲量不容许残留 ±epsilon，否则跨帧 lambda 会带偏置漂移；
+// 容差化会放过 clamp 实现退化（例如返回 `max(v, lower + tiny)`）。
 #[test]
+#[allow(clippy::float_cmp)]
 fn solve_single_step_with_jv() {
     // 有效质量 K=2，jv=4，bias=0 → delta = -K^-1 * jv = -0.5 * 4 = -2。
     // 从 lambda=0 起步 → new = -2，clamp 到 [0, inf) = 0，applied = 0。
@@ -120,8 +154,17 @@ fn rigid_body_new_static_is_static() {
     let b = RigidBody::new_static(gvpe_core::BodyHandle::new(0, 0), 0);
     assert!(b.is_static());
     assert_eq!(b.sleep, SleepState::Static);
-    assert_eq!(b.inv_mass, 0.0);
-    assert_eq!(b.inv_inertia_diag, [0.0; 3]);
+    // 与 `constraint_row_default_is_zeroed` 同理：静态体的逆质量 / 逆惯量是
+    // 构造器字面零契约，用按位比较而非容差（见 `assert_exact_zero`）。
+    assert_exact_zero(b.inv_mass);
+    for (i, c) in b.inv_inertia_diag.iter().enumerate() {
+        assert_eq!(
+            c.to_bits(),
+            0.0f32.to_bits(),
+            "inv_inertia_diag[{i}] 应逐位为 0.0, got {c} (bits {:#010x})",
+            c.to_bits()
+        );
+    }
 }
 
 // ───────── Sleeping 测试 ─────────
@@ -227,8 +270,11 @@ fn friction_bounds_proportional_to_mu_and_lambda() {
     assert!((lo - (-1.0)).abs() < 1e-6);
     assert!((hi - 1.0).abs() < 1e-6);
     let (lo2, hi2) = friction_bounds(&cfg, 0.0);
-    assert_eq!(lo2, 0.0);
-    assert_eq!(hi2, 0.0);
+    // lambda_n = 0 → box 退化。下界是 `-0.0`（`-(mu * |0.0|)`），故用容差而非
+    // 按位比较；`1e-6` 仍能抓住"忘记取 abs / 回退到默认 epsilon"这类真回归，
+    // 那类 bug 会给出 ±mu 量级的 box。
+    assert!((lo2 - 0.0).abs() < 1e-6);
+    assert!((hi2 - 0.0).abs() < 1e-6);
 }
 
 #[test]
@@ -265,7 +311,7 @@ fn solver_no_constraints_integrates_velocity() {
     let pos_before = bodies.get(h).unwrap().position;
     solver.solve(&mut island, &mut bodies).unwrap();
     let pos_after = bodies.get(h).unwrap().position;
-    assert!(((pos_after.x - pos_before.x) - 1.0 * dt).abs() < 1e-4);
+    assert!(((pos_after.x - pos_before.x) - dt).abs() < 1e-4);
 }
 
 #[test]
@@ -673,7 +719,7 @@ fn solver_warm_start_residual() {
 
 // ───────── 静摩擦阈值边界 ─────────
 
-/// 静摩擦阈值边界：lambda_normal = 0 时摩擦 box 上下界都应 = 0。
+/// 静摩擦阈值边界：`lambda_normal` = 0 时摩擦 box 上下界都应 = 0。
 ///
 /// 摩擦只在有法向压紧力时存在,这是 Coulomb 摩擦的硬契约。
 /// `friction_bounds(mu, 0) = (0, 0)`。
@@ -681,13 +727,27 @@ fn solver_warm_start_residual() {
 fn friction_threshold_boundary_zero_normal_impulse() {
     let cfg = FrictionConfig { mu: 0.5 };
     let (lo, hi) = friction_bounds(&cfg, 0.0);
-    assert_eq!(lo, 0.0, "lambda_n=0 时摩擦下界应为 0");
-    assert_eq!(hi, 0.0, "lambda_n=0 时摩擦上界应为 0");
+    // lambda_n = 0 → box 退化；下界是 -0.0，用容差比较（-0.0 与 0.0 的差异
+    // 不影响 box 语义，而"忘记取 abs"会给出 ±mu 量级，仍在容差外）。
+    assert!(
+        (lo - 0.0).abs() < 1e-6,
+        "lambda_n=0 时摩擦下界应为 0, got {lo}"
+    );
+    assert!(
+        (hi - 0.0).abs() < 1e-6,
+        "lambda_n=0 时摩擦上界应为 0, got {hi}"
+    );
 
     // 负 lambda_n（不应当出现,但 defensive）：取 abs,box 仍对称
     let (lo2, hi2) = friction_bounds(&cfg, -3.0);
-    assert_eq!(lo2, -1.5);
-    assert_eq!(hi2, 1.5);
+    assert!(
+        (lo2 - (-1.5)).abs() < 1e-6,
+        "负 lambda_n 取 abs 后下界应 -1.5, got {lo2}"
+    );
+    assert!(
+        (hi2 - 1.5).abs() < 1e-6,
+        "负 lambda_n 取 abs 后上界应 1.5, got {hi2}"
+    );
 
     // 极小 lambda_n（浮点噪声量级）：box 仍按比例缩放
     let (lo3, hi3) = friction_bounds(&cfg, 1e-6);
@@ -695,7 +755,7 @@ fn friction_threshold_boundary_zero_normal_impulse() {
     assert!((hi3 - 5e-7).abs() < 1e-12);
 }
 
-/// 静摩擦 box 宽度严格 = 2 * mu * |lambda_n|,对称于 0。
+/// 静摩擦 box 宽度严格 = `2 * mu * |lambda_n|`,对称于 0。
 #[test]
 fn friction_box_width_is_2_mu_lambda() {
     let cfg = FrictionConfig { mu: 0.3 };

@@ -1,6 +1,6 @@
 //! `gvpe-solver`：GVPE 约束求解器。
 //!
-//! 依据 [`GVPE-DOC-07`]（docs/02_modules/07_solver_design.md）：
+//! 依据 [`GVPE-DOC-07`]（`docs/02_modules/07_solver_design.md`）：
 //! - **MVP 第一世代**：Sequential Impulse / PGS（自研）。
 //! - 统一行格式 [`ConstraintRow`]：所有约束（接触、摩擦、未来关节）展开为该格式。
 //! - Warm-starting：上一帧 `lambda` 作本帧初值（`lambda` 跨帧保留）。

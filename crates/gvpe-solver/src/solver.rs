@@ -1,6 +1,6 @@
 //! 求解器核心：Sequential Impulse / PGS MVP。
 //!
-//! 依据 [`GVPE-DOC-07`] §6.1、§7.2、§9（07_solver_design.md）：
+//! 依据 [`GVPE-DOC-07`] §6.1、§7.2、§9（`07_solver_design.md`）：
 //! - 求解循环：warm-start 取上一帧的 `lambda` → 在物理岛内对所有行进行 N 次 GS 扫描
 //!   → 每次扫描后投影冲量边界 → 积分。
 //! - 摩擦 box 与接触 normal 共用同一 SI 循环（§6.3）。
@@ -55,7 +55,7 @@ pub struct Island {
 impl Island {
     /// 构造空岛。
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self { rows: Vec::new() }
     }
 
@@ -104,7 +104,7 @@ impl Island {
 #[derive(Debug)]
 pub struct Solver {
     cfg: SolverConfig,
-    /// 每 body 的线 / 角冲量 scratch（按 slot_index 索引）。
+    /// 每 body 的线 / 角冲量 scratch（按 `slot_index` 索引）。
     /// 重用容量以避免每帧分配。
     scratch_lin: Vec<Vec3>,
     scratch_ang: Vec<Vec3>,
@@ -119,7 +119,7 @@ impl Default for Solver {
 impl Solver {
     /// 用配置构造求解器。
     #[must_use]
-    pub fn new(cfg: SolverConfig) -> Self {
+    pub const fn new(cfg: SolverConfig) -> Self {
         Self {
             cfg,
             scratch_lin: Vec::new(),
@@ -129,7 +129,7 @@ impl Solver {
 
     /// 配置引用。
     #[must_use]
-    pub fn config(&self) -> &SolverConfig {
+    pub const fn config(&self) -> &SolverConfig {
         &self.cfg
     }
 
@@ -270,7 +270,7 @@ impl Solver {
     }
 
     /// 积分活跃 body。
-    fn integrate(&mut self, bodies: &mut BodySlab) {
+    fn integrate(&self, bodies: &mut BodySlab) {
         let dt = self.cfg.dt;
         // 先把所有 scratch 复制到 local 数组再 iterate mut bodies（避免借用冲突）。
         let lin: Vec<Vec3> = self.scratch_lin.clone();
@@ -348,11 +348,15 @@ impl Solver {
 pub fn j_dot_v(j: [f32; 12], a: &RigidBody, b: &RigidBody) -> f32 {
     // J = [J_a_lin(3), J_a_ang(3), J_b_lin(3), J_b_ang(3)]
     // v = [v_a_lin(3), w_a(3), v_b_lin(3), w_b(3)]
+    //
+    // 逐级 `mul_add`（每步单次舍入）—— 与 `gvpe_math::Vec3::dot` 同惯例，消除
+    // `clippy::suboptimal_flops`。本函数在 SI 热路径上每约束行每迭代调用一次，
+    // 累加顺序不变，故只减少舍入次数、不改变求和次序带来的数值偏差方向。
     let mut s = 0.0;
-    s += j[0] * a.lin_vel.x + j[1] * a.lin_vel.y + j[2] * a.lin_vel.z;
-    s += j[3] * a.ang_vel.x + j[4] * a.ang_vel.y + j[5] * a.ang_vel.z;
-    s += j[6] * b.lin_vel.x + j[7] * b.lin_vel.y + j[8] * b.lin_vel.z;
-    s += j[9] * b.ang_vel.x + j[10] * b.ang_vel.y + j[11] * b.ang_vel.z;
+    s += j[0].mul_add(a.lin_vel.x, j[1].mul_add(a.lin_vel.y, j[2] * a.lin_vel.z));
+    s += j[3].mul_add(a.ang_vel.x, j[4].mul_add(a.ang_vel.y, j[5] * a.ang_vel.z));
+    s += j[6].mul_add(b.lin_vel.x, j[7].mul_add(b.lin_vel.y, j[8] * b.lin_vel.z));
+    s += j[9].mul_add(b.ang_vel.x, j[10].mul_add(b.ang_vel.y, j[11] * b.ang_vel.z));
     s
 }
 
@@ -360,13 +364,26 @@ pub fn j_dot_v(j: [f32; 12], a: &RigidBody, b: &RigidBody) -> f32 {
 #[inline]
 #[must_use]
 pub fn effective_mass(j: [f32; 12], a: &RigidBody, b: &RigidBody) -> f32 {
-    let a_lin_sq = j[0] * j[0] + j[1] * j[1] + j[2] * j[2];
-    let b_lin_sq = j[6] * j[6] + j[7] * j[7] + j[8] * j[8];
-    let a_ang_term = j[3] * j[3] * a.inv_inertia_diag[0]
-        + j[4] * j[4] * a.inv_inertia_diag[1]
-        + j[5] * j[5] * a.inv_inertia_diag[2];
-    let b_ang_term = j[9] * j[9] * b.inv_inertia_diag[0]
-        + j[10] * j[10] * b.inv_inertia_diag[1]
-        + j[11] * j[11] * b.inv_inertia_diag[2];
-    a.inv_mass * a_lin_sq + b.inv_mass * b_lin_sq + a_ang_term + b_ang_term
+    // 逐级 `mul_add`（每步单次舍入）—— 同 `j_dot_v`：SI 每行每迭代调用一次，
+    // 平方项与惯性缩放的累加顺序保持不变，只把两次舍入压成一次。
+    let a_lin_sq = j[0].mul_add(j[0], j[1].mul_add(j[1], j[2] * j[2]));
+    let b_lin_sq = j[6].mul_add(j[6], j[7].mul_add(j[7], j[8] * j[8]));
+    let a_ang_term = j[3].mul_add(
+        j[3] * a.inv_inertia_diag[0],
+        j[4].mul_add(
+            j[4] * a.inv_inertia_diag[1],
+            j[5] * j[5] * a.inv_inertia_diag[2],
+        ),
+    );
+    let b_ang_term = j[9].mul_add(
+        j[9] * b.inv_inertia_diag[0],
+        j[10].mul_add(
+            j[10] * b.inv_inertia_diag[1],
+            j[11] * j[11] * b.inv_inertia_diag[2],
+        ),
+    );
+    a.inv_mass.mul_add(
+        a_lin_sq,
+        b.inv_mass.mul_add(b_lin_sq, a_ang_term + b_ang_term),
+    )
 }

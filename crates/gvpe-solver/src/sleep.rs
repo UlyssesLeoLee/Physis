@@ -1,6 +1,6 @@
 //! Sleeping 状态机。
 //!
-//! 依据 [`GVPE-DOC-07`] §6.4（07_solver_design.md）：
+//! 依据 [`GVPE-DOC-07`] §6.4（`07_solver_design.md`）：
 //! - 线速度 + 角速度连续 N 帧低于阈值的 body 转入 `Sleeping` 状态。
 //! - 处于 `Sleeping` 的 body 从 island 活跃计数中排除。
 //! - 外部接触 / 外力 wake 重新激活。
@@ -53,8 +53,9 @@ pub fn tick_sleep(body: &mut RigidBody, cfg: &SleepConfig) -> bool {
     let lin_low = body.lin_vel.length_squared() < cfg.lin_threshold * cfg.lin_threshold;
     let ang_low = body.ang_vel.length_squared() < cfg.ang_threshold * cfg.ang_threshold;
     match body.sleep {
-        SleepState::Static => false,
-        SleepState::Sleeping => false,
+        // 静态体与睡眠体都不由本函数驱动状态转移：静态体靠 `is_static` 提前返回，
+        // 睡眠体等外部 force / contact 触发 `wake_up`。
+        SleepState::Static | SleepState::Sleeping => false,
         SleepState::Active => {
             if lin_low && ang_low {
                 body.frames_below_threshold = body.frames_below_threshold.saturating_add(1);
@@ -67,11 +68,10 @@ pub fn tick_sleep(body: &mut RigidBody, cfg: &SleepConfig) -> bool {
                     body.accumulated_torque = gvpe_math::Vec3::ZERO;
                     return true;
                 }
-                false
             } else {
                 body.frames_below_threshold = 0;
-                false
             }
+            false
         }
     }
 }

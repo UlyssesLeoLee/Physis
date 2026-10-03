@@ -1,6 +1,6 @@
 //! `ConstraintRow`：求解器迭代的最小行格式。
 //!
-//! 依据 [`GVPE-DOC-07`] §6.1（07_solver_design.md）：
+//! 依据 [`GVPE-DOC-07`] §6.1（`07_solver_design.md`）：
 //! 所有约束类型（`ContactConstraint`、摩擦行、未来的 `JointConstraint`）统一为 `ConstraintRow`
 //! —— 求解器仅迭代该单一格式，与具体语义来源无关。
 //!
