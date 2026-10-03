@@ -1,0 +1,35 @@
+[package]
+name = "gvpe-constraint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "Physis 约束行构建层：ContactManifold → ConstraintRow 翻译 + 关节行分解（per GVPE-DOC-07 §7 / GVPE-DOC-18 §18.1）"
+
+[lints]
+workspace = true
+
+[lib]
+# 仅 rlib: workspace 内部使用；本 crate 不产出 C ABI 静态库（FFI 面在 gvpe-ffi）
+crate-type = ["rlib"]
+
+[dependencies]
+gvpe-core = { workspace = true }
+gvpe-math = { workspace = true }
+gvpe-solver = { workspace = true }
+# 注: gvpe-collision 未进入 `[workspace.dependencies]`（gvpe-ffi 同样按 path 直引），
+# 本 crate 走同一条路径依赖，AC-02 禁止依赖 graph / vector / compiler / inference / 3dgs
+gvpe-collision = { path = "../gvpe-collision" }
+
+[features]
+default = []
+deterministic = []  # DEC-006：与 gvpe-core / gvpe-collision / gvpe-island 同名对齐的占位开关
+
+[dev-dependencies]
+proptest = { workspace = true }
+pretty_assertions = { workspace = true }
