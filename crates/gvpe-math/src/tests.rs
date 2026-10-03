@@ -1,5 +1,7 @@
 //! `gvpe-math` 单元测试 + 布局验证。
 
+use core::f32::consts::PI;
+
 use crate::{Aabb, Mat3, Quat, Transform, Vec3};
 
 // ============================================================================
@@ -605,9 +607,9 @@ proptest! {
         ax in -1.0_f32..1.0, ay in -1.0_f32..1.0, az in -1.0_f32..1.0,
         bx in -1.0_f32..1.0, by in -1.0_f32..1.0, bz in -1.0_f32..1.0,
         cx in -1.0_f32..1.0, cy in -1.0_f32..1.0, cz in -1.0_f32..1.0,
-        ang_a in -3.14_f32..3.14,
-        ang_b in -3.14_f32..3.14,
-        ang_c in -3.14_f32..3.14,
+        ang_a in -PI..PI,
+        ang_b in -PI..PI,
+        ang_c in -PI..PI,
     ) {
         let axis_a = Vec3::new(ax, ay, az);
         let axis_b = Vec3::new(bx, by, bz);
@@ -656,7 +658,7 @@ proptest! {
     #[test]
     fn quat_to_mat3_matches_rotate_vec3(
         ax in -1.0_f32..1.0, ay in -1.0_f32..1.0, az in -1.0_f32..1.0,
-        angle in -3.14_f32..3.14,
+        angle in -PI..PI,
         vx in -100.0_f32..100.0, vy in -100.0_f32..100.0, vz in -100.0_f32..100.0,
     ) {
         let axis = Vec3::new(ax, ay, az);
@@ -683,7 +685,7 @@ proptest! {
     #[test]
     fn mat3_from_quat_is_orthogonal(
         ax in -1.0_f32..1.0, ay in -1.0_f32..1.0, az in -1.0_f32..1.0,
-        angle in -3.14_f32..3.14,
+        angle in -PI..PI,
     ) {
         let axis = Vec3::new(ax, ay, az);
         prop_assume!(axis.length_squared() > 1e-6);
@@ -714,7 +716,7 @@ proptest! {
     #[test]
     fn mat3_preserves_length(
         ax in -1.0_f32..1.0, ay in -1.0_f32..1.0, az in -1.0_f32..1.0,
-        angle in -3.14_f32..3.14,
+        angle in -PI..PI,
         vx in -100.0_f32..100.0, vy in -100.0_f32..100.0, vz in -100.0_f32..100.0,
     ) {
         let axis = Vec3::new(ax, ay, az);
@@ -741,7 +743,7 @@ proptest! {
     #[test]
     fn mat3_columns_are_orthonormal(
         ax in -1.0_f32..1.0, ay in -1.0_f32..1.0, az in -1.0_f32..1.0,
-        angle in -3.14_f32..3.14,
+        angle in -PI..PI,
     ) {
         let axis = Vec3::new(ax, ay, az);
         prop_assume!(axis.length_squared() > 1e-6);
@@ -822,7 +824,7 @@ proptest! {
     #[test]
     fn axis_angle_quat_is_unit(
         ax in -1.0_f32..1.0, ay in -1.0_f32..1.0, az in -1.0_f32..1.0,
-        angle in -3.14_f32..3.14,
+        angle in -PI..PI,
     ) {
         let axis = Vec3::new(ax, ay, az);
         prop_assume!(axis.length_squared() > 1e-6);
