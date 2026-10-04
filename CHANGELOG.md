@@ -16,7 +16,7 @@
 
 ## [Unreleased] — 待发布
 
-> 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.10 的 C ABI 扩展"汇总。
+> 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.12 的帧循环闭环"汇总。
 > 每条都能在 git 历史中找到对应 commit;没有 commit 支撑的内容不写入本文件。
 
 ### Added
@@ -61,7 +61,51 @@
   (`44f4b0d`)、Sequential Impulse + warm-start + sleep(`a31f482`)、
   任务图 + 4 阶段调度(`431ce59`)。
 
-**可移植性 / 工程门禁(本轮)**
+**帧循环与碰撞响应闭环(`gvpe-runtime`,v0.12)**
+
+- 新 crate `crates/gvpe-runtime/`:把此前**从未被任何一层接起来**的
+  `gvpe-collision`(出流形) / `gvpe-constraint`(出约束行) /
+  `gvpe-solver`(求解)串成完整子步管线:同步形状+AABB → 宽相(BVH) →
+  窄相 → 流形规范化 → 岛构建 → 重力累积 → 约束行构建(warm-start) →
+  求解+积分 → 护栏 → warm-start 快照(`3df5604`)。
+- 解析窄相(球-球 / 球-盒闭式解):`gvpe_collision::narrow_phase_manifold`
+  只对 Box × Box 走多点裁剪,其余一律 GJK+EPA,实测该路径法向不可靠
+  (球穿地、球-球对撞法向带出 y/z)。为此把 `Obb` / `as_box` /
+  `closest_point_on_obb`(三者本已是 `pub`,仅未从 crate 根导出)补进
+  `gvpe-collision` 的 re-export,未改动任何既有签名。
+- 护栏:限速(默认关,会静默改动量)、发散守卫(默认开,`NaN` 位姿回滚到
+  上一步可信状态)、唤醒「已入睡但本步无任何接触」的体。
+- 43 项新测试(窄相 11 / 世界白盒 5 / 场景 26 + doctest 1),含动量
+  **逐位**守恒、碰撞**不增**动能、堆叠收敛到解析高度、入睡后**逐位零**
+  抖动、两次独立构造的世界逐位一致等守恒律断言。
+
+**场景构建能力(`gvpe-ffi`,v0.11)**
+
+- C ABI 从 8 扩到 **13 个 `extern "C"` 入口**,新增
+  `gvpe_ffi_add_body` / `gvpe_ffi_remove_body` / `gvpe_ffi_set_gravity` /
+  `gvpe_ffi_body_set_velocity` / `gvpe_ffi_body_get_velocity`(`c15d9f2`)。
+- `remove_body` 采用**保序压缩**而非「与末尾交换」—— C 端常按索引持有
+  引用,交换会让引用静默指向别的物体。
+- cbindgen 生成并提交头文件 `crates/gvpe-ffi/include/gvpe.h`(按
+  `26_tech_selection.md` D-26 §124 选用「生成 + 提交」而非 build.rs:
+  头文件是 ABI 契约,应由布局守护测试守门,而非「构建时自动变了没人发现」)。
+- `examples/demo.c`(C 端使用示例)。
+
+**约束翻译层(`gvpe-constraint`,v0.11)**
+
+- 新 crate:把 `ContactManifold` / `JointSpec` 翻译成求解器的 `ConstraintRow`,
+  并提供 `WarmStartCache` 跨帧缓存法向冲量(`47c6242`)。
+- 补上依赖矩阵里「被两个 crate 同时引用为消费者却不存在」的那一环。
+- `frame` 模块的流形规范化是顺序不变性(DEC-006)的实现:行序即语义,
+  规范化把同一组接触的不同输入排列收敛到同一行序。
+
+**发布流程 / 可移植性(v0.11)**
+
+- `deny.toml` 静态审查、`CHANGELOG.md`(本文件)、
+  `docs/06_process/39_release_checklist.md` 可执行化(`bbe9aff`)。
+- `examples/rust/{free_fall,broad_phase}` 实测跑通。
+
+**工程门禁(本轮)**
 
 - 仓库根 `examples/`:两个已实测跑通的 Rust 侧使用示例(自由落体 / SAP 广相),
   并接入 CI 每次 PR 自动运行(`.github/workflows/ci.yml` 的
@@ -70,6 +114,33 @@
 - `docs/06_process/39_release_checklist.md` 从空模板改为可执行清单。
 
 ### Fixed
+
+**求解器 / 帧循环(v0.12,均为本轮之前就存在、因「step 从未接碰撞响应」而从未暴露)**
+
+- **SI 循环没有真正迭代**(`gvpe-solver/src/solver.rs`):`solve_row` 用
+  `j_dot_v` 读 body 当前速度算 `delta_lambda`,而冲量在扫描期间只累加进
+  scratch、要到循环结束后的 `integrate` 才写回 —— `iterations` 次循环读到
+  同一份速度,等效于「把该施加 1 次的冲量施加了 iterations 次」。实测
+  20 次迭代的对撞从 ±2 m/s 被打到 ±58 m/s,动能从 4 J 涨到 26471 J。
+  修法:每次扫描前把上一扫描的冲量刷进 body 速度(block Gauss-Seidel);
+  修复后 max 动能 = 4.000000 = 初始动能(`3df5604`)。
+- **睡眠期间累计外力无限累积**(`gvpe-solver/src/solver.rs`):`integrate`
+  用 `continue` 跳过静态体与睡眠体,把 `accumulated_force` 的清零也一并跳过
+  了。重力因此在睡眠期间不断叠加永不清理,唤醒瞬间一次性施加 —— 实测
+  静置入睡的球被 teleport 后第一帧速度 -19.09 m/s(应为 -0.16)。修法:
+  把读取与清零提到两个 `continue` 之前(`3df5604`)。
+- **槽位号会撞车**(`gvpe-solver/src/body.rs`):`insert_*` 用
+  `slab.active_count()` 当 `slot_index`,而它在 `remove` 后变小,于是
+  「删一个再新增」会让新 body 拿到在用 body 已占用的槽位;求解器正是按
+  `slot_index` 索引冲量 scratch,撞槽位等于两个 body 的冲量被累加进同一格。
+  修法:改单调游标分配 + 新增 `slot_high_water()`,`solve` 按槽位上界
+  (而非活跃 body 数)给 scratch 定尺寸(`3df5604`)。
+- **cbindgen 头文件三处缺陷**(上一版生成的头文件 C 端照抄编译不过):
+  私有类型 `*mut RuntimeInner` 泄漏 → 改 `*mut c_void`;
+  `#[repr(transparent)]` 被降级成 typedef 导致 C 端二级指针 → 改
+  `#[repr(C)]`;`[export.pre_body]` 注入的非标准零长数组使 C 端
+  `sizeof` 得 1 而 Rust 侧是 8 → 去掉。修后 C 端视图为
+  `typedef struct GvpeRuntime { void *inner; } GvpeRuntime;`。
 
 - **MSRV 违规**:`gvpe-it` 的 `fail_count()` 被声明为 `const fn` 但体内调用
   `Vec::len` —— 该 API 直到 Rust 1.87 才 const 化,高于本仓 MSRV 1.75。
@@ -100,13 +171,26 @@
 
 ### Known limitations(发布前必读)
 
-- **C 端无法构建场景**。`gvpe_ffi_runtime_create()` 无参数且内部固定使用
-  `RuntimeDescriptor::empty()`,因此从 C 拿到的 runtime **恒为 0 body**;
-  同时没有 `add_body` / `remove_body` / `set_gravity` 入口。结果是 C 侧的
-  `step` 不会积分任何东西,`collision_query` / `*_transform` 也因索引越界而
-  不可用。C ABI 目前只验证了**形状与 panic 安全边界**。
+- **C ABI 的 `step` 未接碰撞响应**。场景构建在 v0.11 已可用
+  (`add_body` / `remove_body` / `set_gravity` / `*_velocity`),
+  但 `gvpe_ffi_step` 走的仍是 FFI 层自己的半隐式 Euler 积分 —— 完整帧循环
+  在 `gvpe-runtime`(`World::step`),**v0.12 尚未把它接到 C ABI 入口上**,
+  且 `gvpe-ffi` 也**不依赖** `gvpe-runtime`(依赖矩阵偏差已登记在
+  `30_integration_test_spec_template.md`)。结果:球体从 C 端放出去会穿过
+  地面,碰撞响应只在 Rust 侧可用。
 - **不产出 `cdylib`**。`gvpe-ffi` 的 `crate-type` 是
   `["staticlib", "rlib"]`,没有动态库,无法 `dlopen` / Unity `DllImport`。
+- **`ConvexHull` 参与的接触法向不可靠**。`gvpe_collision::narrow_phase_manifold`
+  只对 Box × Box 走多点裁剪,其余走 GJK + EPA;实测该路径对球体类组合产出
+  错误法向。`gvpe-runtime` 已在帧循环侧补了球-球 / 球-盒的闭式解,
+  但**凸包组合仍回落到 GJK+EPA**,已记为「未验证」
+  (`crates/gvpe-runtime/src/lib.rs` 的 `KNOWN_GAPS` #3)。
+- **无 CCD**。大 `dt` 下可穿透(实测 `dt = 0.5` 时球穿过 10 半边长的地面);
+  护栏只保证**不发散**,不保证**不穿透**。
+- **关节(joint)未接入帧循环**。`gvpe_constraint::JointSpec` /
+  `build_joint_rows_into` 已就绪,但 `gvpe-runtime` 恒传空切片。
+- **岛级并行未启用**。`gvpe-runtime` 已产出 `Islands::batches()`(按岛号
+  升序、顺序稳定),但求解按行序串行 —— 串行是确定性的前提之一。
 - **MSRV 门禁不覆盖测试目标**。`cargo check` 不编译 `#[cfg(test)]` / `tests/`
   / `benches`;且因 `proptest 1.11.0` 声明 `rust-version = 1.85` > MSRV 1.75,
   直接加 `--all-targets` 会让门禁恒为红。修复路径见
@@ -117,7 +201,8 @@
   `BUILD_VERIFICATION.md` §2.8.1。
 - **跨平台 5 个 target 从未本地编译过**。本机只装了 host target 的 std,
   逐 target 核查见 `BUILD_VERIFICATION.md` §2.12。
-- **版本号体系未收敛**。13 个 crate 的包版本恒为 `0.1.0`,而文档 / 路线图
-  使用 v0.3–v0.10;两者并存且不互相映射(`BUILD_VERIFICATION.md` §6)。
+- **版本号体系未收敛**。15 个 crate 的包版本恒为 `0.1.0`,而文档 / 路线图
+  使用 v0.3–v0.12;两者并存且不互相映射(`BUILD_VERIFICATION.md` §6)。
+
 
 [Unreleased]: https://github.com/UlyssesLeoLee/Physis/compare/HEAD...HEAD

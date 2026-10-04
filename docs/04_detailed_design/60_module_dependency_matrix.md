@@ -83,7 +83,7 @@
 | `gvpe-solver` | SI / PGS / XPBD 求解 | `Solver`, `solve_si`, `solve_xpbd` | ... |
 | `gvpe-island` | Union-Find + island 拆分 | `IslandUF`, `Island` | ... |
 | `gvpe-scheduler` | work-stealing 任务调度 | `Scheduler`, `JobDag`, `JobNode` | ... |
-| `gvpe-runtime` | 帧循环 / 生命周期 | `Runtime`, `step`, `destroy` | ... |
+| `gvpe-runtime` | 帧循环 / 生命周期 | `World::step` / `BodyDesc` / `ShapeSpec` / `StepStats` | ... |
 | `gvpe-ffi` | C ABI 表面 | `extern "C"` 函数 / `#[repr(C)]` 类型 | ... |
 | `gvpe-vector` | Physics Signature 多向量空间 | `VectorIndex`, `PhysicsSignature` | gvpe-solver 等实时 crate（`VEC-001`） |
 | `gvpe-graph` | 物理知识图谱存储 | `GraphStore`, `NodeKind` (closed enum) | 实时 crate（`GPH-003`） |

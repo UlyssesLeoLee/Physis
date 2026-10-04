@@ -50,10 +50,12 @@ cargo check --workspace --no-default-features
 cargo test  --workspace --all-features
 cargo test  --workspace --no-default-features
 
-# 4. 跑你想看的某个 crate
+# 4. 跑你想看的某个 crate(测试数为 --all-features 实测值)
 cargo test -p gvpe-math       # 62 tests
 cargo test -p gvpe-solver     # 34 tests
-cargo test -p gvpe-ffi        # 65 tests,C ABI + ABI 布局快照
+cargo test -p gvpe-runtime    # 43 tests,帧循环 + 解析窄相 + 守恒律
+cargo test -p gvpe-constraint # 71 tests,流形/关节 → 约束行 + warm-start
+cargo test -p gvpe-ffi        # 121 tests,C ABI + 布局快照 + 场景构建
 cargo test -p gvpe-collision  # 84 tests,BVH / SAT / 多点接触
 cargo test -p gvpe-island     # 36 tests,union-find + 顺序不变性
 cargo test -p gvpe-mock --features gvpe-ffi/mock   # FFI 错误码矩阵
@@ -69,10 +71,26 @@ cargo test -p gvpe-it   --features gvpe-ffi/mock   # 跨 crate 集成
 
 ### Rust 侧:现在就能用 ✅
 
-`gvpe-math` / `gvpe-core` / `gvpe-collision` / `gvpe-dynamics` / `gvpe-solver` /
-`gvpe-island` / `gvpe-scheduler` 都是**无 feature 门控**的纯 Rust crate,直接
-path / git 依赖即可调用。仓库根 [`examples/rust/`](./examples/rust/) 放了两个
-已实测跑通的示例:
+`gvpe-math` / `gvpe-core` / `gvpe-collision` / `gvpe-dynamics` / `gvpe-constraint` /
+`gvpe-solver` / `gvpe-island` / `gvpe-scheduler` / **`gvpe-runtime`** 都是
+**无 feature 门控**的纯 Rust crate,直接 path / git 依赖即可调用。
+
+**要跑完整物理(宽相 → 窄相 → 接触约束 → 求解 → 写回),用 `gvpe-runtime`**:
+
+```rust
+use gvpe_math::Vec3;
+use gvpe_runtime::{BodyDesc, World, WorldConfig};
+
+let mut world = World::new(WorldConfig::default());
+world.add_body(BodyDesc::cube(Vec3::new(0.0, -0.5, 0.0), 0.5, 0.0))?;   // 静态地面
+let ball = world.add_body(BodyDesc::sphere(Vec3::new(0.0, 3.0, 0.0), 0.5, 1.0))?;
+for _ in 0..240 {
+    world.step(1.0 / 60.0)?;
+}
+```
+
+仓库根 [`examples/rust/`](./examples/rust/) 放了两个已实测跑通的示例:
+
 
 ```bash
 # 自由落体:半隐式 Euler,验证 predict → integrate_semi_implicit → finalize 的调用契约
@@ -90,6 +108,7 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 gvpe-math     = { path = "../Physis/crates/gvpe-math" }
 gvpe-collision = { path = "../Physis/crates/gvpe-collision" }
 gvpe-dynamics  = { path = "../Physis/crates/gvpe-dynamics" }
+gvpe-runtime   = { path = "../Physis/crates/gvpe-runtime" }
 ```
 
 最小调用形态(完整版见 `examples/rust/src/bin/free_fall.rs`):
@@ -109,42 +128,49 @@ finalize(&mut body);                                 // 清零力累加器
 
 注意 `predict` 不清零 `force`、`finalize` 才清零,顺序不能颠倒。
 
-### C 侧:场景构建能力当前不可用 ⚠️
+### C 侧:场景可构建、碰撞响应未接入 ⚠️
 
-`gvpe-ffi` 目前是 **skeleton 状态**。以下结论逐条对应
+`gvpe-ffi` 自 v0.11 起已能**从 C 端构建场景**(增删 body / 改重力 / 注入速度),
+头文件 `crates/gvpe-ffi/include/gvpe.h` 由 cbindgen **生成并提交**(不用 build.rs),
+由 `tests/scene.rs` 的布局守护测试守门。以下结论逐条对应
 `crates/gvpe-ffi/src/lib.rs` 的实际代码,不是路线图承诺:
 
-**已存在的 8 个 `extern "C"` 入口**(`#[no_mangle]`):
+**13 个生产 `extern "C"` 入口**(`#[no_mangle]`):
 
 | 入口 | C 签名 | 当前实际行为 |
 |---|---|---|
-| `gvpe_ffi_runtime_create` | `GvpeRuntime*(void)` | **无参数**,内部固定用 `RuntimeDescriptor::empty()` 建 runtime —— 即 **0 个 body**(`lib.rs:471-476`) |
+| `gvpe_ffi_runtime_create` | `GvpeRuntime*(void)` | 创建空 runtime(0 body) |
 | `gvpe_ffi_runtime_destroy` | `void(GvpeRuntime*)` | 释放句柄;传 `null` 是 no-op |
-| `gvpe_ffi_step` | `int32_t(GvpeRuntime*, float)` | 半隐式 Euler;但 body 数为 0 时 `advance_with` 直接 return(`lib.rs:459-461`),**实际是 no-op** |
-| `gvpe_ffi_body_count` | `int32_t(GvpeRuntime*)` | 读 body storage —— 恒为 `0` |
-| `gvpe_ffi_body_get_transform` | `int32_t(GvpeRuntime*, uint32_t, GvpeTransform*)` | 需要合法 body 索引;索引越界返错误码 |
-| `gvpe_ffi_body_set_transform` | `int32_t(GvpeRuntime*, uint32_t, const GvpeTransform*)` | 同上,需要已有 body |
-| `gvpe_ffi_collision_query` | `int32_t(GvpeRuntime*, GvpeQuery, GvpeCollisionResult*)` | 需要两个合法 body 索引 |
-| `gvpe_ffi_step_advanced` | `int32_t(GvpeRuntime*, GvpeStepParams)` | substeps / flags 参数化步进;0 body 时同样 no-op |
+| `gvpe_ffi_add_body` | `int32_t(GvpeRuntime*, const GvpeBodyDesc*)` | 追加 body(v0.11 新增),返回 0 |
+| `gvpe_ffi_remove_body` | `int32_t(GvpeRuntime*, uint32_t)` | 删 body 并**保序压缩**索引(v0.11 新增) |
+| `gvpe_ffi_set_gravity` | `int32_t(GvpeRuntime*, float, float, float)` | 改重力(v0.11 新增) |
+| `gvpe_ffi_body_set_velocity` | `int32_t(GvpeRuntime*, uint32_t, GvpeVelocity)` | 注入线/角速度(v0.11 新增) |
+| `gvpe_ffi_body_get_velocity` | `int32_t(GvpeRuntime*, uint32_t, GvpeVelocity*)` | 读出线/角速度(v0.11 新增) |
+| `gvpe_ffi_step` | `int32_t(GvpeRuntime*, float)` | 半隐式 Euler;0 body 时 no-op |
+| `gvpe_ffi_step_advanced` | `int32_t(GvpeRuntime*, const GvpeStepParams*)` | substeps / flags 参数化步进;0 body 时同样 no-op |
+| `gvpe_ffi_body_count` | `int32_t(GvpeRuntime*)` | 读 body storage |
+| `gvpe_ffi_body_get_transform` | `int32_t(GvpeRuntime*, uint32_t, GvpeTransform*)` | 需要合法 body 索引;越界返错误码 |
+| `gvpe_ffi_body_set_transform` | `int32_t(GvpeRuntime*, uint32_t, const GvpeTransform*)` | 同上,teleport 只改位姿 |
+| `gvpe_ffi_collision_query` | `int32_t(GvpeRuntime*, const GvpeQuery*, GvpeCollisionResult*)` | 只读窄相查询,不参与 `step` 推进 |
 
 另有 4 个 `gvpe_ffi_mock_*` 注入钩子,由 `mock` feature 门控,生产构建不导出。
 
-**当前 C 端做不到的事**(均为有意为之,见 `lib.rs` 模块文档"不做"一节):
+**当前 C 端做不到的事**(逐条有依据):
 
-- ❌ **创建 body** —— 没有 `add_body` / `remove_body`;body 集合无法从 C 端构建。
-- ❌ **设置重力** —— 没有 `set_gravity`;重力只能来自 descriptor,而
-  `runtime_create` 又把 descriptor 固定成 `empty()`。
-- ❌ **让 body 动起来** —— 上面 3 条合起来意味着:从 C 端拿到的 runtime 恒为
-  0 body,`step` 不会积分任何东西。
+- ❌ **碰撞响应 / 堆叠 / 摩擦** —— `gvpe_ffi_step` 走的仍是 FFI 层自己的半隐式
+  Euler 积分(`BodyState::integrate`),**没有接** `gvpe-solver` / `gvpe-constraint`。
+  碰撞响应现在实现在 `gvpe-runtime`(`World::step`),但 **v0.12 尚未把它接到 C ABI
+  入口上** —— `gvpe-runtime` 目前只有 Rust 侧 API。`gvpe-ffi` 也**不依赖**
+  `gvpe-runtime`(见 `30_integration_test_spec_template.md` 依赖矩阵的偏差记录)。
 - ❌ **产出 `cdylib`** —— `gvpe-ffi` 的 `crate-type` 是
   `["staticlib", "rlib"]`,**不含** `cdylib`,所以没有可直接 `dlopen` / Unity
   `DllImport` 的动态库,只有可链接的静态库。
-- ❌ **body 间碰撞响应** —— `gvpe_ffi_collision_query` 是只读查询入口,不参与
-  `gvpe_ffi_step` 的推进(solver 接入属后续版本)。
+- ❌ **`Plane` 形状的窄相** —— `gvpe_ffi_collision_query` 对 `Plane` 返
+  `ShapeUnsupported(9)`;窄相不支持非闭合形状。
 
-> 一句话:**Rust 侧的核心物理是真实现、可直接调用;C 侧目前只验证了 ABI 形状与
-> panic 安全边界,还不能承载真实场景。** 评估集成可行性请以 Rust 侧示例为准,
-> C ABI 请当作"接口已冻结、实现待补"的预览。
+> 一句话:**Rust 侧的核心物理是真实现、可直接调用(v0.12 起含完整帧循环);
+> C 侧可构建场景、ABI 已冻结,但 step 仍是纯积分,碰撞响应只在 Rust 侧可用。**
+
 
 ---
 
@@ -168,12 +194,15 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 ```
 
 - 箭头方向 = "被依赖",编译期 + CI 阻断反向(`60_module_dependency_matrix.md`)。
-- **仿真空间 13 crate 必须 self-contained**:不依赖 Graph / Vector / Compiler / AI / 3DGS。
+- **仿真空间 15 crate 必须 self-contained**:不依赖 Graph / Vector / Compiler / AI / 3DGS。
 - 唯一的跨空间依赖入口是 `gvpe-compiler`(编译期把高维知识降到 POD,Post-MVP 落地)。
 
 ---
 
-## Crates (13 active workspace members)
+## Crates (15 active workspace members)
+
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-04,合计 679),
+非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
 |---|---|---|---|---|
@@ -181,19 +210,25 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 | `gvpe-core` | **v0.8** 累计 15 项 API | 句柄 / `PhysicsProfile` / `RuntimeDescriptor` | `BodyHandle` / `BodySpecBuilder` / `RuntimeDescriptor::with_capacity` | 63 |
 | `gvpe-memory` | **v0.8** 累计 17 项 API | arena / pool / slab 分配器 | `Arena::try_alloc` / `Pool::for_each_active` / `Slab::active_handles` | 26 |
 | `gvpe-shape` | v0.7 起步 | 形状描述(Sphere/Box3/Capsule/...) | `ShapeDesc` enum + 子项 | 12 |
-| `gvpe-collision` | v0.7 起步 + **v0.10 深化** | broad/narrow phase | `broad_phase`(SAP) / `bvh_broad_phase` / `sat` / `gjk` / `epa` / `ContactManifold`(多点) | 84 |
+| `gvpe-collision` | v0.7 起步 + **v0.10 深化** | broad/narrow phase | `broad_phase`(SAP) / `bvh_broad_phase` / `sat_*` / `gjk` / `epa` / `clip_box_box_manifold` | 84 |
 | `gvpe-dynamics` | **v0.3** 主体 | 刚体动力学主体 | `BodyStateSoA` / `integrate_*` | 19 |
-| `gvpe-solver` | **v0.3** 主体 | Sequential Impulse + warm-start + sleep | `Solver::solve_si` | 34 |
-| `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
+| `gvpe-constraint` | **v0.11 新增** | 接触/关节 → `ConstraintRow` 翻译层 + warm-start 缓存 | `build_frame_rows` / `canonicalize_manifolds` / `WarmStartCache` | 71 |
+| `gvpe-solver` | **v0.3** 主体 + **v0.12 修 3 缺陷** | Sequential Impulse + warm-start + sleep | `Solver::solve` / `BodySlab` / `Solver::set_dt` | 34 |
 | `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
-| `gvpe-ffi` | **v0.10** C ABI | C ABI 表面(step 真做半隐式积分) | 8 个 `extern "C"` 入口(含 `body_set_transform` / `collision_query` / `step_advanced`)+ 4 mock 钩子 | 65 |
+| `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
+| `gvpe-runtime` | **v0.12 新增** | 帧循环:宽相→窄相→约束行→求解→写回 | `World::step` / `BodyDesc` / `ShapeSpec` / `StepStats` | 43 |
+| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** | C ABI 表面 | **13** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交) | 121 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
 | `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
-| `gvpe-it` | **v0.8** 工具 crate + **v0.10 第 2 阶段** | 跨 crate 集成测试(math/core/ffi + dynamics/solver/collision) | `run_it_tests.ps1` | 55 |
+| `gvpe-it` | **v0.8** 工具 crate + **v0.10 第 2 阶段** | 跨 crate 集成测试 | `run_it_tests.ps1` | 55 |
 
-> **保留(未激活)**: `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` / `gvpe-constraint` / `gvpe-runtime`(其中 runtime 当前仅作 FFI 内的 `RuntimeInner` 字段类型)。详见 `60_module_dependency_matrix.md`。
+> **保留(未激活)**: `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`
+> (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
+> 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace 509 tests(35 个 test binary),全部 `cargo test --workspace --all-features` 一键跑过。
+**测试统计**: workspace **679 tests**(`cargo test --workspace --all-features`
+与 `--no-default-features` 两种 feature 组合均为 679 passed)。
+
 
 ---
 
@@ -255,7 +290,7 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 2. **PROHIBIT-02**: 不得把数学 / 物理 / 碰撞核心外包给 glam/nalgebra/cgmath/ultraviolet(自研 `gvpe-math`)。
 3. **PROHIBIT-05**: 不得引入 ML 推理运行时进仿真空间(tch/candle/burn/ort/tract)。
 4. **The one invariant**: Rust 运行时单独跑必须仍是完整物理引擎,Graph/Vector/AI/3DGS 全关。
-5. **仿真空间 self-contained**: 13 个仿真 crate 不得依赖 Graph/Vector/Compiler/AI/3DGS。
+5. **仿真空间 self-contained**: 15 个仿真 crate 不得依赖 Graph/Vector/Compiler/AI/3DGS。
 6. **FFI panic 安全**: 所有 `extern "C"` 必须 `catch_unwind` 包裹,FFI 侧 `panic = "abort"`。
 
 完整 7 条硬禁止 + 派生约束见 `docs/02_modules/10_ffi_design.md` + `60_module_dependency_matrix.md` §4。
@@ -269,8 +304,21 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 | **M1** | 需求 / 架构基线(15 份 spec + 流程) | ✅ 落地(8/13–8/21) |
 | **M2** | math / memory / core / solver / dynamics / scheduler + collision / shape skeleton + FFI skeleton | ✅ 落地(8/21–8/30) |
 | **M3** | FFI v0.9 + mock feature + 错误码矩阵 + 跨 crate IT | ✅ 落地(8/31–9/1) |
-| **M4** | v0.10 集成 `gvpe-dynamics` 真物理推进 + 真 Slab 替代 mock 标志 + constraint/island | 📋 计划中,见 `docs/v0.10_development_plan.md` |
-| **M5+** | Graph / Vector / Compiler / 3DGS / AI | ⏸ 接口预留,Post-MVP |
+| **M4** | v0.10 集成 `gvpe-dynamics` 真物理推进 + 真 Slab 替代 mock 标志 + constraint/island | ✅ 落地(v0.10 批,509 tests) |
+| **M4.5** | v0.11 FFI 场景构建 + C 头文件 + `gvpe-constraint` + MSRV/发布流程 | ✅ 落地(v0.11 批,636 tests) |
+| **M4.6** | v0.12 `gvpe-runtime` 帧循环(碰撞响应闭环)+ 3 个求解器缺陷修复 | ✅ 落地(679 tests);C ABI 尚未接帧循环 |
+| **M5** | Graph / Vector / Compiler / 3DGS / AI | ⏸ 接口预留,Post-MVP |
+
+**尚未达到商业产品标准的已知项**(逐条均有依据,见 `docs/v0.10_development_plan.md`):
+
+- C ABI 的 `step` 仍未接 `gvpe-runtime` 帧循环,碰撞响应只在 Rust 侧可用;
+- `MSRV 1.75` / 5 个跨平台 target / `cargo deny check` 三项门禁**从未实测**
+  (本机无 1.75 toolchain、无交叉 target、未装 cargo-deny),须以 CI 结果为准;
+- 无 CCD,大 `dt` 下可穿透(护栏只保证不发散,不保证不穿透);
+- `ConvexHull` 参与的接触仍走 GJK + EPA,该路径**实测法向不可靠**;
+- 关节(joint)未接入帧循环;岛级并行未启用;
+- 从未发布过任何版本(仓库无 tag)。
+
 
 ---
 

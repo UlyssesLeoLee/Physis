@@ -43,6 +43,16 @@
 | `cargo tree -p gvpe-ffi` | 仅依赖 `gvpe-runtime`（+ 必要的 `gvpe-core`） |
 | `cargo tree -p gvpe-compiler` | 可依赖 `gvpe-graph` / `gvpe-vector`（单向） |
 
+> **偏差登记（2026-10-04 实测）**：上表第 2 行**当前不满足**。`gvpe-ffi`
+> 的实际依赖是 `gvpe-core` / `gvpe-math` / `gvpe-memory` / `gvpe-collision` /
+> `bytemuck` / `thiserror`，**不含** `gvpe-runtime`。原因是 v0.12 之前帧循环
+> 以 `gvpe-ffi::RuntimeInner` 的半隐式 Euler 积分内嵌在 FFI 层；v0.12 把帧循环
+> 移到了 `gvpe-runtime`（库层），但**尚未把 `gvpe-ffi` 改成依赖它**。
+> 第 1 行的 `AC-02` 禁止依赖（反向约束）当前**满足**。
+> 收敛路径：新增一个 `gvpe_ffi_step_world` 入口调用 `gvpe-runtime::World::step`，
+> 再把 `gvpe-ffi` 的 physics 部分改为经 `gvpe-runtime` 间接依赖。本项是
+> backlog，**未完成**。
+
 **测试自动化**：上述命令输出 diff 到 PR 附件，CI 阻断任何**新增**的非法依赖。
 
 ## 4. ABI 兼容测试

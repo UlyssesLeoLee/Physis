@@ -170,7 +170,22 @@
 | `RuntimeError::StepFailed` | `0x000A_0010` | 内部 step 失败（聚合自下层） | 查更具体错误 | `GVPE_E_STEP_FAILED` |
 | `RuntimeError::AbiMismatch` | `0x000A_0020` | 集成方 ABI 版本不匹配 | 升级 GVPE | `GVPE_E_ABI_MISMATCH` |
 
-> **当前状态**: `gvpe-runtime` crate 在 workspace `[members]` 中**注释掉**（`Cargo.toml:13-15`）；功能由 `gvpe-ffi::RuntimeInner` + `GvpeRuntime` 内嵌实现替代。本段为预留表，crate 重新激活时启用。
+> **当前状态（2026-10-04 更新）**：`gvpe-runtime` crate 已**落地并激活**
+> （v0.12 批，`crates/gvpe-runtime/`，commit `3df5604`）。此前本段标注的
+> 「在 workspace `[members]` 中注释掉，功能由 `gvpe-ffi::RuntimeInner` +
+> `GvpeRuntime` 内嵌实现替代」**已不再成立** —— 帧循环现在是独立的库层。
+>
+> 实际变体与本表的对应关系（以 `crates/gvpe-runtime/src/error.rs` 为准）：
+>
+> | 本表变体 | 落地情况 |
+> |---|---|
+> | `StepFailed`（`0x000A_0010`） | **保留**，由 `RuntimeError::StepFailed(SolverError)` 承载，包一层下层错误以定位到具体原因 |
+> | `NotInit` / `AlreadyInit` / `AbiMismatch` | **不适用** —— 本 crate 不持有全局单例，也无跨边界 ABI 版本协商；调用方持有 `World` 值，生命周期由值语义保证 |
+> | （本表无对应行） | `BodyOutOfBounds` / `InvalidShape` / `InvalidTimeStep` / `BodyCountOverflow` —— 调用方可直接改参数修正的错误，不需要独立 ABI 错误码 |
+>
+> `RuntimeError` 只实现 `PartialEq` 不实现 `Eq`：`InvalidTimeStep` 携带 `f32`
+> （`dt` 原值须带进错误信息才有诊断价值），而 `f32` 不满足 `Eq` 的全等语义。
+
 
 ### 2.13 `gvpe-compiler`（crate 标识 0x000D）
 

@@ -10,6 +10,7 @@
 > | v0.2 | 2026-09-19 | 架构师（Mavis 接手 agent per DEC-008） | 同步当前 12 crate / 357 tests 状态;补 mock / it 跑测步骤;补 gvpe-ffi mock feature 启用 |
 > | v0.3 | 2026-10-03 | 架构师（Mavis 接手 agent per DEC-008） | 同步 13 crate / 509 tests 实测状态（v0.10 四域并入后）;补 gvpe-ffi v0.10 入口与 gvpe-island 说明 |
 > | v0.4 | 2026-10-03 | 架构师（Mavis 接手 agent per DEC-008） | 发布可移植性核查:新增 §2.8.1 cargo-deny 本地跑法与依赖图实测快照、§2.11 MSRV 门禁能力边界（含"不要加 `--all-targets`"的实测依据）、§2.12 跨平台矩阵逐 target 核查、§6 版本号与发布状态建议;修正 §1 的工具链说明与 §2.2 的 MSRV 步骤 |
+> | v0.5 | 2026-10-04 | 架构师（Mavis 接手 agent per DEC-008） | 同步 **15 crate / 679 tests** 实测状态（v0.12 `gvpe-runtime` 落地后）;§2.3 改列两种 feature 组合的实测数、记录 Windows `link.exe` LNK1104 间歇性失败与 `--jobs 2` 规避;§2.4 补 `gvpe-constraint` / `gvpe-runtime` 两行并校准全部计数 |
 
 ## 1. 前置条件
 
@@ -45,15 +46,23 @@ rustup install 1.75.0
 cargo +1.75.0 check --workspace
 ```
 
-### 2.3 全部测试 (~3-5 min,509 tests)
+### 2.3 全部测试 (~3-5 min,679 tests)
 
 ```bash
-cargo test --workspace
+cargo test --workspace --all-features        # 679 passed
+cargo test --workspace --no-default-features # 679 passed
 ```
 
-如果失败,**不**直接 merge。优先看 `build_*.log`(`cargo test` 默认 stdout)。
+两种 feature 组合均为 **679 passed**(2026-10-04 实测)。若失败,**不**直接 merge。
+优先看 `build_*.log`(`cargo test` 默认 stdout)。
+
+> **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
+> `LNK1104: 无法打开文件 ....exe`(退出码 1104)。这不是磁盘满、也不是代码
+> 问题 —— 表现为同一命令重跑一次就过,加 `--jobs 2` 可稳定规避。
 
 ### 2.4 关键 crate 单独跑
+
+测试数为 `--all-features` 下**实测**值(2026-10-04),合计 679。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -63,11 +72,14 @@ cargo test --workspace
 | `gvpe-shape` | `cargo test -p gvpe-shape` | 12 tests |
 | `gvpe-collision` | `cargo test -p gvpe-collision` | 84 tests,SAP + BVH broad + GJK/EPA + SAT + 多点接触 |
 | `gvpe-dynamics` | `cargo test -p gvpe-dynamics` | 19 tests,刚体动力学 |
+| `gvpe-constraint` | `cargo test -p gvpe-constraint` | 71 tests,流形/关节 → `ConstraintRow` + warm-start |
 | `gvpe-solver` | `cargo test -p gvpe-solver` | 34 tests,Sequential Impulse + warm-start + sleep |
-| `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
 | `gvpe-island` | `cargo test -p gvpe-island` | 36 tests,union-find island + 顺序不变性 proptest |
+| `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
+| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 43 tests,帧循环 + 解析窄相 + 稳定性守恒律 |
 | `gvpe-graph` | `cargo test -p gvpe-graph` | 13 tests,接口预留 |
-| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 65 tests,ABI 内嵌单测(27)+ ABI 布局快照(38) |
+| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 121 tests,ABI 内嵌单测 + 布局快照 + 场景构建 |
+
 
 ### 2.5 工具 crate (mock / it) —— **必须**带 `mock` feature
 
