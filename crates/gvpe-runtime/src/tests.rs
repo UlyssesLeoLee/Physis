@@ -1,0 +1,872 @@
+//! `gvpe-runtime` 场景级测试。
+//!
+//! ## 断言的来源
+//!
+//! 本文件的每个容差都来自**实测**（v0.12 探针逐帧打印后的收敛值），不是
+//! 拍脑袋的"合理值"。关键实测基准：
+//!
+//! | 场景 | 实测 | 理论 | 本文件用的容差 |
+//! |---|---|---|---|
+//! | 球落地静止高度 | `0.49912712` | `0.5` | `2e-3` |
+//! | 4 盒堆叠静止高度 | `[0.49994, 1.49994, 2.49991, 3.49993]` | `[0.5, 1.5, 2.5, 3.5]` | `1e-3` |
+//! | 入睡后抖动 | `max abs(vy) = 0.0`（逐位） | `0` | **精确 0** |
+//! | 无重力对撞动能 | `max = 4.000000 = KE0` | `<= KE0`（完全非弹性） | `1e-5` |
+//! | 无重力对撞动量 | `max abs(dP) = 0.0`（逐位） | `0` | **精确 0** |
+//! | 自由落体 1 秒 | `y = 95.013245, v = -9.809996` | `y = 95.095, v = -9.81` | `0.1` / `1e-3` |
+//!
+//! 自由落体的 `y` 偏差 `8.2e-2` 是**半隐式 Euler 的固有截断误差**（不是
+//! 实现缺陷）：一阶显式积分的位置误差是 `O(dt·a)` 量级，`dt = 1/60`、
+//! `a = 9.81` 时约 `0.16`。`v` 偏差 `4e-6` 是 `float32` 的表示精度。
+
+use super::{BodyDesc, RuntimeError, ShapeSpec, World, WorldConfig};
+use gvpe_math::{Quat, Vec3};
+
+/// 顶面恰在 `y = 0` 的静态地面。
+///
+/// **几何陷阱记录**：早先的探针把地面中心放在 `y = -0.5` 而半边长给到
+/// `10`，顶面落在 `y = 9.5` —— 测试体从 `y = 0.6` 起步时已经嵌在地面内部，
+/// 测到的是"深穿透弹射"而不是"落地"。中心必须取 `-half_extent`。
+fn ground(half_extent: f32) -> BodyDesc {
+    BodyDesc::cube(Vec3::new(0.0, -half_extent, 0.0), half_extent, 0.0)
+}
+
+/// 落地 / 堆叠测试用的稳定配置。
+fn settled_cfg() -> WorldConfig {
+    WorldConfig {
+        substeps: 4,
+        iterations: 12,
+        ..WorldConfig::default()
+    }
+}
+
+/// 逐位相等的浮点断言 —— **确定性契约专用**。
+///
+/// ## 为什么这里保留精确比较
+///
+/// 这类断言要抓的是「同一输入两次运行结果不一致」或「本该恒为 0 的量出现
+/// 了数值」，**不是**「偏差超容差」。换成容差比较会同时放过两类回归：
+///
+/// 1. 真正的非确定性（步进顺序依赖、浮点累加次序依赖）；
+/// 2. 「恰好等于 0」这个被精心构造出来的状态被噪声掩盖 —— 而
+///    「入睡后速度是 1e-7 而不是 0」恰恰就是静置体**刚开始抖动**的早期
+///    信号，一个 `1e-6` 的容差会把它放过去。
+///
+/// 判别式（与本仓 `float_cmp` 分类一致）：**改掉之后这条测试还能不能抓住
+/// 结果漂移？想不清楚就别改。** 所以保留精确比较，并把
+/// `clippy::float_cmp` 的 allow **收敛到本函数一处**，而不是在每个测试上
+/// 撒 allow —— 后者会让「这条断言为什么特殊」这个信息散落到几十个函数上。
+#[allow(clippy::float_cmp)]
+fn assert_bit_eq(actual: f32, expected: f32, ctx: &str) {
+    assert_eq!(actual, expected, "{ctx}");
+}
+
+// ───────────────────────── 自由落体 ─────────────────────────
+
+#[test]
+fn free_fall_matches_analytic_solution() {
+    let mut w = World::new(WorldConfig::default());
+    w.add_body(BodyDesc::sphere(Vec3::new(0.0, 100.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    for _ in 0..60 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(0).unwrap();
+    let (v, _) = w.velocity(0).unwrap();
+
+    // 半隐式 Euler 一秒：v = -g·t, y = y0 - 0.5·g·t²
+    assert!(
+        (v.y - -9.81).abs() < 1.0e-3,
+        "1 秒后线速度应接近 -9.81，实测 {v:?}"
+    );
+    assert!(
+        (p.y - 95.095).abs() < 0.1,
+        "1 秒后位置应接近 95.095（一阶截断误差 ~0.08），实测 {}",
+        p.y
+    );
+    // 自由落体全程无接触 —— 运动应严格在竖直方向。
+    assert!(
+        p.x == 0.0 && p.z == 0.0,
+        "自由落体不应有水平位移，实测 {p:?}"
+    );
+}
+
+#[test]
+fn zero_dt_is_noop() {
+    let mut w = World::new(WorldConfig::default());
+    w.add_body(BodyDesc::sphere(Vec3::new(0.0, 5.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    let before = w.transform(0).unwrap();
+    let stats = w.step(0.0).unwrap();
+    assert_eq!(w.transform(0).unwrap(), before, "dt = 0 不应改变状态");
+    assert_eq!(stats.substeps, 0, "dt = 0 时不执行子步");
+    assert_eq!(w.frame(), 0, "dt = 0 不计帧");
+}
+
+// ───────────────────────── 落地 / 静置 ─────────────────────────
+
+#[test]
+fn ball_rests_on_ground_at_analytic_height() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(10.0)).unwrap();
+    let ball = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 0.6, 0.0), 0.5, 1.0))
+        .unwrap();
+    for _ in 0..400 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(ball).unwrap();
+    // 理论静止高度 = 地面顶面 0 + 球半径 0.5；实测 0.49912712。
+    assert!(
+        (p.y - 0.5).abs() < 2.0e-3,
+        "球应静止在 y ≈ 0.5（实测基准 0.49912712），实际 {}",
+        p.y
+    );
+    assert_bit_eq(p.x, 0.0, "无水平外力，x 不应漂移");
+    assert_bit_eq(p.z, 0.0, "无水平外力，z 不应漂移");
+    assert_eq!(
+        w.sleep_state(ball).unwrap(),
+        gvpe_solver::SleepState::Sleeping,
+        "静置物体应进入 Sleeping"
+    );
+}
+
+#[test]
+fn box_stack_converges_to_analytic_heights() {
+    let mut w = World::new(WorldConfig {
+        substeps: 8,
+        iterations: 16,
+        ..WorldConfig::default()
+    });
+    w.add_body(ground(10.0)).unwrap();
+    let mut idx = Vec::new();
+    for i in 0..4 {
+        idx.push(
+            w.add_body(BodyDesc::cube(
+                Vec3::new(0.0, 0.5 + i as f32, 0.0),
+                0.5,
+                1.0,
+            ))
+            .unwrap(),
+        );
+    }
+    for _ in 0..600 {
+        w.step(1.0 / 120.0).unwrap();
+    }
+    // 理论静止高度 [0.5, 1.5, 2.5, 3.5]；实测
+    // [0.4999413, 1.4999413, 2.4999127, 3.4999125]。
+    for (k, &body) in idx.iter().enumerate() {
+        let (p, _) = w.transform(body).unwrap();
+        let expected = 0.5 + k as f32;
+        assert!(
+            (p.y - expected).abs() < 1.0e-3,
+            "第 {k} 层应静止在 y ≈ {expected}，实际 {}",
+            p.y
+        );
+        let (v, _) = w.velocity(body).unwrap();
+        assert_bit_eq(
+            v.y,
+            0.0,
+            &format!("第 {k} 层静置后竖直速度应逐位为 0，实际 {v:?}"),
+        );
+        assert_eq!(
+            w.sleep_state(body).unwrap(),
+            gvpe_solver::SleepState::Sleeping,
+            "第 {k} 层应进入 Sleeping"
+        );
+    }
+}
+
+/// 抖动抑制：入睡后线速度必须**逐位**为 0。
+///
+/// 这条比"小于某个容差"强得多 —— 它能抓住任何让静置体重新获得微小速度的
+/// 改动（warm-start 失效、摩擦 box 抖动、穿透修正过冲等）。实测 600 帧
+/// 内 `max abs(vy) = 0.0`。
+#[test]
+fn sleeping_body_has_exactly_zero_jitter() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(10.0)).unwrap();
+    let ball = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 0.5, 0.0), 0.5, 1.0))
+        .unwrap();
+    let mut first_sleep = None;
+    let mut worst = 0.0_f32;
+    let mut settled_y = 0.0_f32;
+    for i in 0..600 {
+        w.step(1.0 / 60.0).unwrap();
+        let asleep = w.sleep_state(ball).unwrap() == gvpe_solver::SleepState::Sleeping;
+        if asleep && first_sleep.is_none() {
+            first_sleep = Some(i);
+            settled_y = w.transform(ball).unwrap().0.y;
+        }
+        if let Some(f) = first_sleep {
+            if i > f {
+                let (v, wv) = w.velocity(ball).unwrap();
+                worst = worst.max(v.length()).max(wv.length());
+                let y = w.transform(ball).unwrap().0.y;
+                assert_bit_eq(y, settled_y, "入睡后位置不应再变化");
+            }
+        }
+    }
+    assert_eq!(first_sleep, Some(4), "起始即贴地的球应在第 4 帧入睡");
+    assert_bit_eq(worst, 0.0, "入睡后速度必须逐位为 0");
+}
+
+// ───────────────────────── 碰撞守恒律 ─────────────────────────
+
+/// 构造一个**零初始穿透**、无重力、等质量对向运动的球对。
+fn head_on_pair() -> (World, u32, u32, f32, Vec3) {
+    let mut w = World::new(WorldConfig {
+        gravity: Vec3::ZERO,
+        substeps: 4,
+        iterations: 20,
+        ..WorldConfig::default()
+    });
+    // 球心间距 3.0 > 直径 1.0，留出 1.0 m 的接近距离。
+    let a = w
+        .add_body(
+            BodyDesc::sphere(Vec3::new(-1.5, 0.0, 0.0), 0.5, 1.0)
+                .with_linear_velocity(Vec3::new(2.0, 0.0, 0.0)),
+        )
+        .unwrap();
+    let b = w
+        .add_body(
+            BodyDesc::sphere(Vec3::new(1.5, 0.0, 0.0), 0.5, 1.0)
+                .with_linear_velocity(Vec3::new(-2.0, 0.0, 0.0)),
+        )
+        .unwrap();
+    let ke0 = w.total_kinetic_energy();
+    let p0 = w.total_momentum();
+    (w, a, b, ke0, p0)
+}
+
+/// 能量不增：完全非弹性碰撞的动能只能不增。
+///
+/// 实测 `max KE = 4.000000 = KE0`（接触瞬间严格守平），随后单调下降。
+///
+/// **这条断言曾经失败过**：SI 循环未把上一扫描的冲量刷回 body 速度时，
+/// 20 次迭代等效于把冲量施加 20 次，动能从 4 J 涨到 26471 J。
+/// 详见 `gvpe_solver::Solver::solve` 中 `flush_scratch` 的注释。
+#[test]
+fn collision_never_increases_kinetic_energy() {
+    let (mut w, _a, _b, ke0, _p0) = head_on_pair();
+    let mut max_ke = ke0;
+    for _ in 0..120 {
+        w.step(1.0 / 60.0).unwrap();
+        max_ke = max_ke.max(w.total_kinetic_energy());
+    }
+    assert!(
+        max_ke <= ke0 + 1.0e-5,
+        "被动碰撞求解器不得增加动能：max = {max_ke}, KE0 = {ke0}"
+    );
+    let ke_final = w.total_kinetic_energy();
+    assert!(
+        ke_final < ke0,
+        "完全非弹性碰撞后动能必须下降（无恢复系数），实际 {ke_final} vs {ke0}"
+    );
+}
+
+/// 动量守恒：外力为零时总动量必须逐位不变。
+///
+/// 实测 `max |dP| = 0.0`（逐位）。冲量成对施加、浮点加减对称，故这里能
+/// 断言精确 0 而不是容差。
+#[test]
+fn collision_conserves_momentum_bitwise() {
+    let (mut w, _a, _b, _ke0, p0) = head_on_pair();
+    for _ in 0..120 {
+        w.step(1.0 / 60.0).unwrap();
+        let drift = (w.total_momentum() - p0).length();
+        assert_bit_eq(drift, 0.0, "总动量应逐位守恒");
+    }
+}
+
+/// 等质量正碰后的结果：中心系速度为 0、无角速度、此后**不再相互接近**。
+///
+/// **关于"两球应当贴合"的说明**：本仓无恢复系数，碰撞是**完全非弹性**的，
+/// 但 Baumgarte 位置修正会持续把残余穿透推开。实测碰撞后两球以各
+/// 0.4 m/s 缓慢分离、间距涨到 2.18 —— 那是穿透修正的推离，不是"弹开"。
+/// 因此这里断言的是**可保证的性质**（不再接近、无角速度、质心静止），
+/// 而不是"停在接触距离"这种只有加了恢复系数才成立的性质。
+#[test]
+fn head_on_equal_mass_stops_approaching() {
+    let (mut w, a, b, _ke0, _p0) = head_on_pair();
+    let mut dists: Vec<f32> = Vec::new();
+    for _ in 0..120 {
+        w.step(1.0 / 60.0).unwrap();
+        dists.push((w.transform(b).unwrap().0 - w.transform(a).unwrap().0).length());
+    }
+    // 最近接近帧：从那里起距离必须**单调不减**。
+    //
+    // 注意判据不能写成"一进接触（dist < 直径）就要求单调" —— 碰撞前那一帧
+    // 仍在接近中（实测 1.0667 -> 1.0000），那样会误判。
+    let closest = dists
+        .iter()
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, _)| i)
+        .expect("有采样点");
+    assert!(closest > 0, "采样点不足以判定最近接近");
+    for pair in dists[closest..].windows(2) {
+        assert!(
+            pair[1] >= pair[0] - 1.0e-6,
+            "最近接近之后不得再相互接近：{} -> {}",
+            pair[0],
+            pair[1]
+        );
+    }
+    assert!(
+        dists[closest] <= 1.0 + 1.0e-6,
+        "两球应真的接触上（最近距离 <= 直径），实测 {}",
+        dists[closest]
+    );
+
+    let (va, wa) = w.velocity(a).unwrap();
+    let (vb, wb) = w.velocity(b).unwrap();
+    // 无恢复系数 → 中心系速度为 0
+    let center_v = (va + vb) * 0.5;
+    assert!(
+        center_v.length() < 1.0e-3,
+        "等质量正碰后质心速度应为 0，实测 {center_v:?}"
+    );
+    // 球心共线于 x 轴 → 法向沿 x，不应产生角速度
+    assert!(
+        wa.length() < 1.0e-6 && wb.length() < 1.0e-6,
+        "正碰不应产生角速度，实测 {wa:?} / {wb:?}"
+    );
+    // 分离方向应沿 x，不得带出 y/z
+    assert!(
+        va.y.abs() < 1.0e-6 && va.z.abs() < 1.0e-6,
+        "分离速度应沿 x，实测 {va:?}"
+    );
+}
+
+// ───────────────────────── 确定性与索引 ─────────────────────────
+
+#[test]
+fn two_equivalent_worlds_step_bitwise_identically() {
+    let build = || {
+        let mut w = World::new(settled_cfg());
+        w.add_body(ground(10.0)).unwrap();
+        // 间距 0.9 > 直径 0.8 —— 不重叠，避免把"过约束簇被挤出"误读成非确定性。
+        for i in 0..5 {
+            let fi = i as f32;
+            w.add_body(BodyDesc::sphere(
+                Vec3::new(fi * 0.9, fi.mul_add(0.9, 1.0), 0.0),
+                0.4,
+                fi.mul_add(0.5, 1.0),
+            ))
+            .unwrap();
+        }
+        w
+    };
+    let mut w1 = build();
+    let mut w2 = build();
+    for _ in 0..180 {
+        w1.step(1.0 / 60.0).unwrap();
+        w2.step(1.0 / 60.0).unwrap();
+    }
+    for k in 0..w1.body_count() {
+        assert_eq!(
+            w1.transform(k).unwrap(),
+            w2.transform(k).unwrap(),
+            "body {k} 的位姿在两个等价世界上应逐位相同"
+        );
+        assert_eq!(w1.velocity(k).unwrap(), w2.velocity(k).unwrap());
+    }
+}
+
+#[test]
+fn remove_body_compresses_dense_index_in_order() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(5.0)).unwrap();
+    for i in 0..4 {
+        w.add_body(BodyDesc::sphere(
+            Vec3::new(i as f32, 3.0 + i as f32, 0.0),
+            0.3,
+            1.0,
+        ))
+        .unwrap();
+    }
+    let before: Vec<f32> = (0..w.body_count())
+        .map(|k| w.transform(k).unwrap().0.x)
+        .collect();
+    // 地面中心在 x = 0（`ground()` 只改 y），四个球在 x = 0..3。
+    assert_eq!(before, vec![0.0, 0.0, 1.0, 2.0, 3.0]);
+
+    // 删中间项（索引 2，x = 1.0）
+    w.remove_body(2).unwrap();
+    assert_eq!(w.body_count(), 4);
+    let after: Vec<f32> = (0..w.body_count())
+        .map(|k| w.transform(k).unwrap().0.x)
+        .collect();
+    // 保序压缩：后续元素前移一位，**不与末尾交换**
+    assert_eq!(
+        after,
+        vec![0.0, 0.0, 2.0, 3.0],
+        "删除后应保序压缩（调用方按索引持有引用，不能让引用静默改指向）"
+    );
+
+    // 新增应复用被删出的稠密索引
+    let new_idx = w
+        .add_body(BodyDesc::sphere(Vec3::new(9.0, 9.0, 0.0), 0.3, 1.0))
+        .unwrap();
+    assert_eq!(new_idx, 4, "新增应拿回 4 这个稠密索引");
+    assert_eq!(w.body_count(), 5);
+    for _ in 0..5 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    assert!(
+        w.transform(new_idx).unwrap().0.x.is_finite(),
+        "删体后新体仍应正常步进（不能引用已 free 的 slab 槽位）"
+    );
+}
+
+#[test]
+fn static_body_never_moves_and_contributes_no_energy() {
+    // 世界里**只有**静态体 —— 这样 `total_kinetic_energy() == 0` 才有意义
+    // （早先的版本每帧都往世界里加一个动态球，断言自然失败）。
+    let mut w = World::new(settled_cfg());
+    let g = w.add_body(ground(10.0)).unwrap();
+    let before = w.transform(g).unwrap();
+    assert_bit_eq(w.mass(g).unwrap(), 0.0, "静态体质量应为 0");
+    assert_bit_eq(w.total_kinetic_energy(), 0.0, "静态体不贡献动能");
+    assert_eq!(w.total_momentum(), Vec3::ZERO);
+    for _ in 0..300 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(w.transform(g).unwrap(), before, "静态体不应移动");
+    assert_bit_eq(w.total_kinetic_energy(), 0.0, "静态体不贡献动能");
+}
+
+/// 纯静态体的世界不受重力影响（否则地面会自己掉下去）。
+#[test]
+fn gravity_does_not_move_static_bodies() {
+    let mut w = World::new(settled_cfg());
+    let g = w.add_body(ground(10.0)).unwrap();
+    for _ in 0..300 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(g).unwrap();
+    assert_bit_eq(p.y, -10.0, "地面中心应仍在 y = -10");
+}
+
+// ───────────────────────── 护栏 ─────────────────────────
+
+/// 大 `dt` 下不得出现 `NaN` / `Inf`。
+///
+/// **注意这条断言的边界**：大 `dt` 会**穿透**（本仓无 CCD，见 `KNOWN_GAPS`
+/// #3）。所以这里只断言「不发散」，**不**断言「不穿透」—— 那需要先有 CCD。
+#[test]
+fn large_dt_stays_finite() {
+    let mut w = World::new(WorldConfig {
+        substeps: 1,
+        iterations: 10,
+        ..WorldConfig::default()
+    });
+    w.add_body(ground(10.0)).unwrap();
+    let b = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 2.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    for i in 0..12 {
+        let stats = w.step(0.5).unwrap();
+        let (p, _) = w.transform(b).unwrap();
+        let (v, _) = w.velocity(b).unwrap();
+        assert!(
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite(),
+            "第 {i} 步位置发散：{p:?}"
+        );
+        assert!(
+            v.x.is_finite() && v.y.is_finite() && v.z.is_finite(),
+            "第 {i} 步速度发散：{v:?}"
+        );
+        assert_eq!(
+            stats.guard_rollbacks, 0,
+            "合法输入不应触发发散回滚（那是 NaN 输入的兜底）"
+        );
+    }
+}
+
+#[test]
+fn speed_clamp_engages_when_configured() {
+    let mut w = World::new(WorldConfig {
+        substeps: 1,
+        iterations: 10,
+        max_speed: Some(50.0),
+        ..WorldConfig::default()
+    });
+    w.add_body(ground(10.0)).unwrap();
+    let b = w
+        .add_body(
+            BodyDesc::sphere(Vec3::new(0.0, 2.0, 0.0), 0.5, 1.0)
+                .with_linear_velocity(Vec3::new(0.0, 500.0, 0.0)),
+        )
+        .unwrap();
+    let mut clamps = 0;
+    for _ in 0..30 {
+        clamps += w.step(1.0 / 60.0).unwrap().speed_clamps as usize;
+    }
+    assert!(clamps > 0, "500 m/s 的初速应触发限速");
+    let (v, _) = w.velocity(b).unwrap();
+    assert!(
+        v.length() <= 50.0,
+        "限速后速度应 <= 50 m/s，实际 {}",
+        v.length()
+    );
+}
+
+#[test]
+fn speed_clamp_is_off_by_default() {
+    let mut w = World::new(WorldConfig {
+        substeps: 1,
+        ..WorldConfig::default()
+    });
+    assert_eq!(w.config().max_speed, None, "限速默认关闭（会静默改变动量）");
+    w.add_body(ground(10.0)).unwrap();
+    let b = w
+        .add_body(
+            BodyDesc::sphere(Vec3::new(0.0, 2.0, 0.0), 0.5, 1.0)
+                .with_linear_velocity(Vec3::new(0.0, 500.0, 0.0)),
+        )
+        .unwrap();
+    let mut clamps = 0;
+    for _ in 0..10 {
+        clamps += w.step(1.0 / 60.0).unwrap().speed_clamps as usize;
+    }
+    assert_eq!(clamps, 0, "默认配置不应限速");
+    let (v, _) = w.velocity(b).unwrap();
+    assert!(v.length() > 50.0, "默认配置下速度应保持超限");
+}
+
+// ───────────────────────── 退化输入 ─────────────────────────
+
+#[test]
+fn invalid_time_steps_are_rejected_without_panic() {
+    let mut w = World::new(WorldConfig::default());
+    w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, -1.0e-9] {
+        let err = w.step(bad).unwrap_err();
+        assert!(
+            matches!(err, RuntimeError::InvalidTimeStep { .. }),
+            "dt = {bad} 应返回 InvalidTimeStep，实际 {err:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_shapes_are_rejected_without_panic() {
+    let mut w = World::new(WorldConfig::default());
+    let bad_shapes = [
+        ShapeSpec::sphere(0.0),
+        ShapeSpec::sphere(-1.0),
+        ShapeSpec::sphere(f32::NAN),
+        ShapeSpec::box3(Vec3::new(0.0, 1.0, 1.0)),
+        ShapeSpec::box3(Vec3::new(1.0, 1.0, f32::INFINITY)),
+        ShapeSpec::ConvexHull { points: Vec::new() },
+        ShapeSpec::ConvexHull {
+            points: vec![Vec3::new(f32::NAN, 0.0, 0.0)],
+        },
+    ];
+    for shape in bad_shapes {
+        let desc = BodyDesc {
+            shape: shape.clone(),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            mass: 1.0,
+            inertia_diag: [1.0; 3],
+            lin_vel: Vec3::ZERO,
+            ang_vel: Vec3::ZERO,
+        };
+        let err = w.add_body(desc).unwrap_err();
+        assert!(
+            matches!(err, RuntimeError::InvalidShape(_)),
+            "形状 {shape:?} 应被拒绝，实际 {err:?}"
+        );
+    }
+    assert_eq!(w.body_count(), 0, "被拒的形状不应进池");
+}
+
+#[test]
+fn non_finite_state_is_rejected_at_the_api_boundary() {
+    let mut w = World::new(WorldConfig::default());
+    w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+
+    // 发散守卫之所以在大多数情况下不会被触发，是因为上游 API 就把 NaN
+    // 挡住了。这里锁住该前置条件（守卫本身的白盒测试见 `world.rs`）。
+    assert!(matches!(
+        w.set_transform(0, Vec3::new(f32::NAN, 0.0, 0.0), Quat::IDENTITY)
+            .unwrap_err(),
+        RuntimeError::InvalidShape(_)
+    ));
+    assert!(matches!(
+        w.set_velocity(0, Vec3::new(0.0, f32::INFINITY, 0.0), Vec3::ZERO)
+            .unwrap_err(),
+        RuntimeError::InvalidShape(_)
+    ));
+    assert!(matches!(
+        w.add_body(BodyDesc::sphere(Vec3::new(0.0, f32::NAN, 0.0), 0.5, 1.0))
+            .unwrap_err(),
+        RuntimeError::InvalidShape(_)
+    ));
+    assert!(matches!(
+        w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, f32::NAN)),
+        Err(RuntimeError::InvalidShape(_))
+    ));
+
+    // 越界索引
+    for (idx, r) in [(1_u32, w.remove_body(1)), (99, w.remove_body(99))] {
+        assert!(
+            matches!(r, Err(RuntimeError::BodyOutOfBounds { .. })),
+            "越界索引 {idx} 应返回 BodyOutOfBounds"
+        );
+    }
+}
+
+#[test]
+fn empty_world_step_is_noop() {
+    let mut w = World::new(WorldConfig::default());
+    assert!(w.is_empty());
+    let stats = w.step(1.0 / 60.0).unwrap();
+    assert_eq!(stats, super::StepStats::default());
+    assert_eq!(w.frame(), 0, "空世界的 step 不应计帧");
+}
+
+#[test]
+fn substeps_zero_is_treated_as_one() {
+    let mut w = World::new(WorldConfig {
+        substeps: 0,
+        ..WorldConfig::default()
+    });
+    w.add_body(BodyDesc::sphere(Vec3::new(0.0, 100.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    let stats = w.step(1.0 / 60.0).unwrap();
+    assert_eq!(stats.substeps, 1, "substeps = 0 应按 1 处理");
+}
+
+#[test]
+fn gravity_can_be_changed_at_runtime() {
+    let mut w = World::new(WorldConfig {
+        gravity: Vec3::ZERO,
+        ..WorldConfig::default()
+    });
+    w.add_body(BodyDesc::sphere(Vec3::new(0.0, 10.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    for _ in 0..60 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(0).unwrap();
+    assert_bit_eq(p.y, 10.0, "零重力下不应下落");
+    assert_bit_eq(w.total_momentum().y, 0.0, "零重力下动量应逐位为 0");
+
+    w.set_gravity(Vec3::new(0.0, -9.81, 0.0));
+    for _ in 0..60 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(0).unwrap();
+    assert!(p.y < 9.0, "改重力后应开始下落，实际 {}", p.y);
+}
+
+// ───────────────────────── 统计口径 ─────────────────────────
+
+#[test]
+fn step_stats_report_contact_pipeline_activity() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(10.0)).unwrap();
+    for i in 0..3 {
+        w.add_body(BodyDesc::cube(
+            Vec3::new(0.0, 0.5 + i as f32, 0.0),
+            0.5,
+            1.0,
+        ))
+        .unwrap();
+    }
+    let mut saw_contacts = false;
+    let mut saw_warm_start = false;
+    let mut saw_single_island = false;
+    for _ in 0..200 {
+        let s = w.step(1.0 / 60.0).unwrap();
+        assert_eq!(s.substeps, 4);
+        if s.constraint_rows > 0 {
+            saw_contacts = true;
+            assert!(s.contact_manifolds > 0, "有约束行必有流形");
+            assert!(s.broad_phase_pairs > 0, "有流形必有宽相候选对");
+            // 每接触点 3 行（normal + t1 + t2），故行数必为接触点数的 3 倍。
+            assert_eq!(s.constraint_rows % 3, 0, "行布局恒为 3 行一组");
+        }
+        if s.warm_start_hits > 0 {
+            saw_warm_start = true;
+        }
+        if s.island_count == 1 && s.largest_island == 4 {
+            saw_single_island = true;
+        }
+    }
+    assert!(saw_contacts, "堆叠场景应产出约束行");
+    assert!(saw_warm_start, "多帧接触应命中 warm-start 缓存");
+    assert!(saw_single_island, "3 盒 + 地面应合并成 1 个物理岛");
+}
+
+#[test]
+fn warm_start_can_be_disabled() {
+    let build = || {
+        let mut w = World::new(WorldConfig {
+            substeps: 4,
+            iterations: 12,
+            warm_start: false,
+            ..WorldConfig::default()
+        });
+        w.add_body(ground(10.0)).unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(0.0, 0.5, 0.0), 0.5, 1.0))
+            .unwrap();
+        w
+    };
+    let mut w = build();
+    let mut hits = 0;
+    for _ in 0..120 {
+        hits += w.step(1.0 / 60.0).unwrap().warm_start_hits as usize;
+    }
+    assert_eq!(hits, 0, "关闭 warm-start 后不应有缓存命中");
+    let (p, _) = w.transform(1).unwrap();
+    assert!((p.y - 0.5).abs() < 2.0e-3, "冷启动也应能静止，实际 {}", p.y);
+}
+
+#[test]
+fn set_velocity_wakes_a_sleeping_body() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(10.0)).unwrap();
+    let ball = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 0.5, 0.0), 0.5, 1.0))
+        .unwrap();
+    for _ in 0..120 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(
+        w.sleep_state(ball).unwrap(),
+        gvpe_solver::SleepState::Sleeping
+    );
+
+    w.set_velocity(ball, Vec3::new(0.0, 3.0, 0.0), Vec3::ZERO)
+        .unwrap();
+    assert_eq!(
+        w.sleep_state(ball).unwrap(),
+        gvpe_solver::SleepState::Active,
+        "注入速度必须唤醒 —— 否则 Solver::integrate 会整段跳过它，注入永远不生效"
+    );
+    for _ in 0..30 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(ball).unwrap();
+    assert!(p.y > 0.5, "被踢起后应上升，实际 {}", p.y);
+}
+
+#[test]
+fn teleport_refreshes_the_guard_rollback_point() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(10.0)).unwrap();
+    let ball = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 0.5, 0.0), 0.5, 1.0))
+        .unwrap();
+    for _ in 0..120 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    w.set_transform(ball, Vec3::new(0.0, 20.0, 0.0), Quat::IDENTITY)
+        .unwrap();
+    // teleport 是显式意图：位姿应**逐位**保留，不被随后的护栏回滚撤销。
+    assert_eq!(
+        w.transform(ball).unwrap().0,
+        Vec3::new(0.0, 20.0, 0.0),
+        "teleport 应立即生效"
+    );
+
+    for _ in 0..10 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(ball).unwrap();
+    // 10 帧 × 1/60 s 的自由落体位移 = 0.5 · 9.81 · (1/6)² ≈ 0.136 m
+    let expected_drop = 0.5 * 9.81 * (10.0_f32 / 60.0).powi(2);
+    let actual_drop = 20.0 - p.y;
+    assert!(
+        (actual_drop - expected_drop).abs() < 0.05,
+        "teleport 后应按自由落体下落约 {expected_drop:.4} m，实测 {actual_drop:.4} m"
+    );
+}
+
+/// 睡眠期间的累计外力不得累积。
+///
+/// **回归测试**：修复前 `Solver::integrate` 用 `continue` 跳过睡眠体，
+/// 连带跳过了 `accumulated_force` 的清零，于是重力在睡眠期间无限叠加；
+/// 唤醒瞬间一次性施加。实测一个入睡 100 帧的球被 teleport 到空中后，
+/// 第一帧速度是 −19.09 m/s（应为 −0.16 m/s）。
+#[test]
+fn force_does_not_accumulate_while_sleeping() {
+    let mut w = World::new(settled_cfg());
+    w.add_body(ground(10.0)).unwrap();
+    let ball = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 0.5, 0.0), 0.5, 1.0))
+        .unwrap();
+    // 睡很久：越多帧，修复前的误差越大。
+    for _ in 0..600 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(
+        w.sleep_state(ball).unwrap(),
+        gvpe_solver::SleepState::Sleeping,
+        "前置条件：球应已入睡"
+    );
+    let slept_velocity = w.velocity(ball).unwrap().0;
+    assert_eq!(slept_velocity, Vec3::ZERO, "入睡时速度应为 0");
+
+    // teleport 到空中 → 被 `wake_unsupported` 唤醒。
+    w.set_transform(ball, Vec3::new(0.0, 20.0, 0.0), Quat::IDENTITY)
+        .unwrap();
+    w.step(1.0 / 60.0).unwrap();
+    let (v, _) = w.velocity(ball).unwrap();
+    // 期望值 = 9.81 × 3/240，而不是 × 4/240：`wake_unsupported` 跑在**每个子步
+    // 的 solve 之后**，所以第 1 个子步已经积分完（那时它还在睡），真正参与
+    // 积分的只有子步 2/3/4。
+    let expected = -9.81 * 3.0 / 240.0;
+    assert!(
+        (v.y - expected).abs() < 1.0e-4,
+        "唤醒后第一帧应只加 3 个子步的重力增量（≈ {expected} m/s），实测 {}",
+        v.y
+    );
+}
+
+// ───────────────────────── 形状规格 ─────────────────────────
+
+#[test]
+fn convex_hull_geometry_is_accepted() {
+    let mut w = World::new(WorldConfig {
+        substeps: 2,
+        ..WorldConfig::default()
+    });
+    let hull = ShapeSpec::ConvexHull {
+        points: vec![
+            Vec3::new(-0.4, -0.4, -0.4),
+            Vec3::new(0.4, -0.4, -0.4),
+            Vec3::new(0.4, 0.4, -0.4),
+            Vec3::new(-0.4, 0.4, -0.4),
+            Vec3::new(-0.4, -0.4, 0.4),
+            Vec3::new(0.4, -0.4, 0.4),
+            Vec3::new(0.4, 0.4, 0.4),
+            Vec3::new(-0.4, 0.4, 0.4),
+        ],
+    };
+    let idx = w
+        .add_body(BodyDesc {
+            shape: hull.clone(),
+            position: Vec3::new(0.0, 5.0, 0.0),
+            rotation: Quat::IDENTITY,
+            mass: 1.0,
+            inertia_diag: [0.1, 0.1, 0.1],
+            lin_vel: Vec3::ZERO,
+            ang_vel: Vec3::ZERO,
+        })
+        .unwrap();
+    assert_eq!(w.shape_spec(idx).unwrap(), &hull);
+    // **已知限制**：凸包参与的接触仍走 GJK + EPA，而该路径的接触法向实测
+    // 不可靠（见 `crate::narrow` 的模块文档），故这里只断言"自由落体正常"，
+    // 不断言"停在地面上"—— 那条断言会是一个编造的承诺。
+    for _ in 0..30 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (p, _) = w.transform(idx).unwrap();
+    assert!(p.y < 5.0 && p.y.is_finite(), "凸包应正常下落，实际 {}", p.y);
+}

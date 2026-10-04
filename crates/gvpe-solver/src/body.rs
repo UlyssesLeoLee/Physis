@@ -163,6 +163,16 @@ pub enum SleepState {
 #[derive(Debug)]
 pub struct BodySlab {
     slab: Slab<RigidBody>,
+    /// 单调递增的槽位分配游标。
+    ///
+    /// **为什么不能用 `slab.active_count()`**：`active_count` 会在 `remove`
+    /// 后**变小**，于是「删掉一个再新增一个」会让新 body 拿到一个已被在用
+    /// body 占用的 `slot_index`。而 `Solver` 的冲量 scratch 正是按
+    /// `slot_index` 索引的（见 `Solver::solve`），撞槽位等于两个 body 的
+    /// 冲量被累加进同一格 —— 表现为静默的错误冲量，极难定位。
+    /// 游标只增不减，配合 `Slab` 的槽位复用，保证任一时刻在用 body 的
+    /// `slot_index` **两两不同**。
+    next_slot: u32,
 }
 
 impl Default for BodySlab {
@@ -175,7 +185,10 @@ impl BodySlab {
     /// 构造空 slab。
     #[must_use]
     pub const fn new() -> Self {
-        Self { slab: Slab::new() }
+        Self {
+            slab: Slab::new(),
+            next_slot: 0,
+        }
     }
 
     /// 预分配容量。
@@ -183,6 +196,7 @@ impl BodySlab {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             slab: Slab::with_capacity(capacity),
+            next_slot: 0,
         }
     }
 
@@ -192,7 +206,7 @@ impl BodySlab {
         mass: f32,
         inertia_diag: [f32; 3],
     ) -> Result<(gvpe_core::BodyHandle, u32), crate::SolverError> {
-        let slot_index = self.slab.active_count() as u32;
+        let slot_index = self.take_slot();
         let h = self.slab.allocate(RigidBody::new_dynamic(
             gvpe_core::BodyHandle::INVALID, // 由 body_slab 重新映射；此处用 INVALID 占位
             slot_index,
@@ -213,7 +227,7 @@ impl BodySlab {
 
     /// 分配 static body。
     pub fn insert_static(&mut self) -> Result<(gvpe_core::BodyHandle, u32), crate::SolverError> {
-        let slot_index = self.slab.active_count() as u32;
+        let slot_index = self.take_slot();
         let h = self.slab.allocate(RigidBody::new_static(
             gvpe_core::BodyHandle::INVALID,
             slot_index,
@@ -227,6 +241,28 @@ impl BodySlab {
             })?;
         body.handle = h.into_core_handle();
         Ok((body.handle, slot_index))
+    }
+
+    /// 取下一个槽位号并推进游标。
+    ///
+    /// `u32::MAX` 处回绕到 `0` 而不是 panic：撞槽位的前提是「同一时刻有
+    /// 40 亿个在用 body」，那之前内存早已耗尽，回绕与不回的差别不可观测，
+    /// 而 panic 会把一个理论上不可达的 OOM 表现变成可触发路径。
+    fn take_slot(&mut self) -> u32 {
+        let slot = self.next_slot;
+        self.next_slot = self.next_slot.wrapping_add(1);
+        slot
+    }
+
+    /// 槽位分配游标（下一个将被分配的 `slot_index`）。
+    ///
+    /// 求解器据此给冲量 scratch 定尺寸 —— **不能用** [`Self::len`]：
+    /// `len` 是活跃 body 数，而 scratch 必须按**槽位上界**开，
+    /// 否则 `slot_index >= len` 的 body 冲量会被静默丢弃。
+    #[inline]
+    #[must_use]
+    pub const fn slot_high_water(&self) -> usize {
+        self.next_slot as usize
     }
 
     /// 取出 body 引用。

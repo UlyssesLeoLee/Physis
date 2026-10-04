@@ -133,6 +133,20 @@ impl Solver {
         &self.cfg
     }
 
+    /// 覆盖时间步长。
+    ///
+    /// `dt` 被 [`Solver::integrate`] 用作位置推进步长，也参与
+    /// `gvpe_constraint::ContactConfig` 侧的 Baumgarte 换算（那边由调用方
+    /// 自行同步）。帧循环按 `dt / substeps` 分子步推进，所以同一个
+    /// [`Solver`] 实例在一帧内要改 `iterations` 次以上 —— 本方法是为此
+    /// 准备的窄改写入口，避免每子步重建求解器（那会丢掉冲量 scratch
+    /// 容量，每帧重新分配）。
+    ///
+    /// 传入非有限或负值时按 `0.0` 处理（退化步长 = 不推进位置），不 panic。
+    pub fn set_dt(&mut self, dt: f32) {
+        self.cfg.dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
+    }
+
     /// 求解岛 + 积分 + sleep tick。
     ///
     /// 假设 `bodies` 包含所有参与约束的 body（`island.rows` 中引用的 body）。
@@ -141,20 +155,35 @@ impl Solver {
     /// 摩擦 box 同步：按约定，约束布局 = `[normal, t1, t2, normal, t1, t2, ...]`
     /// （每 3 行一接触组）。其它布局下跳过 box 更新（仅做静态上下界）。
     pub fn solve(&mut self, island: &mut Island, bodies: &mut BodySlab) -> Result<(), SolverError> {
-        let n_bodies = bodies.len();
-        if n_bodies == 0 {
+        if bodies.is_empty() {
             return Ok(());
         }
-        // 重置 scratch。
+        // scratch 按**槽位上界**定尺寸（不是活跃 body 数）：`slot_index` 由
+        // BodySlab 的单调游标分配，删过 body 后 `slot_index` 可以 >= len。
+        // 按 len 开会把这些 body 的冲量静默丢掉。
+        let n_slots = bodies.slot_high_water();
         self.scratch_lin.clear();
-        self.scratch_lin.resize(n_bodies, Vec3::ZERO);
+        self.scratch_lin.resize(n_slots, Vec3::ZERO);
         self.scratch_ang.clear();
-        self.scratch_ang.resize(n_bodies, Vec3::ZERO);
+        self.scratch_ang.resize(n_slots, Vec3::ZERO);
 
         if !island.is_empty() {
             let iterations = self.cfg.iterations.max(1);
 
             for _ in 0..iterations {
+                // 每次扫描前先把上一扫描累积的冲量刷进 body 速度。
+                //
+                // **为什么必须刷**：`solve_row` 用 `j_dot_v(row.jacobian, a, b)`
+                // 读 body 的**当前**速度来算 `delta_lambda`，而冲量在扫描期间
+                // 只累加进 scratch、并不立即改速度。不刷的话整个 `iterations`
+                // 循环读到的都是同一份速度 —— 每轮都算出同一个 `delta_lambda`
+                // 并累加，等价于「把本该施加 1 次的冲量施加了 iterations 次」。
+                // 实测后果：20 次迭代的对撞从 ±2 m/s 被打到 ±58 m/s，动能从
+                // 4 J 涨到 26471 J（完全非弹性碰撞本应 <= 4 J）。
+                // 刷入后每次扫描看到的是**上一次扫描的解**（block
+                // Gauss–Seidel），`iterations` 才真正起作用。
+                self.flush_scratch(bodies);
+
                 // 同步摩擦 box（按 normal→t1,t2 三元组）。
                 self.sync_friction_bounds(island);
 
@@ -171,6 +200,39 @@ impl Solver {
         self.tick_sleep(bodies);
 
         Ok(())
+    }
+
+    /// 把 scratch 里累积的冲量刷进 body 速度，然后清零 scratch。
+    ///
+    /// 缩放约定与 [`Solver::integrate`] 一致：线冲量乘 `inv_mass`，角冲量按
+    /// `inv_inertia_diag` 逐轴缩放（主轴对齐世界轴的 MVP 假设）。
+    ///
+    /// 跳过静态体与睡眠体 —— 二者的速度不该被接触冲量改变
+    /// （`integrate` 同样跳过它们）。
+    fn flush_scratch(&mut self, bodies: &mut BodySlab) {
+        if self.scratch_lin.is_empty() {
+            return;
+        }
+        for body in bodies.iter_mut() {
+            if body.is_static() || body.sleep == SleepState::Sleeping {
+                continue;
+            }
+            let idx = body.slot_index as usize;
+            if idx >= self.scratch_lin.len() {
+                continue;
+            }
+            let dlin = self.scratch_lin[idx];
+            let dang = self.scratch_ang[idx];
+            body.lin_vel = body.lin_vel + dlin * body.inv_mass;
+            body.ang_vel = body.ang_vel
+                + Vec3::new(
+                    dang.x * body.inv_inertia_diag[0],
+                    dang.y * body.inv_inertia_diag[1],
+                    dang.z * body.inv_inertia_diag[2],
+                );
+        }
+        self.scratch_lin.fill(Vec3::ZERO);
+        self.scratch_ang.fill(Vec3::ZERO);
     }
 
     /// 同步摩擦 box 上下界（每 3 行一接触组：normal/t1/t2）。
@@ -276,6 +338,21 @@ impl Solver {
         let lin: Vec<Vec3> = self.scratch_lin.clone();
         let ang: Vec<Vec3> = self.scratch_ang.clone();
         for body in bodies.iter_mut() {
+            // 累计外力是**逐步**状态（`RigidBody::accumulated_force` 的文档：
+            // "积分前由调用方 push，积分后清零"），因此**无论本 body 是否被
+            // 积分都必须清零**。
+            //
+            // **踩过的坑**：原先把清零放在积分之后、用 `continue` 跳过静态体
+            // 与睡眠体。后果是睡眠期间调用方每子步 push 的重力会不断叠加而
+            // 永不清理，等到某帧该体被唤醒，`accumulated_force` 一次性施加：
+            // 实测一个静置入睡的球被 teleport 到空中后，第一帧速度就是
+            // −19.09 m/s（≈ 100 帧 × 4 子步 × 9.81 × 1/240），而不是自由落体
+            // 该有的 −0.16 m/s。
+            let force = body.accumulated_force;
+            let torque = body.accumulated_torque;
+            body.accumulated_force = Vec3::ZERO;
+            body.accumulated_torque = Vec3::ZERO;
+
             if body.is_static() {
                 continue;
             }
@@ -297,14 +374,14 @@ impl Solver {
                     );
             }
             // 应用 accumulated force（半隐式 Euler 速度更新）。
-            body.lin_vel = body.lin_vel + body.accumulated_force * (body.inv_mass * dt);
+            body.lin_vel = body.lin_vel + force * (body.inv_mass * dt);
             // 力矩在 world 系：MVP 假设 inv_inertia 在 world 系（body 主轴对齐世界轴），
             // 直接乘即可。
             body.ang_vel = body.ang_vel
                 + Vec3::new(
-                    body.accumulated_torque.x * body.inv_inertia_diag[0] * dt,
-                    body.accumulated_torque.y * body.inv_inertia_diag[1] * dt,
-                    body.accumulated_torque.z * body.inv_inertia_diag[2] * dt,
+                    torque.x * body.inv_inertia_diag[0] * dt,
+                    torque.y * body.inv_inertia_diag[1] * dt,
+                    torque.z * body.inv_inertia_diag[2] * dt,
                 );
 
             // 位置 / 旋转积分。
@@ -324,10 +401,6 @@ impl Solver {
                 body.rotation.w + dq.w,
             )
             .normalize();
-
-            // 清零 accumulated force。
-            body.accumulated_force = Vec3::ZERO;
-            body.accumulated_torque = Vec3::ZERO;
         }
     }
 

@@ -1,0 +1,103 @@
+//! 世界配置与步进统计。
+
+use gvpe_math::Vec3;
+
+/// 世界配置。
+///
+/// 字段按「谁来消费」分组：`iterations` / `bias_beta` / `friction_mu` 三个
+/// 会被同步到 `gvpe-solver::SolverConfig` 与 `gvpe-constraint::ContactConfig`
+/// （后者额外需要 `dt`，由子步长在每步现算，见 [`crate::World::step`]）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldConfig {
+    /// 场景重力（米/秒²），默认 `-9.81` 的 y 分量。
+    pub gravity: Vec3,
+
+    /// 每帧子步数（`1` = 不细分）。`0` 视作 `1`。
+    ///
+    /// 子步长 `h = dt / substeps`。碰撞响应对 `h` 敏感 —— 同一 `dt` 下
+    /// 加大 `substeps` 通常带来更稳的接触求解，代价是线性增加的窄相开销。
+    pub substeps: u32,
+
+    /// 顺序冲量（SI）迭代次数。
+    pub iterations: u32,
+
+    /// Baumgarte 稳定化系数（接触穿透的位置修正比例，`0..=1`）。
+    pub bias_beta: f32,
+
+    /// 库仑摩擦系数 μ。
+    pub friction_mu: f32,
+
+    /// 参与位置修正的最大穿透深度（米）。`<= 0` 表示不截断。
+    pub max_penetration: f32,
+
+    /// 是否启用 warm-starting（把上一帧法向冲量带到本帧初值）。
+    ///
+    /// 关闭后接触求解每帧从零冲量开始，堆叠会明显更"软"且更易抖动；
+    /// 这也是判定「抖动来自求解器还是来自初始化」的对照开关。
+    pub warm_start: bool,
+
+    /// 线速度上限（米/秒）；`None` = 不限速。
+    ///
+    /// **默认关闭**。打开后每子步末把超限速度按比例缩回上限，用于兜住
+    /// 「单帧巨大穿透 + 大 `dt`」这类病态输入导致的数值爆炸；代价是它
+    /// 会静默改变动量，所以不作为默认行为。
+    pub max_speed: Option<f32>,
+
+    /// 发散守卫：每子步末把位姿 / 速度出现 `NaN` / `Inf` 的 body 回滚到
+    /// 上一步的可信状态，并把该 body 唤醒。
+    ///
+    /// 默认开启。`NaN` 会经由宽相比较把整个体**静默漏检**（所有比较对
+    /// `NaN` 均为假），一个坏体会污染整帧的回滚决策，故默认拦在源头。
+    pub divergence_guard: bool,
+
+    /// 宽相 AABB 外扩量（米）。
+    ///
+    /// 默认 `0.0`（精确 AABB）。外扩只影响宽相的**筛出率**（假阳性变多、
+    /// 假阴性不会变多），对正确性无影响 —— 因为真正的相交判定在窄相。
+    pub aabb_margin: f32,
+}
+
+impl Default for WorldConfig {
+    /// 与 `gvpe_solver::SolverConfig::default()` /
+    /// `gvpe_constraint::ContactConfig::default()` 对齐：`iterations = 10`、
+    /// `bias_beta = 0.2`、`mu = 0.3`、`max_penetration = 1.0`。
+    fn default() -> Self {
+        Self {
+            gravity: Vec3::new(0.0, -9.81, 0.0),
+            substeps: 1,
+            iterations: 10,
+            bias_beta: 0.2,
+            friction_mu: 0.3,
+            max_penetration: 1.0,
+            warm_start: true,
+            max_speed: None,
+            divergence_guard: true,
+            aabb_margin: 0.0,
+        }
+    }
+}
+
+/// 单次 [`crate::World::step`] 的统计快照。
+///
+/// 字段语义均为**本帧累计值**（`step` 跨全部子步累加），不是末个子步的值。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepStats {
+    /// 实际执行的子步数。
+    pub substeps: u32,
+    /// 宽相产出的候选对总数（跨子步累加）。
+    pub broad_phase_pairs: u32,
+    /// 窄相产出的接触流形数（跨子步累加）。
+    pub contact_manifolds: u32,
+    /// 约束行总数（跨子步累加）。
+    pub constraint_rows: u32,
+    /// 末次子步的物理岛数量。
+    pub island_count: u32,
+    /// 末次子步的最大岛规模（body 数）。
+    pub largest_island: u32,
+    /// 发散守卫回滚的 body 次数（跨子步累加）。
+    pub guard_rollbacks: u32,
+    /// 限速触发的 body 次数（跨子步累加）。
+    pub speed_clamps: u32,
+    /// warm-start 命中缓存的接触点数（末次子步）。
+    pub warm_start_hits: u32,
+}

@@ -1,0 +1,74 @@
+//! `gvpe-runtime`：帧循环与世界生命周期。
+//!
+//! 依据 `GVPE-DOC-17`（`17_detailed_design.md`）§9「`gvpe-runtime`：帧循环与
+//! 上下文生命周期」与 `GVPE-DOC-09` 的 island fan-out 顺序，本 crate 是
+//! **唯一** 把「宽相 → 窄相 → 约束行 → 求解 → 写回」串起来的层。
+//!
+//! ## 存在理由
+//!
+//! 在本 crate 落地前，帧循环以 `gvpe-ffi::RuntimeInner` 的半隐式 Euler
+//! 积分内嵌在 FFI 层里：`gvpe-collision` 能出流形、`gvpe-constraint` 能出行、
+//! `gvpe-solver` 能求解，但**没有任何一层把它们接起来** —— 也就是说求解器与
+//! 接触约束此前从未真正参与过步进。把循环放回独立的库层有三个直接好处：
+//!
+//! 1. `gvpe-ffi` 回归成薄绑定层（per `30_integration_test_spec_template.md`
+//!    §依赖矩阵「`gvpe-ffi` 仅依赖 `gvpe-runtime` + 必要的 `gvpe-core`」）；
+//! 2. 物理行为可以在纯 Rust 侧被测试，不必绕 C ABI；
+//! 3. island 批次已经就绪，接 `gvpe-scheduler` 并行时不需要再拆管线。
+//!
+//! ## 用法
+//!
+//! ```
+//! use gvpe_math::Vec3;
+//! use gvpe_runtime::{BodyDesc, World, WorldConfig};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut world = World::new(WorldConfig::default());
+//! world.add_body(BodyDesc::cube(Vec3::new(0.0, -0.5, 0.0), 10.0, 0.0))?;
+//! let ball = world.add_body(BodyDesc::sphere(Vec3::new(0.0, 3.0, 0.0), 0.5, 1.0))?;
+//! for _ in 0..240 {
+//!     world.step(1.0 / 60.0)?;
+//! }
+//! let (pos, _) = world.transform(ball).expect("ball 仍在池中");
+//! assert!(pos.y < 1.0, "4 秒后球应已落到地面附近，实际 y = {:?}", pos.y);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## 已知缺口（`KNOWN_GAPS`）— DDD Review 必查
+//!
+//! 状态取值：**已关闭** / **部分关闭** / **开放**。
+//!
+//! | # | 缺口 | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | 关节（joint）未接入帧循环 | **开放** | `gvpe_constraint::JointSpec` / `build_joint_rows_into` 已就绪，但本 crate 恒传空切片。`World::build_rows` 是接入点（现为私有方法，见 [`World::step`] 管线第 7 步） |
+//! | 2 | 岛级并行未启用 | **开放** | `build_islands` 已产出 `Islands::batches()`（按岛号升序、顺序稳定），但求解按行序串行。串行是**确定性的前提**之一；接 `gvpe-scheduler` 时须保证岛内行序不变、岛间顺序固定 |
+//! | 3 | CCD / speculative contacts | **开放** | 无连续碰撞检测，大 `dt` 下可穿透。护栏只保证「不发散」，不保证「不穿透」 |
+//! | 4 | 宽相每子步重建 BVH | **开放** | `gvpe_collision::build_bvh` 无复用入口（`Bvh` 私有节点池不暴露 `clear`），故 `bvh_broad_phase` 每子步有 1 次分配；其余缓冲（`aabbs` / `shapes` / `pairs` / `rows` / `manifolds`）均跨帧复用 |
+//! | 5 | 恢复系数（restitution）未消费 | **开放** | `gvpe_solver::ConstraintRow` 无该字段（`gvpe-constraint` 侧 `KNOWN_GAPS` #4 同一根因）。当前碰撞是**完全非弹性**的 |
+//! | 6 | 惯量张量仅对角 | **开放** | 沿用 `gvpe_solver::RigidBody` 的 MVP 简化（主轴对齐世界轴），斜对角惯量走 `gvpe-math::Mat3` 扩展 |
+//!
+//! ## 安全政策
+//!
+//! - 本 crate **零 `unsafe`**：帧循环只做值类型搬运与 Vec 缓冲复用；
+//! - `unsafe` 全部收敛在 `gvpe-ffi` 的句柄层，本 crate 不出现在其调用栈的
+//!   FFI 边界内；
+//! - 所有公开类型实现 `Debug`（`workspace.lints` 的
+//!   `missing_debug_implementations` 强制）；所有公开项文档化
+//!   （`missing_docs` 强制）；
+//! - 退化输入（非法形状 / `NaN` 位姿 / 负 `dt`）一律返回
+//!   [`RuntimeError`]，**不 panic**。
+
+mod config;
+mod error;
+mod narrow;
+mod shape;
+mod world;
+
+#[cfg(test)]
+mod tests;
+
+pub use config::{StepStats, WorldConfig};
+pub use error::RuntimeError;
+pub use shape::ShapeSpec;
+pub use world::{BodyDesc, World};
