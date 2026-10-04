@@ -1,0 +1,30 @@
+[package]
+name = "gvpe-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "Physis 帧循环与上下文生命周期 — 宽相→窄相→约束行→求解→写回的完整步进（per GVPE-DOC-17 §9）"
+
+[lints]
+workspace = true
+
+[dependencies]
+gvpe-core = { workspace = true }
+gvpe-math = { workspace = true }
+# 注: gvpe-collision / gvpe-constraint / gvpe-island 未列入根
+# `[workspace.dependencies]`，这里用 path 直连（与 workspace member 同源）。
+gvpe-collision = { path = "../gvpe-collision" }
+gvpe-constraint = { path = "../gvpe-constraint" }
+gvpe-island = { path = "../gvpe-island" }
+gvpe-solver = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }

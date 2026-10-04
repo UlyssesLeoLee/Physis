@@ -112,7 +112,12 @@ pub use manifold::{
     MAX_CONTACT_POINTS,
 };
 pub use narrow_phase::{gjk, GjkResult};
-pub use sat::{sat_box_box, sat_plane_box, sat_sphere_box, Plane, SatResult};
+// `Obb` / `as_box` / `closest_point_on_obb` 在 `sat` 模块内已是 `pub`，此前仅
+// 未从 crate 根导出，导致下游（`gvpe-runtime` 的解析球-盒窄相）无法复用这组
+// 已测试的 OBB 工具而只能自行重写。此处补导出，**不改动任何既有签名或语义**。
+pub use sat::{
+    as_box, closest_point_on_obb, sat_box_box, sat_plane_box, sat_sphere_box, Obb, Plane, SatResult,
+};
 pub use shape::Shape;
 
 #[cfg(test)]
