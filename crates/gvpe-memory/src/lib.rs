@@ -23,8 +23,10 @@
 #![warn(non_ascii_idents)]
 // 允许 pedantic/nursery 中与本 crate 设计意图无冲突的 lint。
 // - `missing_const_for_fn`: 大量 `new()` / 简单 getter 会被建议标 `const`，
-//   1.75 之后 `Vec::new()` 才稳定为 `const`，本 crate 显式支持 MSRV 1.75，
-//   故不强行 const 化以保持与 MSRV 编译的兼容性。
+//   原始 allow 理由是 1.75 之后 `Vec::new()` 才稳定为 `const`,本 crate 显式
+//   支持 MSRV 1.75，故不强行 const 化以保持与 MSRV 编译的兼容性。
+//   当前状况（2026-10-06）：MSRV 已迁到 1.98.1,该理由已不成立（本地实测
+//   rustc 1.98.1 下 `const fn` 内 `Vec::new()` 编译通过）。`allow` 属性保留不动。
 // - `module_name_repetitions`: 见 workspace.lints（已全局 allow）。
 // - `filter_map_bool_then`: 本 crate 在 `active_handles` 等处已用 `filter+map` 风格。
 #![allow(clippy::missing_const_for_fn)]

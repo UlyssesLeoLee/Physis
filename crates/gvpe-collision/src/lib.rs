@@ -92,7 +92,11 @@
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]
 // 与 gvpe-memory / gvpe-ffi 对齐：
-// - `missing_const_for_fn`: 同 crate 1.75 MSRV，`Vec::new()` 等未稳定为 const。
+// - `missing_const_for_fn`: 原始 allow 理由是同 crate 声明的 MSRV 1.75,当时
+//   `Vec::new()` 等在该版本尚未稳定为 `const`。MSRV 已于 2026-10-06 迁到
+//   1.98.1（声明 = 实际构建 = CI 门禁验证）,该理由已不成立：本地实测
+//   rustc 1.98.1 (48a229cea 2026-09-01) 下 `const fn` 内 `Vec::new()` 编译通过。
+//   `allow` 属性本批保留不动（撤除属代码改动）。
 // - `module_name_repetitions`: workspace 全局 allow。
 #![allow(clippy::missing_const_for_fn, clippy::module_name_repetitions)]
 

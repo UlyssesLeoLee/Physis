@@ -86,8 +86,10 @@
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]
 // 与 `gvpe-island` / `gvpe-collision` 对齐：
-// - `missing_const_for_fn`: 本 crate MSRV 1.75，`Vec::new()` 等在该版本尚未稳定
-//   为 `const`，故不强行 const 化。
+// - `missing_const_for_fn`: 原始 allow 理由是本 crate 声明的 MSRV 1.75,
+//   `Vec::new()` 等在该版本尚未稳定为 `const`，故不强行 const 化。
+//   MSRV 已于 2026-10-06 迁到 1.98.1，该理由已不成立（本地实测 rustc 1.98.1
+//   下 `const fn` 内 `Vec::new()` 编译通过）。`allow` 属性本批保留不动。
 #![allow(clippy::missing_const_for_fn)]
 
 mod config;

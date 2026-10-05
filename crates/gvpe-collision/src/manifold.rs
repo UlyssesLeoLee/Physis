@@ -640,7 +640,8 @@ fn distance_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f32 {
         return p.distance(a);
     }
     let t = (p - a).dot(ab) / denom;
-    // MSRV 1.75：`f32::clamp` 1.50 稳定，行为对 NaN 输入不 panic。
+    // MSRV 1.98.1（2026-10-06 由 1.75 迁入）：`f32::clamp` 自 1.50 起稳定,
+    // 行为对 NaN 输入不 panic —— 这条选型依据与 MSRV 无关,1.98.1 下继续沿用。
     let t = t.clamp(0.0, 1.0);
     p.distance(a + ab * t)
 }
