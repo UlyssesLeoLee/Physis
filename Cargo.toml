@@ -33,7 +33,23 @@ exclude = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
+# MSRV = 1.98.1，与 `rust-toolchain.toml` 的 channel **刻意相同**。
+#
+# 2026-10-06 迁移（per 用户指令「rust 应该迁移到 1.98.1 最新版」）：
+#   原值 "1.75" 是一句**从未实测**的声明 —— 本机从未安装过 1.75 toolchain，
+#   CI 的 MSRV job 也从未被本地复现过（见 `BUILD_VERIFICATION.md` §2.11 的
+#   历史记录）。声明一个不能验证的最低版本，比不声明更糟：它让读者以为
+#   「用 1.75 也能编过」有依据。
+#   抬到 1.98.1 后三者合一：**声明 = 实际构建 = CI 门禁验证**。
+#
+# 这次迁移顺带解掉一个已知覆盖缺口：`cargo check` 默认不编译
+# `#[cfg(test)]` / `tests/` / `benches`，所以测试目标此前**不在** MSRV
+# 门禁覆盖内（`tests/step_world.rs` 用 `std::ptr::from_ref`（1.76 才稳定）
+# 就是靠 clippy 的 `incompatible_msrv` 才被抓到，而不是靠 MSRV job）。
+# 旧 MSRV 1.75 下不敢加 `--all-targets`，因为 dev-dep `proptest 1.11.0`
+# 声明 `rust-version = 1.85` > 1.75 会让门禁恒红；1.98.1 > 1.85 使该
+# 阻塞消失，CI 的 MSRV job 因此加回了 `--all-targets`。
+rust-version = "1.98.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/UlyssesLeoLee/Physis"
 readme = "README.md"

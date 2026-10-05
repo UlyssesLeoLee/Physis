@@ -354,10 +354,11 @@ pub fn box_box_axis(a: &Obb, b: &Obb) -> Option<BoxBoxSat> {
     let t = b.center - a.center;
     let mut best: Option<BoxBoxSat> = None;
     let mut consider = |sep: f32, axis: Vec3, from_a: bool| {
-        // MSRV 1.75：`Option::is_none_or` 是 1.82 起的 API，用 `map_or` 等价表达。
-        let better = best
-            .as_ref()
-            .map_or(true, |cur| sep > cur.best.sep + SAT_EPS);
+        // MSRV 1.98.1（2026-10-06 从 1.75 迁来）：`Option::is_none_or` 自
+        // Rust 1.82 起可用，迁版前因 1.75 够不着而用 `map_or` 等价表达，
+        // 现在改回语义直白的 `is_none_or`（等价：`None → true`，
+        // `Some(cur) → pred(cur)`）。
+        let better = best.as_ref().is_none_or(|cur| sep > cur.best.sep + SAT_EPS);
         if better {
             best = Some(BoxBoxSat {
                 best: AxisOverlap { sep, axis },

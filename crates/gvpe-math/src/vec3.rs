@@ -196,7 +196,7 @@ impl Vec3 {
     /// 不偏序于标量 `f32::min`：`f32::min(-0.0, 0.0) == -0.0`，本方法行为一致（不抹零号）。
     #[inline]
     #[must_use]
-    pub fn min(a: Self, b: Self) -> Self {
+    pub const fn min(a: Self, b: Self) -> Self {
         Self::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z))
     }
 
@@ -206,7 +206,7 @@ impl Vec3 {
     /// `NaN` 传播行为遵循 `f32::max`（`f32::max(x, NaN) = x`，`f32::max(NaN, y) = y`）。
     #[inline]
     #[must_use]
-    pub fn max(a: Self, b: Self) -> Self {
+    pub const fn max(a: Self, b: Self) -> Self {
         Self::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))
     }
 
@@ -215,7 +215,7 @@ impl Vec3 {
     /// `f32::abs(-0.0) = 0.0`（抹零号），调用方若依赖符号位需额外处理。
     #[inline]
     #[must_use]
-    pub fn abs(self) -> Self {
+    pub const fn abs(self) -> Self {
         Self::new(self.x.abs(), self.y.abs(), self.z.abs())
     }
 
@@ -226,7 +226,7 @@ impl Vec3 {
     /// 若需鲁棒 `NaN` 过滤，调用方应在外层检查。
     #[inline]
     #[must_use]
-    pub fn min_component(self) -> f32 {
+    pub const fn min_component(self) -> f32 {
         self.x.min(self.y).min(self.z)
     }
 
@@ -236,7 +236,7 @@ impl Vec3 {
     /// （与 [`Vec3::min_component`] 对偶，传播语义一致）。
     #[inline]
     #[must_use]
-    pub fn max_component(self) -> f32 {
+    pub const fn max_component(self) -> f32 {
         self.x.max(self.y).max(self.z)
     }
 }

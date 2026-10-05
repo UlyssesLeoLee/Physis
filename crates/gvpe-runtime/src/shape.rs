@@ -182,13 +182,13 @@ impl ShapeSpec {
 /// `Vec3` 三分量是否全有限。
 #[inline]
 #[must_use]
-pub fn position_is_finite(v: Vec3) -> bool {
+pub const fn position_is_finite(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
 /// 四元数四分量是否全有限。
 #[inline]
 #[must_use]
-pub fn quat_is_finite(q: Quat) -> bool {
+pub const fn quat_is_finite(q: Quat) -> bool {
     q.x.is_finite() && q.y.is_finite() && q.z.is_finite() && q.w.is_finite()
 }

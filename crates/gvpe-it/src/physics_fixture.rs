@@ -303,13 +303,13 @@ pub struct ContactChainSpec {
 impl ContactChainSpec {
     /// 接触数 = body 数 - 1。
     #[must_use]
-    pub fn contact_count(&self) -> usize {
+    pub const fn contact_count(&self) -> usize {
         self.masses.len().saturating_sub(1)
     }
 
     /// 约束行总数 = 接触数 × 3(每接触 `[normal, t1, t2]`)。
     #[must_use]
-    pub fn row_count(&self) -> usize {
+    pub const fn row_count(&self) -> usize {
         self.contact_count() * 3
     }
 

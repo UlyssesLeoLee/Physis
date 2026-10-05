@@ -121,7 +121,7 @@ impl Aabb {
     /// 扩展 AABB 以包含给定点。
     #[inline]
     #[must_use]
-    pub fn expand_to_include(self, p: super::Vec3) -> Self {
+    pub const fn expand_to_include(self, p: super::Vec3) -> Self {
         Self::new(
             super::Vec3::new(
                 self.min.x.min(p.x),
@@ -139,7 +139,7 @@ impl Aabb {
     /// 合并两个 AABB。
     #[inline]
     #[must_use]
-    pub fn merged(self, other: Self) -> Self {
+    pub const fn merged(self, other: Self) -> Self {
         Self::new(
             super::Vec3::new(
                 self.min.x.min(other.min.x),

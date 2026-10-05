@@ -1,13 +1,27 @@
 # Rust toolchain pinning for GVPE
 #
-# 通道：使用已安装的 stable（CI 会显式验证 MSRV 1.75）
-# 组件：rustfmt + clippy 必装
-# Targets：先列主要架构，GPU 未来再加
+# 通道：**钉死到 1.98.1**（不再用浮动的 `stable`）。
+#
+# 为什么钉死 patch 版本而不是 `stable`：
+#   物理引擎的数值行为对编译器版本敏感 —— `f32` 的中间精度、
+#   `mul_add` 是否融合、`const` 求值时机都会让同输入得到不同的末位。
+#   本仓有大量「逐位比较」断言（动量守恒、入睡后零抖动、两次构造
+#   逐位一致），浮动 channel 会让这些断言在一次无关的工具链更新后
+#   集体变红，而红的原因不在代码。钉死版本让「变了」这件事必须
+#   由一次显式的、有记录的升级动作触发。
 #
 # MSRV (Minimum Supported Rust Version) 由各 crate 的 Cargo.toml 中
-# `package.rust-version = "1.75"` 强制。CI 会跑 1.75 验证。
+# `package.rust-version = "1.98.1"` 强制，与本文件的 channel **相同**——
+# 即「声明的最低版本 = 实际构建版本 = CI MSRV 门禁验证的版本」，
+# 三者合一，不再存在「声明一个从未实测的旧版本」这种脱节。
+#
+# 迁移记录（2026-10-06，per 用户指令「rust 应该迁移到 1.98.1 最新版」）：
+#   原状态：channel = "stable"，`rust-version = "1.75"`。
+#   1.75 从未在本机实测过（本机无该 toolchain），因此
+#   「支持 1.75」只是一句未经证实的声明。迁到 1.98.1 后该声明
+#   变成可验证的 —— CI 的 MSRV job 跑的就是日常构建用的同一个版本。
 
 [toolchain]
-channel = "stable"
+channel = "1.98.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

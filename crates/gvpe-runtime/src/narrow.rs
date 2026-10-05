@@ -200,7 +200,7 @@ fn flip(mut manifold: ContactManifold) -> ContactManifold {
 
 /// `Vec3` 三分量是否全有限。
 #[inline]
-fn is_finite(v: Vec3) -> bool {
+const fn is_finite(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 

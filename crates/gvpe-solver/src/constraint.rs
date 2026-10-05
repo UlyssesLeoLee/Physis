@@ -151,7 +151,7 @@ impl ConstraintRow {
     ///
     /// 通常**不**调用 —— warm-starting 跨帧保留 `lambda`。仅在求解异常 / 重置时使用。
     #[inline]
-    pub fn clear_impulse(&mut self) {
+    pub const fn clear_impulse(&mut self) {
         self.lambda = 0.0;
     }
 }

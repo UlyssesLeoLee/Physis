@@ -36,14 +36,30 @@
 //! 留约 3.5 倍余量；该场景是确定性的（无随机、无并发），容差只需覆盖
 //! 不同平台 `f32` 实现差异。
 //!
-//! ## 本文件的 MSRV 约束
+//! ## 本文件的 MSRV 约束（2026-10-06 更新）
 //!
-//! 本仓 MSRV 是 **1.75**，而 MSRV 门禁（`BUILD_VERIFICATION.md` §2.11）**不编译
-//! 测试目标**（`cargo check` 不带 `--all-targets`；加了会因 `proptest 1.11.0`
-//! 声明 `rust-version = 1.85` 而恒红）。所以**测试代码用高版本 std API 不会被
-//! MSRV 门禁拦住**，只会被 clippy 的 `clippy::incompatible_msrv`（nursery 组）
-//! 拦 —— 本文件第一版用了 `std::ptr::from_ref`（1.76 才稳定）就是这样被抓到的。
-//! 修法是直接传引用（`&T` → `*const T` 有隐式强制转换），不用 `from_ref`。
+//! 本仓 MSRV 是 **1.98.1**（原 1.75，2026-10-06 迁来，理由见
+//! `Cargo.toml` 的 `rust-version` 注释）。
+//!
+//! **一段值得记的反向循环**：本文件第一版用了 `std::ptr::from_ref`
+//! （1.76 才稳定），在 MSRV = 1.75 下被 clippy 的
+//! `clippy::incompatible_msrv` 判红，于是改回「直接传引用，靠 `&T` → `*const T`
+//! 的隐式强制转换」。MSRV 抬到 1.98.1 之后，同一个 clippy 的
+//! `clippy::borrow_as_ptr`（"implicit borrow as raw pointer"）又要求把
+//! `ptr::from_ref` 用回去。
+//!
+//! **两个 lint 都是 MSRV 门控的，且指向相反方向** —— 它们只在「当前 MSRV」
+//! 这一���点上一致。所以「该用哪个写法」不是代码风格问题，而是
+//! **`clippy.toml` 的 `msrv` 取值问题**；改 MSRV 会连带翻转一批 lint 的结论。
+//! 本文件的 `ptr::from_ref` 即为迁版后的结论，改回去会重新触发 `borrow_as_ptr`。
+//!
+//! 另一处已随迁版解除的限制：MSRV 门禁原先用 `cargo check`（不带
+//! `--all-targets`），**不编译** `#[cfg(test)]` / `tests/` / `benches`，
+//! 所以本文件这类测试代码里的 MSRV 违规从来不是被 MSRV job 抓到的，而是被
+//! clippy 抓到的。旧 MSRV 1.75 下不敢加 `--all-targets`，因为 dev-dep
+//! `proptest 1.11.0` 声明 `rust-version = 1.85` > 1.75 会让门禁恒红；
+//! 1.98.1 > 1.85，阻塞消失，CI 的 MSRV job **已加回 `--all-targets`**
+//! （`cargo check --workspace --all-features --all-targets` 本地实测 exit 0）。
 
 use std::ptr;
 
@@ -132,7 +148,11 @@ fn transform_bits(t: &GvpeTransform) -> [u32; 7] {
 /// 追加一个 body 并返回其索引（索引 = 追加前的 `body_count()`）。
 fn add(handle: *mut gvpe_ffi::GvpeRuntime, desc: &GvpeBodyDesc) -> u32 {
     let before = gvpe_ffi_body_count(handle);
-    assert_eq!(gvpe_ffi_add_body(handle, desc), 0, "add_body 应成功");
+    assert_eq!(
+        gvpe_ffi_add_body(handle, ptr::from_ref(desc)),
+        0,
+        "add_body 应成功"
+    );
     assert_eq!(gvpe_ffi_body_count(handle), before + 1, "body_count 应 +1");
     u32::try_from(before).expect("body_count 应在 u32 范围内")
 }
@@ -181,7 +201,7 @@ fn run(
 ) -> GvpeWorldStepStats {
     let mut stats = GvpeWorldStepStats::default();
     for _ in 0..frames {
-        let rc = gvpe_ffi_step_world(handle, p, ptr::addr_of_mut!(stats));
+        let rc = gvpe_ffi_step_world(handle, ptr::from_ref(p), ptr::addr_of_mut!(stats));
         assert_eq!(rc, 0, "step_world 应成功");
     }
     stats
@@ -314,7 +334,7 @@ fn step_world_rejects_invalid_dt() {
         ("负 dt", -1.0 / 60.0),
     ] {
         let p = params(dt, 1, 1);
-        let rc = gvpe_ffi_step_world(h, &p, ptr::null_mut());
+        let rc = gvpe_ffi_step_world(h, ptr::from_ref(&p), ptr::null_mut());
         assert_eq!(
             rc, GVPE_ERR_INVALID_ARGUMENT,
             "{label} 的 dt 应返 8，实际 {rc}"
@@ -344,7 +364,7 @@ fn step_world_rejects_out_of_range_substeps_and_iterations() {
         ),
     ];
     for (label, p) in cases {
-        let rc = gvpe_ffi_step_world(h, &p, ptr::null_mut());
+        let rc = gvpe_ffi_step_world(h, ptr::from_ref(&p), ptr::null_mut());
         assert_eq!(rc, GVPE_ERR_INVALID_ARGUMENT, "{label} 应返 8，实际 {rc}");
     }
     // 上限本身**合法** —— 上限是"最大允许值"而不是"首个非法值"。
@@ -358,7 +378,7 @@ fn step_world_rejects_out_of_range_substeps_and_iterations() {
             params(1.0 / 60.0, 1, GVPE_MAX_WORLD_ITERATIONS),
         ),
     ] {
-        let rc = gvpe_ffi_step_world(h, &p, ptr::null_mut());
+        let rc = gvpe_ffi_step_world(h, ptr::from_ref(&p), ptr::null_mut());
         assert_eq!(rc, 0, "{label} 应被接受，实际 {rc}");
     }
     gvpe_ffi_runtime_destroy(h);
@@ -387,7 +407,7 @@ fn step_world_rejected_call_leaves_out_stats_untouched() {
         ..GvpeWorldStepStats::default()
     };
     let bad = params(f32::NAN, 1, 1);
-    let rc = gvpe_ffi_step_world(h, &bad, ptr::addr_of_mut!(stats));
+    let rc = gvpe_ffi_step_world(h, ptr::from_ref(&bad), ptr::addr_of_mut!(stats));
     assert_eq!(rc, GVPE_ERR_INVALID_ARGUMENT);
     assert_eq!(
         stats.substeps, 12345,
@@ -663,7 +683,7 @@ fn set_inertia_measurably_changes_spin_response() {
             linear: [0.0; 3],
             angular: [0.0, 0.0, 4.0],
         };
-        assert_eq!(gvpe_ffi_body_set_velocity(h, idx, &v0), 0);
+        assert_eq!(gvpe_ffi_body_set_velocity(h, idx, ptr::from_ref(&v0)), 0);
         run(h, &SETTLED, 400);
         let w = read_velocity(h, idx).angular[2];
         gvpe_ffi_runtime_destroy(h);
@@ -736,7 +756,7 @@ fn injected_velocity_is_consumed_by_step_world() {
         linear: [2.0, 0.0, 0.0],
         angular: [0.0; 3],
     };
-    assert_eq!(gvpe_ffi_body_set_velocity(h, ball, &v0), 0);
+    assert_eq!(gvpe_ffi_body_set_velocity(h, ball, ptr::from_ref(&v0)), 0);
     let before = read_transform(h, ball).translation[0];
     run(h, &SETTLED, 60);
     let after = read_transform(h, ball).translation[0];

@@ -248,7 +248,7 @@ impl BodySlab {
     /// `u32::MAX` 处回绕到 `0` 而不是 panic：撞槽位的前提是「同一时刻有
     /// 40 亿个在用 body」，那之前内存早已耗尽，回绕与不回的差别不可观测，
     /// 而 panic 会把一个理论上不可达的 OOM 表现变成可触发路径。
-    fn take_slot(&mut self) -> u32 {
+    const fn take_slot(&mut self) -> u32 {
         let slot = self.next_slot;
         self.next_slot = self.next_slot.wrapping_add(1);
         slot

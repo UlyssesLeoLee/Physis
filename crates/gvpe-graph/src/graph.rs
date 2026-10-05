@@ -91,19 +91,19 @@ impl<N: Node, E: Edge> Graph<N, E> {
 
     /// 节点数量。
     #[inline]
-    pub fn node_count(&self) -> usize {
+    pub const fn node_count(&self) -> usize {
         self.nodes.len()
     }
 
     /// 边数量。
     #[inline]
-    pub fn edge_count(&self) -> usize {
+    pub const fn edge_count(&self) -> usize {
         self.edges.len()
     }
 
     /// 统计信息（一次性快照）。
     #[inline]
-    pub fn stats(&self) -> GraphStats {
+    pub const fn stats(&self) -> GraphStats {
         GraphStats {
             node_count: self.node_count(),
             edge_count: self.edge_count(),
@@ -112,7 +112,7 @@ impl<N: Node, E: Edge> Graph<N, E> {
 
     /// 图是否为空。
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.edges.is_empty()
     }
 

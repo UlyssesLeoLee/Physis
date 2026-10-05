@@ -414,13 +414,13 @@ impl SolverConvergenceScenario {
 
     /// 约束行总数。
     #[must_use]
-    pub fn row_count(&self) -> usize {
+    pub const fn row_count(&self) -> usize {
         self.island.len()
     }
 
     /// 接触数。
     #[must_use]
-    pub fn contact_count(&self) -> usize {
+    pub const fn contact_count(&self) -> usize {
         self.spec.contact_count()
     }
 

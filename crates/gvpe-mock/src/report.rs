@@ -144,7 +144,7 @@ impl TestReport {
 
     /// 用例总数。
     #[must_use]
-    pub fn total(&self) -> usize {
+    pub const fn total(&self) -> usize {
         self.cases.len()
     }
 

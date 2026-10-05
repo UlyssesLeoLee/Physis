@@ -250,19 +250,19 @@ impl World {
     /// body 总数（稠密索引上界）。
     #[inline]
     #[must_use]
-    pub fn body_count(&self) -> u32 {
+    pub const fn body_count(&self) -> u32 {
         self.order.len() as u32
     }
 
     /// 是否无 body。
     #[inline]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.order.is_empty()
     }
 
     /// 设置重力（立即生效，作用于后续 [`World::step`]）。
-    pub fn set_gravity(&mut self, gravity: Vec3) {
+    pub const fn set_gravity(&mut self, gravity: Vec3) {
         self.cfg.gravity = gravity;
     }
 

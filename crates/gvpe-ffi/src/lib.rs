@@ -591,7 +591,7 @@ fn default_inertia_diag(shape: ShapeDesc, mass: f32) -> [f32; 3] {
 /// 四元数各分量是否都有限（`NaN` / `Inf` 判否）。
 #[inline]
 #[must_use]
-fn rotation_is_finite(q: Quat) -> bool {
+const fn rotation_is_finite(q: Quat) -> bool {
     q.x.is_finite() && q.y.is_finite() && q.z.is_finite() && q.w.is_finite()
 }
 
@@ -702,7 +702,7 @@ impl RuntimeInner {
     /// 有效 body 数量（`body_index` 真值,与 `bodies.active_count()` 恒等）。
     #[inline]
     #[must_use]
-    fn body_count(&self) -> usize {
+    const fn body_count(&self) -> usize {
         self.body_index.len()
     }
 
@@ -1279,7 +1279,7 @@ pub struct GvpeVelocity {
 /// 校验 `f32` 分量有限（`NaN` / `Inf` 判否）。
 #[inline]
 #[must_use]
-fn is_finite3(v: &[f32; 3]) -> bool {
+const fn is_finite3(v: &[f32; 3]) -> bool {
     v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
 }
 

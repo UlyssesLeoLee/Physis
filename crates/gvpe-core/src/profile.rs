@@ -241,7 +241,7 @@ impl PhysicsProfile {
 
     /// NaN 检测辅助：若 `v` 是 `NaN` 返回 `ProfileInconsistent`。
     #[inline]
-    fn check_not_nan(v: f32, field: &'static str) -> Result<(), crate::error::CoreError> {
+    const fn check_not_nan(v: f32, field: &'static str) -> Result<(), crate::error::CoreError> {
         use crate::error::CoreError;
         if v.is_nan() {
             Err(CoreError::ProfileInconsistent { field, value: v })

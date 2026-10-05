@@ -275,7 +275,7 @@ impl RuntimeDescriptor {
     /// body 数量。
     #[inline]
     #[must_use]
-    pub fn body_count(&self) -> usize {
+    pub const fn body_count(&self) -> usize {
         self.bodies.len()
     }
 

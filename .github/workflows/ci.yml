@@ -25,16 +25,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain (stable)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain (pinned 1.98.1)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
-          # 锁 MSRV 验证（DEC-001）
-      - name: Install Rust toolchain (MSRV 1.75)
-        uses: dtolnay/rust-toolchain@1.75.0
-        # 不装 clippy 组件：本 job 从不在 1.75 上跑 clippy（clippy 一律由
-        # rust-toolchain.toml 的 stable 提供，见下方 "Clippy (PR)" 步骤）。
-        # 装一个从不使用的组件只是白白拖慢 runner。
+      # MSRV 与日常构建同版本（2026-10-06 迁移，per 用户指令「rust 应该迁移到
+      # 1.98.1 最新版」）。原为 1.75.0 —— 那个版本本机从未安装、CI 从未本地
+      # 复现，等于一句未经证实的兼容承诺。
+      # 不再单独装第二个 toolchain：MSRV 门禁现在跑的就是上面那个，
+      # 省掉一次 rustup 下载与一份 runner 磁盘占用。
 
       - name: Cache cargo registry
         uses: Swatinem/rust-cache@v2
@@ -43,46 +43,46 @@ jobs:
         run: cargo fmt --all -- --check
 
       # ==========================================================================
-      # MSRV 门禁:用 **rustc 1.75.0 本身**验证,不是用 clippy 模拟。
+      # MSRV 门禁:用 **rustc 1.98.1 本身**验证,不是用 clippy 模拟。
       #
-      # 为什么 `cargo check` 能拦住 clippy 抓不到的东西:
-      #   1.75 的 rustc 遇到"在 const 上下文调用了当时还非常数的 API"时报
-      #   **E0015**(`cannot call non-const fn in constants` —— 官方 error index
-      #   https://doc.rust-lang.org/error_codes/E0015.html),这是**硬错误**,
-      #   不是 lint,`-D warnings` 与否都会红。
-      #   典型例子:`Vec::len` / `Vec::is_empty` 直到 Rust **1.87** 才 const 化
-      #   (std 源码上的 `#[rustc_const_stable(feature = "const_vec_string_slice",
-      #   since = "1.87.0")]`),所以 `const fn` 里调它们在 1.75 下必炸。
-      #   本仓已真实踩过一次:commit d0aceb6 修掉的 `gvpe-it` `fail_count()`。
+      # 它为什么仍有价值(既然 MSRV == 日常构建版本):
+      #   1. 锁住"有人偷偷用了更高版本 API 却没改声明" —— rustc 对
+      #      "用了比 rust-version 更新的 API" 报 E0658,并指名道姓告诉你
+      #      "this feature is stable since 1.9x" / "consider upgrading".
+      #      clippy 的 `incompatible_msrv` 也能做,但它**只覆盖 clippy 跑到的
+      #      目标**,且对某些 lint group 的组合会漏报;E0658 是硬错误。
+      #   2. **三种 feature 组合**都要过:某个 crate 的 default feature 关闭、
+      #      别的 feature 打开的组合,只能由无参调用与显式 flag 覆盖,
+      #      `--all-features` 不是它们的超集。
+      #   3. `--all-targets` 现在可加了(见下),把 `#[cfg(test)]` / `tests/` /
+      #      `benches` 一起纳入覆盖。
       #
       # 工具链解析(rustup 优先级,高 → 低):
-      #   `+1.75.0` 命令行参数 > RUSTUP_TOOLCHAIN > `rustup override set` >
+      #   `+1.98.1` 命令行参数 > RUSTUP_TOOLCHAIN > `rustup override set` >
       #   仓库根 rust-toolchain.toml > `rustup default`。
-      # `dtolnay/rust-toolchain` 内部会跑 `rustup default <tc>`,而本步骤在
-      # "Install (stable)" 之后执行,若无 rust-toolchain.toml 则 stable 会被
-      # 顶掉。本仓有 rust-toolchain.toml(channel = "stable"),它优先于
-      # `rustup default`,所以 Clippy / Test 步骤仍跑在 stable 上。
-      # 本步骤只依赖 `+1.75.0` 显式指定,**不**使用 `rustup override set`:
-      # override 若在步骤中途失败会残留在 runner 上,给后续步骤留下隐患。
+      # 本步骤**显式**写 `+1.98.1`,**不**依赖 `rust-toolchain.toml`,理由有二:
+      #   a) `dtolnay/rust-toolchain` 内部会跑 `rustup default <tc>`;
+      #      显式指定让本步骤的版本不受任何隐式 default 影响;
+      #   b) 不使用 `rustup override set` —— override 若在步骤中途失败会
+      #      残留在 runner 上,给后续步骤留下隐患。
       #
-      # 已知覆盖边界(**不要**贸然加 `--all-targets`,见下方说明):
-      #   `cargo check` 不编译 `#[cfg(test)]` / `tests/` / `benches`,因此这几处
-      #   的 MSRV 违规当前**不在**本门禁覆盖范围内。
-      #   加 `--all-targets` 会引入 dev-deps,而实测 proptest 1.11.0 声明
-      #   `rust-version = 1.85` > 1.75,会直接让本门禁恒为红。
-      #   修法:先把 proptest 钉到 1.75 兼容版本并提交 Cargo.lock(本仓当前
-      #   .gitignore 忽略 Cargo.lock,见 BUILD_VERIFICATION.md §2.8),
-      #   之后才谈把测试目标纳入 MSRV 门禁。
+      # `--all-targets` 的历史包袱(2026-10-06 已解除):
+      #   此前 MSRV = 1.75,加 `--all-targets` 会拉进 dev-deps,而
+      #   `proptest 1.11.0` 声明 `rust-version = 1.85` > 1.75,门禁会恒红,
+      #   于是测试目标被排除在覆盖之外。MSRV 抬到 1.98.1 后 1.85 < 1.98.1,
+      #   阻塞消失。覆盖边界因此从"只管 lib/bin"扩到"含测试与基准"。
       # ==========================================================================
-      - name: MSRV build check (rustc 1.75.0)
+      - name: MSRV build check (rustc 1.98.1, 含测试与基准目标)
         run: |
           # 三种 feature 组合都要过:--all-features / 默认 / --no-default-features。
           # `--all-features` 是超集但不是"默认组合"的超集(某个 crate 的 default
           # feature 关闭、别的 feature 打开的组合只能由无参调用覆盖),故显式补。
-          cargo +1.75.0 check --workspace --all-features
-          cargo +1.75.0 check --workspace
-          cargo +1.75.0 check --workspace --no-default-features
-          echo "MSRV 1.75 OK (all-features / default / no-default-features)"
+          # `--all-targets` 把 `#[cfg(test)]` / `tests/` / `benches` 一并纳入
+          # MSRV 覆盖(旧 MSRV 1.75 下因 proptest 声明 1.85 而无法加,见上)。
+          cargo +1.98.1 check --workspace --all-features --all-targets
+          cargo +1.98.1 check --workspace --all-targets
+          cargo +1.98.1 check --workspace --no-default-features --all-targets
+          echo "MSRV 1.98.1 OK (all-features / default / no-default-features, 含 --all-targets)"
 
       - name: Clippy (PR)
         run: cargo clippy --workspace --all-features --all-targets
@@ -143,7 +143,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
 
       - name: Cache cargo registry
         uses: Swatinem/rust-cache@v2
@@ -160,8 +162,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
 
       - name: Cache cargo registry
@@ -256,8 +259,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
           targets: ${{ matrix.target }}
 

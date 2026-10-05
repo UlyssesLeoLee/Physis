@@ -319,7 +319,7 @@ impl InvariantChecker {
     }
 
     /// 手动 PASS 计数(用于"无专用 helper 的"断言路径)。
-    pub fn add_pass(&mut self) {
+    pub const fn add_pass(&mut self) {
         self.pass_count += 1;
     }
 
