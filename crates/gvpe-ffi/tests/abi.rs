@@ -526,7 +526,10 @@ fn abi_new_structs_are_pod() {
 
 /// 错误码矩阵完整性:每个变体都有唯一且稳定的 i32。
 ///
-/// 既有码 `1..=7` 是 C 端硬契约;v0.10 新增 `8` / `9` 只追加不重编号。
+/// 既有码 `1..=7` 是 C 端硬契约;后续新增只追加不重编号 —— v0.13 追加 `10`
+/// (`StepFailed`)。本测试必须**穷举**全部变体:漏掉一个变体,码表的连续性
+/// 与唯一性就都失去校验(例如 v0.13 落地时若忘记把 `StepFailed` 加进本数组,
+/// 测试仍会绿,但"码必须连续"的断言已名不副实)。
 #[test]
 fn error_codes_cover_all_variants() {
     let all = [
@@ -543,8 +546,9 @@ fn error_codes_cover_all_variants() {
         }
         .code(),
         FfiError::ShapeUnsupported.code(),
+        FfiError::StepFailed("solver".to_owned()).code(),
     ];
-    assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8, 9], "错误码必须连续且唯一");
+    assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "错误码必须连续且唯一");
 
     // 新增码不得与既有码碰撞（C 端 switch 语义稳定性）。
     let mut sorted = all.to_vec();

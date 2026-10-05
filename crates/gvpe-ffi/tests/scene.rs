@@ -25,8 +25,8 @@ use gvpe_ffi::{
     gvpe_ffi_runtime_create, gvpe_ffi_runtime_destroy, gvpe_ffi_set_gravity, gvpe_ffi_step,
     FfiError, GvpeBodyDesc, GvpeTransform, GvpeVelocity, GVPE_ERR_BODY_OUT_OF_BOUNDS,
     GVPE_ERR_CORE, GVPE_ERR_DANGLING_HANDLE, GVPE_ERR_EMPTY_RUNTIME, GVPE_ERR_INVALID_ARGUMENT,
-    GVPE_ERR_NULL_HANDLE, GVPE_ERR_PANIC, GVPE_ERR_SHAPE_UNSUPPORTED, GVPE_ERR_UNKNOWN, GVPE_OK,
-    GVPE_SHAPE_BOX3, GVPE_SHAPE_PLANE, GVPE_SHAPE_SPHERE,
+    GVPE_ERR_NULL_HANDLE, GVPE_ERR_PANIC, GVPE_ERR_SHAPE_UNSUPPORTED, GVPE_ERR_STEP_FAILED,
+    GVPE_ERR_UNKNOWN, GVPE_OK, GVPE_SHAPE_BOX3, GVPE_SHAPE_PLANE, GVPE_SHAPE_SPHERE,
 };
 
 /// 浮点数组比较容差（`f32` 有效位约 7 位，取 1e-6 覆盖舍入误差）。
@@ -249,7 +249,7 @@ fn header_gvpe_h_declares_opaque_handle_and_hides_internals() {
             i + 1
         );
     }
-    // 全部 13 个入口都必须在头文件里出现（C 端可见 = 库可用）。
+    // 全部 15 个入口都必须在头文件里出现（C 端可见 = 库可用）。
     for sym in [
         "gvpe_ffi_runtime_create",
         "gvpe_ffi_runtime_destroy",
@@ -264,12 +264,63 @@ fn header_gvpe_h_declares_opaque_handle_and_hides_internals() {
         "gvpe_ffi_set_gravity",
         "gvpe_ffi_body_set_velocity",
         "gvpe_ffi_body_get_velocity",
+        // v0.13: 完整帧循环 + 惯量覆盖。
+        "gvpe_ffi_step_world",
+        "gvpe_ffi_body_set_inertia",
     ] {
         assert!(
             header.contains(sym),
             "头文件缺少入口声明: {sym}（头文件与 lib.rs 不同步,请重新生成）"
         );
     }
+    // v0.13 的两个 POD 与两个上限常量同样必须可见。
+    for sym in [
+        "typedef struct GvpeWorldStepParams",
+        "typedef struct GvpeWorldStepStats",
+        "#define GVPE_MAX_WORLD_SUBSTEPS",
+        "#define GVPE_MAX_WORLD_ITERATIONS",
+        "#define GVPE_ERR_STEP_FAILED",
+    ] {
+        assert!(
+            header.contains(sym),
+            "头文件缺少 v0.13 符号: {sym}（头文件与 lib.rs 不同步,请重新生成）"
+        );
+    }
+    // `gvpe_ffi_body_set_inertia` 的第三参数必须是标量指针。cbindgen 若看到
+    // Rust 侧的 `*const [f32; 3]` 会生成「指向 3 元数组的指针」—— ABI 相同，
+    // 但 C 端传 `float*` 会告警，等于把 Rust 侧的数组类型漏给 C 端。
+    //
+    // **断言只认「行首即 `int32_t`」的那一行**，不能 `find` 首次出现、也不能
+    // 整文件负向匹配:cbindgen 把 doc comment 原样抄进头文件,而本函数的文档
+    // 注释里恰好写了两遍这个签名(一次 C 签名示例、一次"为什么用标量指针"的
+    // 说明)。按首次出现取会取到文档注释里的那份 —— 我第一版就是这么写的,
+    // 结果断言拿注释里的 `const float* inertia`(无空格)去比真声明的
+    // `const float *inertia`(有空格),假失败。
+    // 同 `GvpeRuntime` 文档注释里记的禁留字符串坑:守护测试不能匹配自己的说明文字。
+    let lines: Vec<&str> = header.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| {
+            l.trim_start()
+                .starts_with("int32_t gvpe_ffi_body_set_inertia")
+        })
+        .expect("头文件应有以 `int32_t` 开头的 gvpe_ffi_body_set_inertia 声明行");
+    // 声明跨 3 行,逐行拼到第一个 ';' 为止。
+    let mut decl = String::new();
+    for line in &lines[start..] {
+        decl.push_str(line);
+        if decl.contains(';') {
+            break;
+        }
+    }
+    assert!(
+        decl.contains("const float *inertia"),
+        "set_inertia 的惯量参数应是 `const float *`（标量指针），实际声明: {decl}"
+    );
+    assert!(
+        !decl.contains("[3]"),
+        "set_inertia 的惯量参数不得是数组指针，实际声明: {decl}"
+    );
     // mock 注入入口不得出现在生产头文件里。
     assert!(
         !header.contains("gvpe_ffi_mock_"),
@@ -314,6 +365,22 @@ fn error_code_constants_match_ffi_error_codes() {
         GVPE_ERR_SHAPE_UNSUPPORTED,
         FfiError::ShapeUnsupported.code()
     );
+    // v0.13 新增码 10（帧循环内部步骤失败）。
+    assert_eq!(
+        GVPE_ERR_STEP_FAILED,
+        FfiError::StepFailed("solver".to_owned()).code()
+    );
+    // 码表只增不改:既有 1..=9 不得因新增变体而重编号。
+    assert_eq!(GVPE_ERR_NULL_HANDLE, 1);
+    assert_eq!(GVPE_ERR_DANGLING_HANDLE, 2);
+    assert_eq!(GVPE_ERR_EMPTY_RUNTIME, 3);
+    assert_eq!(GVPE_ERR_BODY_OUT_OF_BOUNDS, 4);
+    assert_eq!(GVPE_ERR_CORE, 5);
+    assert_eq!(GVPE_ERR_PANIC, 6);
+    assert_eq!(GVPE_ERR_UNKNOWN, 7);
+    assert_eq!(GVPE_ERR_INVALID_ARGUMENT, 8);
+    assert_eq!(GVPE_ERR_SHAPE_UNSUPPORTED, 9);
+    assert_eq!(GVPE_ERR_STEP_FAILED, 10);
 }
 
 // ============================================================================

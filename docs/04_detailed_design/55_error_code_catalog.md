@@ -10,7 +10,7 @@
 |---|---|
 | 文档编号 | GVPE-DOC-55 |
 | 文档类型 | 詳細設計書 |
-| 版本 | v0.2 (per 2026-09-19 §55-error-catalog-rev-001 修订) |
+| 版本 | v0.3 (per 2026-10-05 §55-error-catalog 修订：v0.13 C ABI 接帧循环) |
 | 状态 | Draft → Review-pending |
 | 适用阶段 | MVP / 详细设计 / 集成期 |
 | 上游文档 | `GVPE-DOC-17` §13, `GVPE-DOC-10`, `GVPE-DOC-26` §18.8 |
@@ -24,6 +24,7 @@
 |---|---|---|---|---|
 | v0.1 | 2026-08-21 | — | — | 初版：13 个 crate 错误码登记表（gvpe-runtime 0x000A + gvpe-ffi 0x000B 等） |
 | **v0.2** | **2026-09-19** | **Mavis 接手 agent per DEC-008** | **架构师（Mavis 接手 agent per DEC-008）** | **修订：(1) §2.10 重写 `gvpe-ffi` 段，对齐实际 7 变体 + 错误码 1~7（实测 `crates/gvpe-ffi/src/lib.rs:76-127`）；(2) §2.14 新增"mock feature 错误码注入"段（4 钩子 + 4 错误码路径）；(3) §0/§10 元数据 + 修订历史 + 审批栏** |
+| **v0.3** | **2026-10-05** | **Mavis 接手 agent per DEC-008** | **架构师（Mavis 接手 agent per DEC-008）** | **修订：(1) §2.10 错误码空间 1~7 → **1~10**，补 `InvalidArgument(8)` / `ShapeUnsupported(9)` / `StepFailed(10)` 三行（实测 `crates/gvpe-ffi/src/lib.rs` 的 `FfiError::code()`）；(2) §2.12 登记 v0.13 `gvpe_ffi_step_world` 落地后 `RuntimeError` 5 变体 → 4 个 C 端码的实际映射表，并说明本表 `0x000A_00xx` 的 `u32` 码空间在 C ABI 上未被使用；(3) §2.10 错误码分配规则补"只可追加不可重编号"+ 锁定它的守护测试名** |
 
 ## 1. 错误模型总览
 
@@ -124,9 +125,10 @@
 
 ### 2.10 `gvpe-ffi`（crate 标识 0x000B）
 
-> 实际实现对齐 `crates/gvpe-ffi/src/lib.rs:76-127`(`FfiError` enum + `code()` 方法)。
+> 实际实现对齐 `crates/gvpe-ffi/src/lib.rs` 的 `FfiError` enum + `code()` 方法。
 > C ABI 端仅传 `i32`（由 `FfiError::code()` 派生），非 0 = 错误码。
-> **错误码空间: 1~7**（`0` = 成功 `GVPE_OK`）。
+> **错误码空间: 1~10**（`0` = 成功 `GVPE_OK`）；其中 `1~7` 是 v0.10 起的
+> C 端硬契约，`10` 为 v0.13 新增（`8` / `9` 的引入批次见 git 历史，本表不追改）。
 
 | 错误类型 | 错误码 (`i32`) | 触发条件 | 恢复建议 | FFI 错误名 |
 |---|---|---|---|---|
@@ -137,8 +139,11 @@
 | `FfiError::Core(CoreError)` | **5** | 透传 `gvpe-core` 错误（如 `CoreError::DescriptorEmpty` / `BodyIndexOutOfBounds` 等） | 按具体 CoreError 处理 | `GVPE_E_CORE` |
 | `FfiError::Panic` | **6** | `catch_unwind` 捕获到边界 panic（mock 钩子注入 or 真实 bug） | 报 bug；集成方建议 abort 进程 | `GVPE_E_PANIC` |
 | `FfiError::Unknown` | **7** | 兜底错误（dt 校验失败 / NaN dt / 负 dt / usize → u32 转换失败 / buffer 长度不足等） | 修正参数 | `GVPE_E_UNKNOWN` |
+| `FfiError::InvalidArgument { field, value }` | **8**（v0.11 新增） | 参数越界 / 非有限 / 为 0（`substeps == 0`、`NaN` / `Inf` / 负 `dt`、越界的 `substeps` / `iterations`、负惯量分量等） | 按 `field` 定位修正 | `GVPE_E_INVALID_ARGUMENT` |
+| `FfiError::ShapeUnsupported` | **9**（v0.11 新增） | 形状种类不被窄相支持（`Plane`） | 换用闭合形状 | `GVPE_E_SHAPE_UNSUPPORTED` |
+| `FfiError::StepFailed(String)` | **10**（v0.13 新增） | 帧循环内部步骤失败（`gvpe_runtime::RuntimeError::StepFailed`，携带求解器 `Display` 文本） | 查求解器层；减小 `dt` / 增 `iterations` | `GVPE_E_STEP_FAILED` |
 
-**错误码分配规则**: 顺序由 `FfiError::code()` `match` 决定。**新增变体必须同步更新 `code()`**，否则 C 端拿到的 i32 不在 1~7 范围内。
+**错误码分配规则**: 顺序由 `FfiError::code()` `match` 决定。**新增变体必须同步更新 `code()`**，否则 C 端拿到的 i32 不在已登记范围内。既有码**只可追加不可重编号** —— `tests/scene.rs` 的 `error_code_constants_match_ffi_error_codes` 同时锁定「常量 ↔ `code()`」与「码值 1..=10 逐个钉死」两件事。
 
 **`DanglingHandle` 临时实现说明**: v0.9 skeleton 不实现真 generation 校验；改用 `RuntimeInner.mock_mark_destroyed`（仅 `#[cfg(feature = "mock")]`）模拟。v0.10+ 集成 `Slab<BodyState>` 后改真 generation 字段；届时 `mock_mark_destroyed` 字段退出。
 
@@ -185,6 +190,24 @@
 >
 > `RuntimeError` 只实现 `PartialEq` 不实现 `Eq`：`InvalidTimeStep` 携带 `f32`
 > （`dt` 原值须带进错误信息才有诊断价值），而 `f32` 不满足 `Eq` 的全等语义。
+>
+> **v0.13 更新（`gvpe_ffi_step_world` 落地）**：本段的 5 个变体现在有
+> C 端可达路径，`gvpe-ffi` 侧的实际映射见
+> `crates/gvpe-ffi/src/lib.rs` 的 `map_runtime_error`：
+>
+> | `RuntimeError` 变体 | → `FfiError` | C 端错误码 | 丢失的信息 |
+> |---|---|---|---|
+> | `BodyOutOfBounds { index, count }` | `BodyOutOfBounds { idx, count }` | 4 | 无（字段同名透传） |
+> | `InvalidTimeStep { dt }` | `InvalidArgument { field: "dt", .. }` | 8 | 无 |
+> | `InvalidShape(_)` | `ShapeUnsupported` | 9 | 变体内 `&'static str` 说明文本 |
+> | `BodyCountOverflow { count, .. }` | `InvalidArgument { field: "body_count", .. }` | 8 | `max` 上界 |
+> | `StepFailed(SolverError)` | `StepFailed(String)` | **10**（v0.13 新增） | 无（`Display` 文本整体带过） |
+>
+> 即 **5 个变体收敛到 4 个码**，而非本表原设计的「逐变体预留 `0x000A_00xx`」。
+> 理由：C 端处理逻辑只区分「**参数被拒**」（复用既有 `4` / `8` / `9`）与
+> 「**求解器内部失败**」（新增 `10`）两类，逐变体开码会让 C 端多出语义重叠
+> 的分支而无实际处理差异。本表 `0x000A_00xx` 的 `u32` 码空间在 C ABI 上
+> **未被使用** —— C 端只见 `FfiError::code()` 派生的 `i32`。
 
 
 ### 2.13 `gvpe-compiler`（crate 标识 0x000D）

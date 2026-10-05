@@ -194,6 +194,16 @@ pub struct Runtime {
 // gvpe-ffi = ["dep:gvpe-solver"]  // 禁止（应通过 gvpe-runtime 间接）
 ```
 
+> **v0.13 实测状态**：`gvpe-ffi` 的 `Cargo.toml` 实际声明 6 个 crate 依赖
+> —— `gvpe-core` / `gvpe-math` / `gvpe-memory` / `gvpe-collision` /
+> `gvpe-runtime` /（`bytemuck` + `thiserror` 两个第三方）。其中
+> `gvpe-collision` 是 v0.10 为 `gvpe_ffi_collision_query` 引入的（窄相只读
+> 查询），`gvpe-runtime` 是 v0.13 为 `gvpe_ffi_step_world` 引入的。
+> `gvpe-solver` **未被直接依赖** —— 求解器类型不进入 FFI 公开类型图
+> （`FfiError::StepFailed(String)` 只带 `Display` 文本），
+> `gvpe-runtime` 也为此补了 `World::is_sleeping(index) -> Option<bool>`
+> 以免 `gvpe-ffi` 为拿一个 bool 而依赖 `gvpe-solver`。
+
 ## 8. CI 验证
 
 ### 8.1 `cargo tree` 阻断（`AC-02`）

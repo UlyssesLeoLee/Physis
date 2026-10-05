@@ -230,6 +230,16 @@ impl World {
         &self.cfg
     }
 
+    /// 配置可变引用。
+    ///
+    /// 供"每步可变"的调用方调整 [`WorldConfig`]（典型例子：FFI 层的
+    /// `gvpe_ffi_step_world` 让调用方按帧指定 `substeps`）。改动在**下一次**
+    /// [`World::step`] 生效 —— 当前步的 `dt` / `iterations` 已在运行中。
+    #[allow(clippy::missing_const_for_fn)]
+    pub fn config_mut(&mut self) -> &mut WorldConfig {
+        &mut self.cfg
+    }
+
     /// 已推进帧数。
     #[inline]
     #[must_use]
@@ -324,6 +334,17 @@ impl World {
     pub fn sleep_state(&self, index: u32) -> Option<SleepState> {
         let handle = self.order.get(index as usize)?;
         self.bodies.get(*handle).map(|b| b.sleep)
+    }
+
+    /// 稠密索引 → 是否处于 `Sleeping`。
+    ///
+    /// [`Self::sleep_state`] 的布尔便利形式。存在的意义是让**不依赖
+    /// `gvpe-solver`** 的调用方（典型：`gvpe-ffi`）也能查询睡眠状态，
+    /// 而不必为了一个 `bool` 把求解器的类型引进自己的依赖图。
+    #[inline]
+    #[must_use]
+    pub fn is_sleeping(&self, index: u32) -> Option<bool> {
+        self.sleep_state(index).map(|s| s == SleepState::Sleeping)
     }
 
     /// 稠密索引 → 质量（静态体为 `0`）。
