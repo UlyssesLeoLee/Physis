@@ -21,7 +21,9 @@
 //!
 //! - `clippy::doc_markdown`：模块级 doc 不需要严格 markdown 反引号
 //! - `clippy::module_name_repetitions`：workspace 全局 allow
-//! - `clippy::missing_const_for_fn`：1.75 MSRV 兼容
+//! - `clippy::missing_const_for_fn`：原始 allow 理由是 1.75 MSRV 兼容；
+//!   MSRV 已于 2026-10-06 迁到 1.98.1，该理由已不成立（本地实测 rustc 1.98.1
+//!   下 `const fn` 内 `Vec::new()` 编译通过），`allow` 属性本批保留不动
 //!
 //! ## 不做（v0.3 范围外）
 //!

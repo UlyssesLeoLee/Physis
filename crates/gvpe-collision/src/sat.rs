@@ -354,10 +354,11 @@ pub fn box_box_axis(a: &Obb, b: &Obb) -> Option<BoxBoxSat> {
     let t = b.center - a.center;
     let mut best: Option<BoxBoxSat> = None;
     let mut consider = |sep: f32, axis: Vec3, from_a: bool| {
-        // MSRV 1.98.1（2026-10-06 从 1.75 迁来）：`Option::is_none_or` 自
-        // Rust 1.82 起可用，迁版前因 1.75 够不着而用 `map_or` 等价表达，
-        // 现在改回语义直白的 `is_none_or`（等价：`None → true`，
-        // `Some(cur) → pred(cur)`）。
+        // MSRV 1.98.1（2026-10-06 由 1.75 迁入）：`Option::is_none_or` 自 1.82
+        // 起稳定，原先因 MSRV 1.75 < 1.82 够不着，才改用 `map_or` 等价表达。
+        // 1.98.1 ≥ 1.82，该阻塞已解除，此处改用语义直白的 `is_none_or`：
+        // 等价映射为 `None → true`（还没有候选轴，首个轴必被采纳）、
+        // `Some(cur) → pred(cur)`（与 `map_or(true, pred)` 逐分支相同）。
         let better = best.as_ref().is_none_or(|cur| sep > cur.best.sep + SAT_EPS);
         if better {
             best = Some(BoxBoxSat {

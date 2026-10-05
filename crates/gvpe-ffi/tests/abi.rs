@@ -233,8 +233,11 @@ fn rotation_ypr_zero_yields_identity_quat() {
 /// - `rotation` 必须从 offset 12 开始,占 16 字节；
 /// - 整个 struct 28 字节,4 字节对齐。
 ///
-/// 实现说明：MSRV 1.75 不支持 stable `offset_of!`（1.77+）,用 raw pointer
-/// offset 计算代替（同样保证 ABI 锁定）。
+/// 实现说明：原始写法受 MSRV 1.75 限制，不支持 stable `offset_of!`（1.77+）,
+/// 故用 raw pointer offset 计算代替（同样保证 ABI 锁定）。
+/// 当前状况（2026-10-06）：MSRV 已迁到 1.98.1 ≥ 1.77，`offset_of!` 现已可用
+/// （本地实测 rustc 1.98.1 编译通过）。本批只改注释,测试体未动；
+/// 是否改用 `offset_of!` 留待单独的代码改动决定。
 #[test]
 fn abi_snapshot_gvpe_transform_offsets() {
     use std::mem::size_of;

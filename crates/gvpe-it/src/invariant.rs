@@ -329,6 +329,13 @@ impl InvariantChecker {
     // 上下文可用，高于本仓声明的 MSRV 1.75。写成 `const fn` 会让 crate 在 1.75 上
     // 直接编译失败（`clippy::incompatible_msrv` 为 deny 级）。`pass_count` 读的是
     // `usize` 字段，const 安全，故仍保留 `const`。
+    // —— 以上为一次已发生的真实修复的记录，原文保留，不回溯改写。
+    // 补充当前状况（2026-10-06）：MSRV 已迁到 1.98.1（≥ 1.87），
+    // 上文「`Vec::len()` 在 const 上下文不可用」的前提已不成立 ——
+    // 本地实测 rustc 1.98.1 (48a229cea 2026-09-01) 下 `const fn` 内
+    // `Vec::len()` 编译通过，`fail_count` 现已可 const 化。
+    // 本批只改注释：非 const 签名与 `#[allow]` 属性均未动，
+    // 是否恢复 `const` 留待单独的代码改动决定。
     #[allow(clippy::missing_const_for_fn)]
     pub fn fail_count(&self) -> usize {
         self.failures.len()
