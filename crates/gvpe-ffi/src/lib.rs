@@ -200,12 +200,24 @@ pub enum FfiError {
     /// （非闭合体，GJK / EPA 不适用）。
     #[error("shape kind unsupported by narrow phase")]
     ShapeUnsupported,
+
+    /// 帧循环内部步骤失败（透传 `gvpe_runtime::RuntimeError::StepFailed`）。
+    ///
+    /// **v0.13 新增**。[`gvpe_ffi_step_world`] 走完整帧循环后，求解器
+    /// 层的失败有了独立的 C 端可观测码。携带求解器的 `Display` 文本而
+    /// **不**携带 `gvpe_solver::SolverError` 类型本身 —— 后者会把
+    /// `gvpe-solver` 拉进本 crate 的公开类型图（`gvpe-ffi` 只需要
+    /// `gvpe-runtime` 一个依赖就能拿到帧循环，见 `30_integration_test_spec_template.md`
+    /// 的依赖矩阵）。
+    #[error("frame step failed: {0}")]
+    StepFailed(String),
 }
 
 impl FfiError {
     /// 错误码（`0` = 成功,非 0 = 失败;C ABI 端仅传 i32）。
     ///
-    /// 既有码（`1`..=`7`）为 C 端硬契约,只可追加不可重编号。
+    /// 既有码（`1`..=`9`）为 C 端硬契约,只可追加不可重编号;`10`
+    /// （[`FfiError::StepFailed`]）是 v0.13 接入帧循环时追加的。
     #[inline]
     #[must_use]
     pub const fn code(&self) -> i32 {
@@ -219,6 +231,7 @@ impl FfiError {
             Self::Unknown => 7,
             Self::InvalidArgument { .. } => 8,
             Self::ShapeUnsupported => 9,
+            Self::StepFailed(_) => 10,
         }
     }
 }
@@ -228,6 +241,43 @@ impl From<FfiError> for i32 {
     #[inline]
     fn from(e: FfiError) -> Self {
         e.code()
+    }
+}
+
+/// `gvpe_runtime::RuntimeError` → [`FfiError`] 的**有损**映射（v0.13）。
+///
+/// **v0.13 决策：5 个变体收敛到 4 个码，不逐变体开码。** 与
+/// `55_error_code_catalog.md` §2.12 登记的偏差一致 —— 该节原本列了
+/// `RuntimeError` 四个变体到「预留码」`0x000A_00xx` 的一一映射；实际落地时
+/// 发现 C 端只需要区分「**参数被拒**」（复用 `4` / `8` / `9`）与
+/// 「**求解器内部失败**」（新增 `10`）两类，逐变体开码会让 C 端多出语义
+/// 重叠的分支而无实际处理差异。
+///
+/// | `RuntimeError` | → `FfiError` | 码 | 丢失的信息 |
+/// |---|---|---|---|
+/// | `BodyOutOfBounds { index, count }` | `BodyOutOfBounds { idx, count }` | 4 | 无（字段同名透传） |
+/// | `InvalidTimeStep { dt }` | `InvalidArgument { field: "dt", .. }` | 8 | 无 |
+/// | `InvalidShape(_)` | `ShapeUnsupported` | 9 | 变体内的 `&'static str` 说明文本 |
+/// | `BodyCountOverflow { .. }` | `InvalidArgument { field: "body_count", .. }` | 8 | `max` 上界 |
+/// | `StepFailed(SolverError)` | `StepFailed(String)` | 10 | 无（`Display` 文本整体带过） |
+#[must_use]
+fn map_runtime_error(e: gvpe_runtime::RuntimeError) -> FfiError {
+    match e {
+        gvpe_runtime::RuntimeError::BodyOutOfBounds { index, count } => {
+            FfiError::BodyOutOfBounds { idx: index, count }
+        }
+        gvpe_runtime::RuntimeError::InvalidShape(_) => FfiError::ShapeUnsupported,
+        gvpe_runtime::RuntimeError::InvalidTimeStep { dt } => FfiError::InvalidArgument {
+            field: "dt",
+            value: dt,
+        },
+        gvpe_runtime::RuntimeError::BodyCountOverflow { count, .. } => FfiError::InvalidArgument {
+            field: "body_count",
+            // usize → f32 仅用于错误信息展示;body 数超过 2^24 后 f32 精度下降,
+            // 但该量级本身已远超可表示内存,展示精度不影响定位。
+            value: count as f32,
+        },
+        gvpe_runtime::RuntimeError::StepFailed(solver) => FfiError::StepFailed(solver.to_string()),
     }
 }
 
@@ -243,7 +293,7 @@ impl From<FfiError> for i32 {
 /// 成功（无错误）。
 ///
 /// 注意:`0` 既是成功码,也是 [`FfiError::code`] 的保留值 ——
-/// [`FfiError`] 的所有变体都映射到 `1..=9`,不占用 `0`。
+/// [`FfiError`] 的所有变体都映射到 `1..=10`,不占用 `0`。
 pub const GVPE_OK: i32 = 0;
 
 /// 句柄或必需指针为 null（[`FfiError::NullHandle`],错误码 `1`）。
@@ -272,6 +322,9 @@ pub const GVPE_ERR_INVALID_ARGUMENT: i32 = 8;
 
 /// 形状不被窄相位支持（[`FfiError::ShapeUnsupported`],错误码 `9`）。
 pub const GVPE_ERR_SHAPE_UNSUPPORTED: i32 = 9;
+
+/// 帧循环内部步骤失败（[`FfiError::StepFailed`],错误码 `10`）。
+pub const GVPE_ERR_STEP_FAILED: i32 = 10;
 
 // ============================================================================
 // Opaque handle 设计
@@ -350,6 +403,17 @@ struct BodyState {
     is_static: bool,
     /// 质量倒数（`0.0` = static body,与 `gvpe-dynamics::RigidBodyState` 语义一致）。
     inv_mass: f32,
+    /// 主轴对齐对角惯量 `[Ixx, Iyy, Izz]`（kg·m²）。
+    ///
+    /// **v0.13 新增**：`gvpe_ffi_step_world` 要把 body 交给
+    /// `gvpe_solver::RigidBody`，而求解器的角冲量按 `inv_inertia_diag` 缩放
+    /// —— 没有这项，`World::step` 里的接触摩擦会给所有接触体注入**错误**的自旋。
+    ///
+    /// **不**加进 [`GvpeBodyDesc`]：那会改变既有 POD 的布局，破坏已冻结的
+    /// C ABI。默认值取 [`default_inertia_diag`] 的**逐形状精确**惯量；
+    /// 非均质壳体 / 视觉形状与碰撞代理不一致等场景由
+    /// [`gvpe_ffi_body_set_inertia`] 显式覆盖。
+    inertia_diag: [f32; 3],
     /// 线速度阻尼系数（`[GVPE_STEP_FLAG_APPLY_DAMPING]` 时使用;`0.0` = 无阻尼）。
     damping_linear: f32,
 }
@@ -395,6 +459,7 @@ impl BodyState {
             shape,
             is_static,
             inv_mass: if mass > 0.0 { 1.0 / mass } else { 0.0 },
+            inertia_diag: default_inertia_diag(shape, mass),
             damping_linear,
         }
     }
@@ -471,6 +536,58 @@ impl BodyState {
     }
 }
 
+/// 由形状 + 质量推出的**默认对角惯量**（kg·m²）：与形状**精确**一致。
+///
+/// - 球：`I = 2/5 · m · r²`（各向同性）。
+/// - 盒（半边长 `h`）：`Ixx = m/3·(hy²+hz²)`、`Iyy = m/3·(hx²+hz²)`、
+///   `Izz = m/3·(hx²+hy²)`（均质实心长方体）。
+/// - 平面：全 `0`（非闭合体，惯量无物理意义）。
+///
+/// **v0.13 变更：曾用「同包围球的实心球」近似 `I = 2/5·m·r²`，已改为逐形状
+/// 精确值。** 换掉的实测依据 —— v0.13 探针从 C ABI 走 4 盒堆叠
+/// （`substeps = 8`、`iterations = 16`、400 帧）：
+///
+/// | 默认惯量 | 4 盒收敛高度 |
+/// |---|---|
+/// | 实心球近似（对边长 1 的立方体偏大 1.8 倍） | `[0.500, 33.211, 43.717, 48.153]` —— 堆叠炸飞 |
+/// | 逐形状精确（本函数现值） | `[0.500, 1.499, 2.499, 3.499]` —— 收敛 |
+///
+/// 机理：角冲量按 `1/I` 缩放，`I` 偏大 → 角响应偏弱 → 立方体在角接触处
+/// 无法靠转动吸收切向冲量，线性部分独自承担全部修正，误差在堆叠中逐层
+/// 放大。惯量偏大在多接触场景里**不是保守的保守，是失稳源**。
+///
+/// **精确值的附带好处**：与 `gvpe_runtime::BodyDesc::cube` / `::sphere`
+/// 构造器给出的惯量**逐位一致**（立方体两边都算 `m·a²/6`），因此同一场景
+/// 走 Rust 侧与走 C ABI 得到同一结果 —— 由
+/// `tests/step_world.rs` 的 `ffi_default_inertia_matches_runtime_constructors` 锁定。
+///
+/// 静态体（`mass <= 0`）返回全 0，与 `gvpe_solver` 的 `new_static` 约定一致。
+#[must_use]
+fn default_inertia_diag(shape: ShapeDesc, mass: f32) -> [f32; 3] {
+    if mass <= 0.0 {
+        return [0.0; 3];
+    }
+    match shape {
+        ShapeDesc::Sphere { radius } => {
+            let i = 0.4 * mass * radius * radius;
+            [i, i, i]
+        }
+        ShapeDesc::Box3 { half_extents } => {
+            let [hx, hy, hz] = half_extents;
+            let m3 = mass / 3.0;
+            // 用 `mul_add` 而非 `m3 * (a + b)`:`a + b` 先舍入再乘会多丢一位
+            // 有效位,`mul_add` 用硬件 FMA 只舍入一次。惯量是每帧接触求解都要
+            // 读的量,不值得在这里引入可避免的误差。
+            [
+                m3.mul_add(hz * hz, m3 * (hy * hy)),
+                m3.mul_add(hz * hz, m3 * (hx * hx)),
+                m3.mul_add(hy * hy, m3 * (hx * hx)),
+            ]
+        }
+        ShapeDesc::Plane { .. } => [0.0; 3],
+    }
+}
+
 /// 四元数各分量是否都有限（`NaN` / `Inf` 判否）。
 #[inline]
 #[must_use]
@@ -496,6 +613,16 @@ fn rotation_is_finite(q: Quat) -> bool {
 /// 成对维护 descriptor 与本表。
 ///
 /// `descriptor` 保留为只读的形状 / profile 来源 + 重力真值。
+//
+// `struct_excessive_bools` 的 allow 理由:本结构体在 `--all-features` 下有
+// 4 个 bool —— `world_dirty` 加 4 个 **语义互相独立**的 mock 一次性注入标志
+// (`mock_mark_destroyed` / `mock_panic_on_next` / `mock_strict_empty_once`)。
+// 它们不是同一件事的多个取值(那种情况才该收进一个 enum 或 flags 位掩码),
+// 每个标志各自独立置位与消费。收进一个 `MockFlags` 子结构体是可行重构,但
+// 会把一次 lint 修复变成对已通过 68 项 mock / 场景测试的注入路径的改动 ——
+// 收益（可读性）与风险不成比例。`world_dirty` 一个字段不触发本 lint(阈值
+// 是 4),触发它的是 mock 开关,而 mock 字段在生产构建里被 `cfg` 掉。
+#[allow(clippy::struct_excessive_bools)]
 struct RuntimeInner {
     /// 场景描述符（body 列表 + 重力 / 确定性模式等）。
     descriptor: RuntimeDescriptor,
@@ -505,6 +632,17 @@ struct RuntimeInner {
     body_index: Vec<SlabHandle>,
     /// 已推进步数。
     step_count: u64,
+    /// **v0.13**: 完整帧循环世界（[`gvpe_ffi_step_world`] 用）。
+    ///
+    /// 懒创建 —— 没有 body 时不建;[`Self::add_body`] / [`Self::remove_body`]
+    /// 改动 body 集合时置 [`Self::world_dirty`],下次 `step_world` 重建。
+    ///
+    /// **已知缺口**：`BodyState` 与 `World` 的 body 是**两份存储**,每步做
+    /// 一次 `O(n)` 位置 / 速度镜像。长期方案是让 `World` 成为唯一真值存储
+    /// （`gvpe_ffi_body_get_*` 直读它),见本文件末尾 `KNOWN_GAPS` #1。
+    world: Option<gvpe_runtime::World>,
+    /// `world` 是否已因 body 集合变化而失效（需重建）。
+    world_dirty: bool,
     /// **Only under `mock` feature**: mark handle as destroyed so next FFI entry
     /// returns `DanglingHandle(2)`. Memory is not actually freed.
     #[cfg(feature = "mock")]
@@ -548,6 +686,8 @@ impl RuntimeInner {
             bodies,
             body_index,
             step_count: 0,
+            world: None,
+            world_dirty: false,
             #[cfg(feature = "mock")]
             mock_mark_destroyed: false,
             #[cfg(feature = "mock")]
@@ -617,6 +757,8 @@ impl RuntimeInner {
         self.descriptor.add_body(spec);
         let handle = self.bodies.allocate(state);
         self.body_index.push(handle);
+        // body 集合变了 → 帧循环世界的稠密索引与 body 数量不再一致,必须重建。
+        self.world_dirty = true;
         // 追加前的长度即新索引;容量溢出时饱和到 u32::MAX（C 端随后会读到越界错误码）。
         u32::try_from(self.body_index.len() - 1).unwrap_or(u32::MAX)
     }
@@ -646,7 +788,174 @@ impl RuntimeInner {
         self.descriptor.bodies.remove(spec_idx);
         self.body_index.remove(spec_idx);
         self.bodies.free(handle).map_err(|_| FfiError::Unknown)?;
+        // body 集合变了 → 帧循环世界需重建(索引已保序压缩,不能原地删)。
+        self.world_dirty = true;
         Ok(())
+    }
+
+    /// **v0.13**：把 [`BodyState`] 翻译成 [`gvpe_runtime::BodyDesc`]。
+    ///
+    /// `Plane` 无有限包围球、且窄相不支持非闭合形状，这里映射成
+    /// `Sphere { radius: f32::MIN_POSITIVE }` —— 零体积、实际上不与任何体
+    /// 产生接触，等价于"参与积分但不参与碰撞"。这与
+    /// [`gvpe_ffi_collision_query`] 对 `Plane` 返
+    /// [`FfiError::ShapeUnsupported`] 的既有行为方向一致（都不把 Plane 当
+    /// 碰撞体），区别是本函数不报错 —— `step_world` 每帧都要跑，不能因为
+    /// 场景里混进一个地面代理就整帧失败。
+    ///
+    /// **无失败路径**，故不返回 `Result`、也不取 `self`：形状合法性与质量正性
+    /// 已由 [`body_desc_to_state`] 在 `add_body` 时校验过，这里只是搬运。
+    fn to_runtime_body_desc(state: &BodyState) -> gvpe_runtime::BodyDesc {
+        let shape = match state.shape {
+            ShapeDesc::Sphere { radius } => gvpe_runtime::ShapeSpec::sphere(radius),
+            ShapeDesc::Box3 { half_extents } => gvpe_runtime::ShapeSpec::box3(Vec3::new(
+                half_extents[0],
+                half_extents[1],
+                half_extents[2],
+            )),
+            ShapeDesc::Plane { .. } => gvpe_runtime::ShapeSpec::sphere(f32::MIN_POSITIVE),
+        };
+        let mass = if state.inv_mass > 0.0 {
+            1.0 / state.inv_mass
+        } else {
+            0.0
+        };
+        gvpe_runtime::BodyDesc {
+            shape,
+            position: state.position,
+            rotation: state.rotation,
+            mass,
+            inertia_diag: state.inertia_diag,
+            lin_vel: state.linear_velocity,
+            ang_vel: state.angular_velocity,
+        }
+    }
+
+    /// **v0.13**：确保 [`Self::world`] 与当前 body 集合一致，必要时重建。
+    fn ensure_world(&mut self) -> Result<(), FfiError> {
+        if self.world.is_some() && !self.world_dirty {
+            return Ok(());
+        }
+        let n = self.body_count();
+        let mut world = gvpe_runtime::World::with_capacity(
+            gvpe_runtime::WorldConfig {
+                gravity: self.descriptor.gravity,
+                substeps: 1,
+                ..gvpe_runtime::WorldConfig::default()
+            },
+            n,
+        );
+        for idx in 0..n as u32 {
+            let state = *self.body(idx)?;
+            let desc = Self::to_runtime_body_desc(&state);
+            world.add_body(desc).map_err(map_runtime_error)?;
+        }
+        world.set_gravity(self.descriptor.gravity);
+        self.world = Some(world);
+        self.world_dirty = false;
+        Ok(())
+    }
+
+    /// **v0.13**：走完整帧循环（[`gvpe_ffi_step_world`] 的存储层实现）。
+    ///
+    /// 流程：确保 [`Self::world`] 就绪 → 快照全部 [`BodyState`] →
+    /// 把位姿 / 速度镜像进世界 → [`gvpe_runtime::World::step`] →
+    /// 读回结果并写回 `BodyState`。
+    ///
+    /// **为什么用快照而不是就地逐个 index 读写**：`&mut self.world` 与
+    /// `self.bodies` 是同一 `self` 上的两个字段，方法调用形式（`self.body(idx)`
+    /// / `self.body_mut(idx)`）无法被借用检查器拆分，逐个就地镜像会得到
+    /// E0499 / E0502。`BodyState` 是 `Copy` POD，拷一份的代价是 O(n) 内存
+    /// 搬运，与每帧本来就有的 O(n) 镜像同阶。
+    fn step_world(
+        &mut self,
+        dt: f32,
+        substeps: u32,
+        iterations: u32,
+    ) -> Result<GvpeWorldStepStats, FfiError> {
+        self.ensure_world()?;
+        // FFI 索引是 u32 稠密索引(见 `body()` / `body_mut()`),与 `World` 的
+        // 稠密索引同域,故在这里一次性转成 u32 供下面三处循环共用。
+        let n = self.body_count() as u32;
+        if n == 0 {
+            return Ok(GvpeWorldStepStats::default());
+        }
+
+        // 快照 in:把全部 body 状态拷出,此后不再借用 self.bodies。
+        let mut states: Vec<BodyState> = Vec::with_capacity(n as usize);
+        for idx in 0..n {
+            states.push(*self.body(idx)?);
+        }
+
+        let gravity = self.descriptor.gravity;
+        let world = self.world.as_mut().ok_or(FfiError::Unknown)?; // ensure_world 刚建过,取不到即内部不变式破坏
+                                                                   // substeps / iterations 的 FFI 侧校验（`1..=` 各自上限）在
+                                                                   // `gvpe_ffi_step_world` 里做;这里的 `.max(1)` 只是内部下限兜底。
+        world.config_mut().substeps = substeps.max(1);
+        world.config_mut().iterations = iterations.max(1);
+        world.set_gravity(gravity);
+
+        // 镜像 in:位姿 / 速度(形状与质量在 rebuild 时定死,不再变)。
+        for (i, state) in states.iter().enumerate() {
+            let idx = i as u32;
+            world
+                .set_transform(idx, state.position, state.rotation)
+                .and_then(|()| {
+                    world.set_velocity(idx, state.linear_velocity, state.angular_velocity)
+                })
+                .map_err(map_runtime_error)?;
+        }
+
+        let stats = world.step(dt).map_err(map_runtime_error)?;
+
+        // 读回:先整批收集再写,world 的借用到此结束。
+        // `None` = 世界侧该索引已不存在(不应发生,body 集合本次调用内不变),
+        // 此时**跳过**该 body 而不是写零值 —— 写零会把"读不到"伪装成"在原点"。
+        let mut readback: Vec<Option<(Vec3, Quat, Vec3, Vec3)>> = Vec::with_capacity(n as usize);
+        for idx in 0..n {
+            let Some((pos, rot)) = world.transform(idx) else {
+                readback.push(None);
+                continue;
+            };
+            let (lin, ang) = world.velocity(idx).unwrap_or((Vec3::ZERO, Vec3::ZERO));
+            // 入睡体对外读作零速度:solver 侧的睡眠是"停止积分"而非"速度为 0",
+            // 不清零的话 C 端会读到最后一帧的残余速度并据此外推。
+            let asleep = world.is_sleeping(idx).unwrap_or(false);
+            readback.push(Some((
+                pos,
+                rot,
+                if asleep { Vec3::ZERO } else { lin },
+                if asleep { Vec3::ZERO } else { ang },
+            )));
+        }
+
+        // 镜像 out:位姿 / 速度 / sleep 状态。
+        for (i, entry) in readback.into_iter().enumerate() {
+            let Some((pos, rot, lin, ang)) = entry else {
+                continue;
+            };
+            let body = self.body_mut(i as u32)?;
+            body.position = pos;
+            body.rotation = rot;
+            body.linear_velocity = lin;
+            body.angular_velocity = ang;
+        }
+
+        // 计**实际执行**的子步数（`dt == 0` 时 `World::step` 不跑子步,
+        // stats.substeps 为 0）—— 计请求值会把 no-op 帧算成已推进。
+        self.step_count = self.step_count.saturating_add(u64::from(stats.substeps));
+
+        Ok(GvpeWorldStepStats {
+            substeps: stats.substeps,
+            broad_phase_pairs: stats.broad_phase_pairs,
+            contact_manifolds: stats.contact_manifolds,
+            constraint_rows: stats.constraint_rows,
+            island_count: stats.island_count,
+            largest_island: stats.largest_island,
+            guard_rollbacks: stats.guard_rollbacks,
+            speed_clamps: stats.speed_clamps,
+            warm_start_hits: stats.warm_start_hits,
+        })
     }
 
     /// 用重力推进全部 body 一个时间步（T11 核心;`dt == 0` 为 no-op）。
@@ -1871,6 +2180,297 @@ pub extern "C" fn gvpe_ffi_body_get_velocity(
         unsafe {
             *out_velocity = v;
         }
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+// ============================================================================
+// v0.13：完整帧循环入口（gvpe_ffi_step_world）
+// ============================================================================
+//
+// 为什么不改 `gvpe_ffi_step` 的语义直接接帧循环：
+// 1. `gvpe_ffi_step` 有**已冻结的解析解契约**（`gvpe-it` 的 `case_it_06`
+//    断言自由落体 1 秒后 `y` 的误差 `<= 0.1`），帧循环引入接触求解后该值
+//    不再由闭式积分单独决定，改语义等于破坏已发布的数值行为；
+// 2. 本 crate 的 `extern "C"` 入口签名与语义属既有对外契约，只可新增。
+// 于是新入口与旧入口并存：旧入口 = 无碰撞响应的解析积分（可复现、可对拍），
+// 新入口 = 带碰撞响应的帧循环（面向真实场景）。
+
+/// [`gvpe_ffi_step_world`] 的子步数上限。
+///
+/// 上限的用途是**挡住会拖死宿主线程的输入**：子步数直接线性放大窄相开销，
+/// C 端传 `UINT32_MAX` 会让一次调用跑满 CPU。选 `64` 的依据是它与
+/// `gvpe-it` 场景测试用过的子步档位同量级，足以覆盖厚接触求解的需要；
+/// 这是**接口侧的输入上限**，不是物理侧的推荐值。
+pub const GVPE_MAX_WORLD_SUBSTEPS: u32 = 64;
+
+/// [`gvpe_ffi_step_world`] 的顺序冲量（SI）迭代次数上限。
+///
+/// 迭代次数与子步数相乘决定单帧的求解开销，同样需要上限兜底。选 `256`
+/// 的依据是它远高于任何收敛场景的实际需求（v0.12 场景实测在 `16` 次以内
+/// 即收敛到 1e-3），留出余量同时不至于被误传值拖死。
+pub const GVPE_MAX_WORLD_ITERATIONS: u32 = 256;
+
+/// [`gvpe_ffi_step_world`] 的输入参数。
+///
+/// C 端定义:
+/// ```c
+/// typedef struct {
+///     float    dt;         // 帧时长(秒);须有限且 >= 0
+///     uint32_t substeps;   // 子步数,取值 1..=GVPE_MAX_WORLD_SUBSTEPS
+///     uint32_t iterations; // SI 迭代次数,取值 1..=GVPE_MAX_WORLD_ITERATIONS
+/// } GvpeWorldStepParams;
+/// ```
+///
+/// 布局:`f32 + u32 + u32` = 12 字节,4 字节对齐,无 padding。
+///
+/// `iterations` 不设"自动"值:接触刚度是**场景相关**的（堆叠层数、接触
+/// 数量、求解顺序都影响所需迭代数），由引擎侧按自己的资产调，比在库内
+/// 猜一个默认值更可控。取值不足的表现是堆叠偏软 / 抖动（物理现象，不是
+/// 报错），所以这一项没有"错"只有"不够"。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GvpeWorldStepParams {
+    /// 帧时长（秒）。`0.0` 是合法的 no-op（不推进物理但仍返回统计）。
+    ///
+    /// 负值 / `NaN` / `Inf` 一律返 [`FfiError::InvalidArgument`]（码 `8`），
+    /// **不**静默纠正 —— 负 dt 的行为是"倒放"，与调用方的意图无法区分。
+    pub dt: f32,
+    /// 子步数（子步长 `h = dt / substeps`），取值 `1..=`
+    /// [`GVPE_MAX_WORLD_SUBSTEPS`]。
+    ///
+    /// `0` 与超上限都返 [`FfiError::InvalidArgument`]（码 `8`），
+    /// 与 [`gvpe_ffi_step_advanced`] 对 `substeps == 0` 的严格校验一致。
+    pub substeps: u32,
+    /// 顺序冲量迭代次数，取值 `1..=`
+    /// [`GVPE_MAX_WORLD_ITERATIONS`]。
+    ///
+    /// `0` 与超上限都返 [`FfiError::InvalidArgument`]（码 `8`）。
+    pub iterations: u32,
+}
+
+/// [`gvpe_ffi_step_world`] 的输出统计（诊断用，可传 `NULL` 丢弃）。
+///
+/// C 端定义:
+/// ```c
+/// typedef struct {
+///     uint32_t substeps;           // 实际执行的子步数
+///     uint32_t broad_phase_pairs;  // 宽相候选对总数(跨子步累加)
+///     uint32_t contact_manifolds;  // 窄相接触流形数(跨子步累加)
+///     uint32_t constraint_rows;    // 约束行总数(跨子步累加)
+///     uint32_t island_count;       // 末次子步的物理岛数
+///     uint32_t largest_island;     // 末次子步的最大岛规模(body 数)
+///     uint32_t guard_rollbacks;    // 发散守卫回滚次数(跨子步累加)
+///     uint32_t speed_clamps;       // 限速触发次数(跨子步累加)
+///     uint32_t warm_start_hits;    // warm-start 命中接触点数(末次子步)
+/// } GvpeWorldStepStats;
+/// ```
+///
+/// 布局:`9 × u32` = 36 字节,4 字节对齐,无 padding。
+///
+/// 字段语义与 `gvpe_runtime::StepStats` 逐条对应（`"跨子步累加"` / `"末次子步"`
+/// 的区别见该结构体文档）。`guard_rollbacks` / `speed_clamps` 恒为 `0` 的
+/// 含义是**输入没触发护栏**，不是护栏没生效 —— 限速默认关闭（见
+/// [`gvpe_runtime::WorldConfig::max_speed`]），发散守卫默认开启。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GvpeWorldStepStats {
+    /// 实际执行的子步数（= 请求的 `substeps`，`dt == 0` 时为 `0`）。
+    pub substeps: u32,
+    /// 宽相产出的候选对总数（跨子步累加）。
+    pub broad_phase_pairs: u32,
+    /// 窄相产出的接触流形数（跨子步累加）。
+    pub contact_manifolds: u32,
+    /// 约束行总数（跨子步累加）。
+    pub constraint_rows: u32,
+    /// 末次子步的物理岛数量。
+    pub island_count: u32,
+    /// 末次子步的最大岛规模（body 数）。
+    pub largest_island: u32,
+    /// 发散守卫回滚的 body 次数（跨子步累加）。
+    pub guard_rollbacks: u32,
+    /// 限速触发的 body 次数（跨子步累加）。限速默认关闭，故通常为 `0`。
+    pub speed_clamps: u32,
+    /// warm-start 命中缓存的接触点数（末次子步）。
+    pub warm_start_hits: u32,
+}
+
+/// 走完整帧循环推进一帧（宽相 → 窄相 → 约束行 → 求解 → 写回）。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_step_world(
+///     GvpeRuntime*         handle,
+///     const GvpeWorldStepParams* params,  // 必填
+///     GvpeWorldStepStats*  out_stats      // 可为 NULL
+/// );
+/// ```
+///
+/// 与 [`gvpe_ffi_step`] 的关系:两者共用同一份 body 状态存储
+/// （[`RuntimeInner::bodies`]），交替调用是允许的 —— 状态不存在"哪种步进
+/// 方式"的分叉。差别在物理行为:[`gvpe_ffi_step`] 只做无碰撞响应的重力 /
+/// 阻尼积分（`dt` 恒定语义、闭式可对拍），本入口额外跑碰撞检测与接触
+/// 求解，因此**会**改写 body 的位置、速度与睡眠状态。
+///
+/// body 集合在调用之间变化（[`gvpe_ffi_add_body`] / [`gvpe_ffi_remove_body`]）
+/// 时，内部的 [`gvpe_runtime::World`] 会在下一次调用时重建（O(n) 重建，
+/// 非每帧）。此后每帧的状态同步是 O(n) 双向镜像。
+///
+/// **重力**取自 [`gvpe_ffi_set_gravity`] 写入的 descriptor 值，本入口不
+/// 单独接受重力参数 —— 避免两处真值。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): `handle` 或 `params` 为 null。
+/// - `4` (`BodyOutOfBounds`): 内部索引越界（正常路径不可达，见
+///   [`RuntimeInner::step_world`] 的不变式）。
+/// - `8` (`InvalidArgument`): `dt` 为 `NaN` / `Inf` / 负值，或 `substeps`
+///   为 `0` / 超过 [`GVPE_MAX_WORLD_SUBSTEPS`]。**校验先于任何状态写入**。
+/// - `10` (`StepFailed`): 帧循环内部步骤失败（求解器层）。
+/// - `6` (`Panic`): 内部 panic（已被 `catch_unwind` 捕获）。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_step_world(
+    handle: *mut GvpeRuntime,
+    params: *const GvpeWorldStepParams,
+    out_stats: *mut GvpeWorldStepStats,
+) -> i32 {
+    let result = catch_unwind(|| -> Result<GvpeWorldStepStats, FfiError> {
+        if handle.is_null() || params.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。params / out_stats 的解引用在下方
+        // unsafe 块,均在写入前完成校验。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        // SAFETY: 调用方保证 params 指向至少 1 个 GvpeWorldStepParams 大小的有效
+        // 可读内存,生命周期覆盖本次调用(FFI 契约)。
+        let p = unsafe { *params };
+        if !p.dt.is_finite() || p.dt < 0.0 {
+            return Err(FfiError::InvalidArgument {
+                field: "dt",
+                value: p.dt,
+            });
+        }
+        if p.substeps == 0 || p.substeps > GVPE_MAX_WORLD_SUBSTEPS {
+            return Err(FfiError::InvalidArgument {
+                field: "substeps",
+                // u32 → f32 仅用于错误信息展示;超上限值同样只作展示用途。
+                value: p.substeps as f32,
+            });
+        }
+        if p.iterations == 0 || p.iterations > GVPE_MAX_WORLD_ITERATIONS {
+            return Err(FfiError::InvalidArgument {
+                field: "iterations",
+                value: p.iterations as f32,
+            });
+        }
+
+        let stats = inner.step_world(p.dt, p.substeps, p.iterations)?;
+
+        // out_stats 允许为 NULL(只要统计而不取回);失败时**不触碰**它。
+        if !out_stats.is_null() {
+            // SAFETY: 调用方保证 out_stats 指向至少 1 个 GvpeWorldStepStats 大小的
+            // 有效可写内存,且在本调用返回前保持有效。
+            unsafe {
+                *out_stats = stats;
+            }
+        }
+        Ok(stats)
+    });
+    match result {
+        Ok(Ok(_)) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 覆盖单个 body 的主轴对齐对角惯量 `[Ixx, Iyy, Izz]`（kg·m²）。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_body_set_inertia(
+///     GvpeRuntime* handle, uint32_t body_idx, const float* inertia /* 3 个 f32 */
+/// );
+/// ```
+///
+/// **什么时候需要调**：[`gvpe_ffi_add_body`] 已用
+/// [`default_inertia_diag`] 填入**逐形状精确**的均质实心惯量（球
+/// `2/5·m·r²`、盒 `m/3·(h_j²+h_k²)`）。以下情况才需要显式覆盖：
+/// - **非均质**体（薄板、中空壳、内部有配重）—— 均质模型会算错；
+/// - **视觉形状 ≠ 碰撞形状**（用球代理长条形资产）—— 应按视觉形状取惯量，
+///   否则自旋表现与画面对不上；
+/// - 复用到已有引擎系统的自定义惯量张量。
+///
+/// 惯量算错不会报错，只会让自旋与接触表现失真（极端情形如堆叠失稳），
+/// 所以它是**调优项**而不是正确性开关。
+///
+/// 校验:
+/// - 任一分量为 `NaN` / `Inf` / **负数** → [`FfiError::InvalidArgument`]（码 `8`）。
+///   负惯量会让 `inv_inertia` 变号，把角冲量变成角动量**增益**。
+/// - `0.0` 分量**合法**，含义是该轴转动惯量为零（无限转动惯量，不受角冲量
+///   改变）—— 与 `gvpe_solver` 的静态体约定一致。
+///
+/// static body（`inv_mass == 0`）设惯量无效果但也不报错：它本来就不被积分。
+/// 成功时会把内部的帧循环世界标记为待重建，使下一次
+/// [`gvpe_ffi_step_world`] 用新惯量建世界（重建是 O(n)，不在本入口内发生）。
+///
+/// **参数类型说明**：签名用 `*const f32` 而非 `*const [f32; 3]`，是为了让
+/// cbindgen 生成 `const float *inertia`。后者会生成
+/// `const float (*inertia)[3]`（指向 3 元数组的指针）—— ABI 相同但 C 端
+/// 传 `float*` 会触发类型告警，不值得为此让调用方写 `(const float(*)[3])`
+/// 之类的转换。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_body_set_inertia(
+    handle: *mut GvpeRuntime,
+    body_idx: u32,
+    inertia: *const f32,
+) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() || inertia.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。inertia 的解引用在下方 unsafe 块。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
+        #[cfg(feature = "mock")]
+        if let Some(e) = check_mock_flags(inner) {
+            return Err(e);
+        }
+
+        // SAFETY: 调用方保证 inertia 指向至少 3 个 f32 的有效可读内存,
+        // 生命周期覆盖本次调用(FFI 契约)。
+        let diag = [unsafe { *inertia }, unsafe { *inertia.add(1) }, unsafe {
+            *inertia.add(2)
+        }];
+        // 先校验全部分量再写,避免半写状态。
+        for (i, &value) in diag.iter().enumerate() {
+            if !value.is_finite() || value < 0.0 {
+                return Err(FfiError::InvalidArgument {
+                    field: match i {
+                        0 => "inertia[0]",
+                        1 => "inertia[1]",
+                        _ => "inertia[2]",
+                    },
+                    value,
+                });
+            }
+        }
+        inner.body_mut(body_idx)?.inertia_diag = diag;
+        // 惯量变了 → 内部 World 的对应 body 需要重建,否则求解器仍用旧值。
+        inner.world_dirty = true;
         Ok(())
     });
     match result {

@@ -33,6 +33,10 @@ gvpe-memory = { workspace = true }
 # 注: gvpe-collision / gvpe-dynamics 未列入根 `[workspace.dependencies]`,
 # 这里用 path 直连（与 workspace member 同源）。
 gvpe-collision = { path = "../gvpe-collision" }
+# v0.13: `gvpe_ffi_step_world` 走完整帧循环（宽相 → 窄相 → 约束行 → 求解 →
+# 写回）。本依赖同时收敛了 `30_integration_test_spec_template.md` 依赖矩阵
+# 里「`gvpe-ffi` 仅依赖 `gvpe-runtime`（+ 必要的 `gvpe-core`）」的偏差登记。
+gvpe-runtime = { path = "../gvpe-runtime" }
 bytemuck = { workspace = true }
 thiserror = { workspace = true }
 # 注: tracing 是工作空间 dependency 但本 crate 不直接用(不需要日志),留后续扩展。

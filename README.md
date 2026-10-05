@@ -55,7 +55,7 @@ cargo test -p gvpe-math       # 62 tests
 cargo test -p gvpe-solver     # 34 tests
 cargo test -p gvpe-runtime    # 43 tests,帧循环 + 解析窄相 + 守恒律
 cargo test -p gvpe-constraint # 71 tests,流形/关节 → 约束行 + warm-start
-cargo test -p gvpe-ffi        # 121 tests,C ABI + 布局快照 + 场景构建
+cargo test -p gvpe-ffi        # 142 tests,C ABI + 布局快照 + 场景构建 + 帧循环
 cargo test -p gvpe-collision  # 84 tests,BVH / SAT / 多点接触
 cargo test -p gvpe-island     # 36 tests,union-find + 顺序不变性
 cargo test -p gvpe-mock --features gvpe-ffi/mock   # FFI 错误码矩阵
@@ -128,14 +128,15 @@ finalize(&mut body);                                 // 清零力累加器
 
 注意 `predict` 不清零 `force`、`finalize` 才清零,顺序不能颠倒。
 
-### C 侧:场景可构建、碰撞响应未接入 ⚠️
+### C 侧:场景可构建 + 完整帧循环已接入 ✅
 
 `gvpe-ffi` 自 v0.11 起已能**从 C 端构建场景**(增删 body / 改重力 / 注入速度),
+自 v0.13 起可**从 C 端跑完整帧循环**(宽相 → 窄相 → 约束行 → 求解 → 写回)。
 头文件 `crates/gvpe-ffi/include/gvpe.h` 由 cbindgen **生成并提交**(不用 build.rs),
 由 `tests/scene.rs` 的布局守护测试守门。以下结论逐条对应
 `crates/gvpe-ffi/src/lib.rs` 的实际代码,不是路线图承诺:
 
-**13 个生产 `extern "C"` 入口**(`#[no_mangle]`):
+**15 个生产 `extern "C"` 入口**(`#[no_mangle]`):
 
 | 入口 | C 签名 | 当前实际行为 |
 |---|---|---|
@@ -146,30 +147,44 @@ finalize(&mut body);                                 // 清零力累加器
 | `gvpe_ffi_set_gravity` | `int32_t(GvpeRuntime*, float, float, float)` | 改重力(v0.11 新增) |
 | `gvpe_ffi_body_set_velocity` | `int32_t(GvpeRuntime*, uint32_t, GvpeVelocity)` | 注入线/角速度(v0.11 新增) |
 | `gvpe_ffi_body_get_velocity` | `int32_t(GvpeRuntime*, uint32_t, GvpeVelocity*)` | 读出线/角速度(v0.11 新增) |
-| `gvpe_ffi_step` | `int32_t(GvpeRuntime*, float)` | 半隐式 Euler;0 body 时 no-op |
-| `gvpe_ffi_step_advanced` | `int32_t(GvpeRuntime*, const GvpeStepParams*)` | substeps / flags 参数化步进;0 body 时同样 no-op |
+| `gvpe_ffi_step` | `int32_t(GvpeRuntime*, float)` | 半隐式 Euler;0 body 时 no-op。**无碰撞响应**(见下) |
+| `gvpe_ffi_step_advanced` | `int32_t(GvpeRuntime*, const GvpeStepParams*)` | substeps / flags 参数化步进;同样无碰撞响应 |
 | `gvpe_ffi_body_count` | `int32_t(GvpeRuntime*)` | 读 body storage |
 | `gvpe_ffi_body_get_transform` | `int32_t(GvpeRuntime*, uint32_t, GvpeTransform*)` | 需要合法 body 索引;越界返错误码 |
 | `gvpe_ffi_body_set_transform` | `int32_t(GvpeRuntime*, uint32_t, const GvpeTransform*)` | 同上,teleport 只改位姿 |
 | `gvpe_ffi_collision_query` | `int32_t(GvpeRuntime*, const GvpeQuery*, GvpeCollisionResult*)` | 只读窄相查询,不参与 `step` 推进 |
+| **`gvpe_ffi_step_world`** | `int32_t(GvpeRuntime*, const GvpeWorldStepParams*, GvpeWorldStepStats*)` | **v0.13 新增**:完整帧循环,含碰撞响应 / 摩擦 / 堆叠 / 入睡 |
+| **`gvpe_ffi_body_set_inertia`** | `int32_t(GvpeRuntime*, uint32_t, const float*)` | **v0.13 新增**:覆盖主轴对齐对角惯量(3 个 f32) |
 
 另有 4 个 `gvpe_ffi_mock_*` 注入钩子,由 `mock` feature 门控,生产构建不导出。
 
+**`gvpe_ffi_step` 与 `gvpe_ffi_step_world` 的分工**:两者共用同一份 body 状态存储,
+交替调用合法。`step` / `step_advanced` 走 FFI 层自己的半隐式 Euler 积分
+(`BodyState::integrate`),**不含碰撞响应**,好处是 `dt` 恒定语义、结果可与解析解
+逐分量对拍(`gvpe-ffi/examples/demo.c` 第一段就是这个校验);
+`step_world` 委托给 `gvpe_runtime::World::step`,跑真正的接触求解。
+v0.13 没有改 `step` 的语义 —— 它的解析解契约已被 `gvpe-it` 的 `case_it_06`
+锁定,改语义等于破坏已发布的数值行为。
+
+`step_world` 的两个上限常量(`GVPE_MAX_WORLD_SUBSTEPS = 64` /
+`GVPE_MAX_WORLD_ITERATIONS = 256`)是**接口侧的输入护栏**:子步数与迭代数都线性
+放大单帧求解开销,不设上限则 C 端误传 `UINT32_MAX` 会跑满宿主 CPU。
+`iterations` 不设"自动"值,因为接触刚度是场景相关的(堆叠层数、接触数量、
+求解顺序都影响所需迭代数),由引擎侧按自己的资产调更可控。
+
 **当前 C 端做不到的事**(逐条有依据):
 
-- ❌ **碰撞响应 / 堆叠 / 摩擦** —— `gvpe_ffi_step` 走的仍是 FFI 层自己的半隐式
-  Euler 积分(`BodyState::integrate`),**没有接** `gvpe-solver` / `gvpe-constraint`。
-  碰撞响应现在实现在 `gvpe-runtime`(`World::step`),但 **v0.12 尚未把它接到 C ABI
-  入口上** —— `gvpe-runtime` 目前只有 Rust 侧 API。`gvpe-ffi` 也**不依赖**
-  `gvpe-runtime`(见 `30_integration_test_spec_template.md` 依赖矩阵的偏差记录)。
-- ❌ **产出 `cdylib`** —— `gvpe-ffi` 的 `crate-type` 是
+- ❌ **关节 / 铰链** —— `gvpe-runtime` 的 `KNOWN_GAPS` #1:Joint 路径的
+  `ConstraintRow` 翻译层在 `gvpe-constraint` 里已就绪,但帧循环尚未消费它。
+- ❌ **`cdylib`** —— `gvpe-ffi` 的 `crate-type` 是
   `["staticlib", "rlib"]`,**不含** `cdylib`,所以没有可直接 `dlopen` / Unity
   `DllImport` 的动态库,只有可链接的静态库。
 - ❌ **`Plane` 形状的窄相** —— `gvpe_ffi_collision_query` 对 `Plane` 返
-  `ShapeUnsupported(9)`;窄相不支持非闭合形状。
+  `ShapeUnsupported(9)`;窄相不支持非闭合形状。(`step_world` 不报错,
+  把它映射成零体积球:参与积分不参与碰撞。)
 
-> 一句话:**Rust 侧的核心物理是真实现、可直接调用(v0.12 起含完整帧循环);
-> C 侧可构建场景、ABI 已冻结,但 step 仍是纯积分,碰撞响应只在 Rust 侧可用。**
+> 一句话:**Rust 侧的核心物理是真实现、可直接调用;C 侧自 v0.13 起同样能跑
+> 完整帧循环(碰撞响应 / 摩擦 / 堆叠 / 入睡),且解析解对拍入口 `step` 保持不变。**
 
 
 ---
@@ -201,7 +216,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ## Crates (15 active workspace members)
 
-测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-04,合计 679),
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-05,合计 700),
 非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
@@ -217,7 +232,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 | `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
 | `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
 | `gvpe-runtime` | **v0.12 新增** | 帧循环:宽相→窄相→约束行→求解→写回 | `World::step` / `BodyDesc` / `ShapeSpec` / `StepStats` | 43 |
-| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** | C ABI 表面 | **13** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交) | 121 |
+| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** | C ABI 表面 | **15** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交) | 142 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
 | `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
 | `gvpe-it` | **v0.8** 工具 crate + **v0.10 第 2 阶段** | 跨 crate 集成测试 | `run_it_tests.ps1` | 55 |
@@ -226,8 +241,8 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 > (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
 > 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace **679 tests**(`cargo test --workspace --all-features`
-与 `--no-default-features` 两种 feature 组合均为 679 passed)。
+**测试统计**: workspace **700 tests**(`cargo test --workspace --all-features`
+与 `--no-default-features` 两种 feature 组合均为 700 passed)。
 
 
 ---
@@ -306,17 +321,20 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 | **M3** | FFI v0.9 + mock feature + 错误码矩阵 + 跨 crate IT | ✅ 落地(8/31–9/1) |
 | **M4** | v0.10 集成 `gvpe-dynamics` 真物理推进 + 真 Slab 替代 mock 标志 + constraint/island | ✅ 落地(v0.10 批,509 tests) |
 | **M4.5** | v0.11 FFI 场景构建 + C 头文件 + `gvpe-constraint` + MSRV/发布流程 | ✅ 落地(v0.11 批,636 tests) |
-| **M4.6** | v0.12 `gvpe-runtime` 帧循环(碰撞响应闭环)+ 3 个求解器缺陷修复 | ✅ 落地(679 tests);C ABI 尚未接帧循环 |
+| **M4.6** | v0.12 `gvpe-runtime` 帧循环(碰撞响应闭环)+ 3 个求解器缺陷修复 | ✅ 落地(679 tests) |
+| **M4.7** | v0.13 C ABI 接帧循环(`gvpe_ffi_step_world`)+ 修默认惯量失稳缺陷 | ✅ 落地(700 tests) |
 | **M5** | Graph / Vector / Compiler / 3DGS / AI | ⏸ 接口预留,Post-MVP |
 
 **尚未达到商业产品标准的已知项**(逐条均有依据,见 `docs/v0.10_development_plan.md`):
 
-- C ABI 的 `step` 仍未接 `gvpe-runtime` 帧循环,碰撞响应只在 Rust 侧可用;
 - `MSRV 1.75` / 5 个跨平台 target / `cargo deny check` 三项门禁**从未实测**
   (本机无 1.75 toolchain、无交叉 target、未装 cargo-deny),须以 CI 结果为准;
 - 无 CCD,大 `dt` 下可穿透(护栏只保证不发散,不保证不穿透);
 - `ConvexHull` 参与的接触仍走 GJK + EPA,该路径**实测法向不可靠**;
-- 关节(joint)未接入帧循环;岛级并行未启用;
+- 关节(joint)未接入帧循环(`gvpe-constraint` 的翻译层已就绪,帧循环未消费);
+  岛级并行未启用;
+- 惯量仅对角(`inv_inertia_diag`),无完整惯量张量;
+- 无 `cdylib` 产物(只有 `staticlib` / `rlib`),Unity / Unreal 侧需自行封装;
 - 从未发布过任何版本(仓库无 tag)。
 
 

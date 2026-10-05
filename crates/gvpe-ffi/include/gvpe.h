@@ -17,7 +17,7 @@
  * 成功（无错误）。
  *
  * 注意:`0` 既是成功码,也是 [`FfiError::code`] 的保留值 ——
- * [`FfiError`] 的所有变体都映射到 `1..=9`,不占用 `0`。
+ * [`FfiError`] 的所有变体都映射到 `1..=10`,不占用 `0`。
  */
 #define GVPE_OK 0
 
@@ -67,6 +67,11 @@
 #define GVPE_ERR_SHAPE_UNSUPPORTED 9
 
 /**
+ * 帧循环内部步骤失败（[`FfiError::StepFailed`],错误码 `10`）。
+ */
+#define GVPE_ERR_STEP_FAILED 10
+
+/**
  * [`GvpeStepParams::flags`] 位:子步内应用重力（默认关）。
  *
  * 关时所有 dynamic body 不受重力,只按现有速度积分。
@@ -93,6 +98,25 @@
  * [`gvpe_ffi_collision_query`] 不支持,见 [`FfiError::ShapeUnsupported`]）。
  */
 #define GVPE_SHAPE_PLANE 2
+
+/**
+ * [`gvpe_ffi_step_world`] 的子步数上限。
+ *
+ * 上限的用途是**挡住会拖死宿主线程的输入**：子步数直接线性放大窄相开销，
+ * C 端传 `UINT32_MAX` 会让一次调用跑满 CPU。选 `64` 的依据是它与
+ * `gvpe-it` 场景测试用过的子步档位同量级，足以覆盖厚接触求解的需要；
+ * 这是**接口侧的输入上限**，不是物理侧的推荐值。
+ */
+#define GVPE_MAX_WORLD_SUBSTEPS 64
+
+/**
+ * [`gvpe_ffi_step_world`] 的顺序冲量（SI）迭代次数上限。
+ *
+ * 迭代次数与子步数相乘决定单帧的求解开销，同样需要上限兜底。选 `256`
+ * 的依据是它远高于任何收敛场景的实际需求（v0.12 场景实测在 `16` 次以内
+ * 即收敛到 1e-3），留出余量同时不至于被误传值拖死。
+ */
+#define GVPE_MAX_WORLD_ITERATIONS 256
 
 /**
  * Runtime opaque 句柄（C ABI 端类型 = `GvpeRuntime*`）。
@@ -306,6 +330,114 @@ typedef struct GvpeVelocity {
      */
     float angular[3];
 } GvpeVelocity;
+
+/**
+ * [`gvpe_ffi_step_world`] 的输入参数。
+ *
+ * C 端定义:
+ * ```c
+ * typedef struct {
+ *     float    dt;         // 帧时长(秒);须有限且 >= 0
+ *     uint32_t substeps;   // 子步数,取值 1..=GVPE_MAX_WORLD_SUBSTEPS
+ *     uint32_t iterations; // SI 迭代次数,取值 1..=GVPE_MAX_WORLD_ITERATIONS
+ * } GvpeWorldStepParams;
+ * ```
+ *
+ * 布局:`f32 + u32 + u32` = 12 字节,4 字节对齐,无 padding。
+ *
+ * `iterations` 不设"自动"值:接触刚度是**场景相关**的（堆叠层数、接触
+ * 数量、求解顺序都影响所需迭代数），由引擎侧按自己的资产调，比在库内
+ * 猜一个默认值更可控。取值不足的表现是堆叠偏软 / 抖动（物理现象，不是
+ * 报错），所以这一项没有"错"只有"不够"。
+ */
+typedef struct GvpeWorldStepParams {
+    /**
+     * 帧时长（秒）。`0.0` 是合法的 no-op（不推进物理但仍返回统计）。
+     *
+     * 负值 / `NaN` / `Inf` 一律返 [`FfiError::InvalidArgument`]（码 `8`），
+     * **不**静默纠正 —— 负 dt 的行为是"倒放"，与调用方的意图无法区分。
+     */
+    float dt;
+    /**
+     * 子步数（子步长 `h = dt / substeps`），取值 `1..=`
+     * [`GVPE_MAX_WORLD_SUBSTEPS`]。
+     *
+     * `0` 与超上限都返 [`FfiError::InvalidArgument`]（码 `8`），
+     * 与 [`gvpe_ffi_step_advanced`] 对 `substeps == 0` 的严格校验一致。
+     */
+    uint32_t substeps;
+    /**
+     * 顺序冲量迭代次数，取值 `1..=`
+     * [`GVPE_MAX_WORLD_ITERATIONS`]。
+     *
+     * `0` 与超上限都返 [`FfiError::InvalidArgument`]（码 `8`）。
+     */
+    uint32_t iterations;
+} GvpeWorldStepParams;
+
+/**
+ * [`gvpe_ffi_step_world`] 的输出统计（诊断用，可传 `NULL` 丢弃）。
+ *
+ * C 端定义:
+ * ```c
+ * typedef struct {
+ *     uint32_t substeps;           // 实际执行的子步数
+ *     uint32_t broad_phase_pairs;  // 宽相候选对总数(跨子步累加)
+ *     uint32_t contact_manifolds;  // 窄相接触流形数(跨子步累加)
+ *     uint32_t constraint_rows;    // 约束行总数(跨子步累加)
+ *     uint32_t island_count;       // 末次子步的物理岛数
+ *     uint32_t largest_island;     // 末次子步的最大岛规模(body 数)
+ *     uint32_t guard_rollbacks;    // 发散守卫回滚次数(跨子步累加)
+ *     uint32_t speed_clamps;       // 限速触发次数(跨子步累加)
+ *     uint32_t warm_start_hits;    // warm-start 命中接触点数(末次子步)
+ * } GvpeWorldStepStats;
+ * ```
+ *
+ * 布局:`9 × u32` = 36 字节,4 字节对齐,无 padding。
+ *
+ * 字段语义与 `gvpe_runtime::StepStats` 逐条对应（`"跨子步累加"` / `"末次子步"`
+ * 的区别见该结构体文档）。`guard_rollbacks` / `speed_clamps` 恒为 `0` 的
+ * 含义是**输入没触发护栏**，不是护栏没生效 —— 限速默认关闭（见
+ * [`gvpe_runtime::WorldConfig::max_speed`]），发散守卫默认开启。
+ */
+typedef struct GvpeWorldStepStats {
+    /**
+     * 实际执行的子步数（= 请求的 `substeps`，`dt == 0` 时为 `0`）。
+     */
+    uint32_t substeps;
+    /**
+     * 宽相产出的候选对总数（跨子步累加）。
+     */
+    uint32_t broad_phase_pairs;
+    /**
+     * 窄相产出的接触流形数（跨子步累加）。
+     */
+    uint32_t contact_manifolds;
+    /**
+     * 约束行总数（跨子步累加）。
+     */
+    uint32_t constraint_rows;
+    /**
+     * 末次子步的物理岛数量。
+     */
+    uint32_t island_count;
+    /**
+     * 末次子步的最大岛规模（body 数）。
+     */
+    uint32_t largest_island;
+    /**
+     * 发散守卫回滚的 body 次数（跨子步累加）。
+     */
+    uint32_t guard_rollbacks;
+    /**
+     * 限速触发的 body 次数（跨子步累加）。限速默认关闭，故通常为 `0`。
+     */
+    uint32_t speed_clamps;
+    /**
+     * warm-start 命中缓存的接触点数（末次子步）。
+     */
+    uint32_t warm_start_hits;
+} GvpeWorldStepStats;
 
 #ifdef __cplusplus
 extern "C" {
@@ -608,6 +740,85 @@ int32_t gvpe_ffi_body_set_velocity(struct GvpeRuntime *handle,
 int32_t gvpe_ffi_body_get_velocity(struct GvpeRuntime *handle,
                                    uint32_t body_idx,
                                    struct GvpeVelocity *out_velocity);
+
+/**
+ * 走完整帧循环推进一帧（宽相 → 窄相 → 约束行 → 求解 → 写回）。
+ *
+ * C 端签名:
+ * ```c
+ * int32_t gvpe_ffi_step_world(
+ *     GvpeRuntime*         handle,
+ *     const GvpeWorldStepParams* params,  // 必填
+ *     GvpeWorldStepStats*  out_stats      // 可为 NULL
+ * );
+ * ```
+ *
+ * 与 [`gvpe_ffi_step`] 的关系:两者共用同一份 body 状态存储
+ * （[`RuntimeInner::bodies`]），交替调用是允许的 —— 状态不存在"哪种步进
+ * 方式"的分叉。差别在物理行为:[`gvpe_ffi_step`] 只做无碰撞响应的重力 /
+ * 阻尼积分（`dt` 恒定语义、闭式可对拍），本入口额外跑碰撞检测与接触
+ * 求解，因此**会**改写 body 的位置、速度与睡眠状态。
+ *
+ * body 集合在调用之间变化（[`gvpe_ffi_add_body`] / [`gvpe_ffi_remove_body`]）
+ * 时，内部的 [`gvpe_runtime::World`] 会在下一次调用时重建（O(n) 重建，
+ * 非每帧）。此后每帧的状态同步是 O(n) 双向镜像。
+ *
+ * **重力**取自 [`gvpe_ffi_set_gravity`] 写入的 descriptor 值，本入口不
+ * 单独接受重力参数 —— 避免两处真值。
+ *
+ * 错误码:
+ * - `1` (`NullHandle`): `handle` 或 `params` 为 null。
+ * - `4` (`BodyOutOfBounds`): 内部索引越界（正常路径不可达，见
+ *   [`RuntimeInner::step_world`] 的不变式）。
+ * - `8` (`InvalidArgument`): `dt` 为 `NaN` / `Inf` / 负值，或 `substeps`
+ *   为 `0` / 超过 [`GVPE_MAX_WORLD_SUBSTEPS`]。**校验先于任何状态写入**。
+ * - `10` (`StepFailed`): 帧循环内部步骤失败（求解器层）。
+ * - `6` (`Panic`): 内部 panic（已被 `catch_unwind` 捕获）。
+ */
+int32_t gvpe_ffi_step_world(struct GvpeRuntime *handle,
+                            const struct GvpeWorldStepParams *params,
+                            struct GvpeWorldStepStats *out_stats);
+
+/**
+ * 覆盖单个 body 的主轴对齐对角惯量 `[Ixx, Iyy, Izz]`（kg·m²）。
+ *
+ * C 端签名:
+ * ```c
+ * int32_t gvpe_ffi_body_set_inertia(
+ *     GvpeRuntime* handle, uint32_t body_idx, const float* inertia /* 3 个 f32 */
+ * );
+ * ```
+ *
+ * **什么时候需要调**：[`gvpe_ffi_add_body`] 已用
+ * [`default_inertia_diag`] 填入**逐形状精确**的均质实心惯量（球
+ * `2/5·m·r²`、盒 `m/3·(h_j²+h_k²)`）。以下情况才需要显式覆盖：
+ * - **非均质**体（薄板、中空壳、内部有配重）—— 均质模型会算错；
+ * - **视觉形状 ≠ 碰撞形状**（用球代理长条形资产）—— 应按视觉形状取惯量，
+ *   否则自旋表现与画面对不上；
+ * - 复用到已有引擎系统的自定义惯量张量。
+ *
+ * 惯量算错不会报错，只会让自旋与接触表现失真（极端情形如堆叠失稳），
+ * 所以它是**调优项**而不是正确性开关。
+ *
+ * 校验:
+ * - 任一分量为 `NaN` / `Inf` / **负数** → [`FfiError::InvalidArgument`]（码 `8`）。
+ *   负惯量会让 `inv_inertia` 变号，把角冲量变成角动量**增益**。
+ * - `0.0` 分量**合法**，含义是该轴转动惯量为零（无限转动惯量，不受角冲量
+ *   改变）—— 与 `gvpe_solver` 的静态体约定一致。
+ *
+ * static body（`inv_mass == 0`）设惯量无效果但也不报错：它本来就不被积分。
+ * 成功时会把内部的帧循环世界标记为待重建，使下一次
+ * [`gvpe_ffi_step_world`] 用新惯量建世界（重建是 O(n)，不在本入口内发生）。
+ *
+ * **参数类型说明**：签名用 `*const f32` 而非 `*const [f32; 3]`，是为了让
+ * cbindgen 生成 `const float *inertia`。后者会生成
+ * `const float (*inertia)[3]`（指向 3 元数组的指针）—— ABI 相同但 C 端
+ * 传 `float*` 会触发类型告警，不值得为此让调用方写 `(const float(*)[3])`
+ * 之类的转换。
+ */
+int32_t gvpe_ffi_body_set_inertia(struct GvpeRuntime *handle,
+                                  uint32_t body_idx,
+                                  const float *inertia);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -79,6 +79,33 @@
   **逐位**守恒、碰撞**不增**动能、堆叠收敛到解析高度、入睡后**逐位零**
   抖动、两次独立构造的世界逐位一致等守恒律断言。
 
+**C ABI 接入帧循环(`gvpe-ffi`,v0.13)**
+
+- C ABI 从 13 扩到 **15 个 `extern "C"` 入口**,新增
+  `gvpe_ffi_step_world`(完整帧循环,含碰撞响应 / 摩擦 / 堆叠 / 入睡)与
+  `gvpe_ffi_body_set_inertia`(覆盖主轴对齐对角惯量)。
+- 新增 POD `GvpeWorldStepParams`(`f32 + u32 + u32` = 12 B)与
+  `GvpeWorldStepStats`(`9 × u32` = 36 B,9 个统计字段对应
+  `gvpe_runtime::StepStats`)。
+- 新增上限常量 `GVPE_MAX_WORLD_SUBSTEPS = 64` /
+  `GVPE_MAX_WORLD_ITERATIONS = 256`:子步数与迭代数都线性放大单帧求解开销,
+  不设上限则 C 端误传 `UINT32_MAX` 会跑满宿主 CPU。
+- 新增错误码 `GVPE_ERR_STEP_FAILED = 10`(帧循环内部步骤失败);
+  `RuntimeError` 的 5 个变体收敛到 4 个码(复用 `4` / `8` / `9` + 新增 `10`),
+  既有 `1..=9` 不重编号。
+- `gvpe-ffi` 新增 `gvpe-runtime` 依赖,收敛了
+  `30_integration_test_spec_template.md` 依赖矩阵里登记的偏差。
+- `set_inertia` 的惯量参数刻意用 `*const f32` 而非 `*const [f32; 3]`,
+  让 cbindgen 生成 `const float *` 而不是 C 端传 `float*` 会告警的
+  `const float (*)[3]`。
+- 新增 `crates/gvpe-ffi/tests/step_world.rs`(21 项,走公开 API):
+  ABI 布局快照 / 参数校验 / 落地静置 / 4 盒堆叠收敛 / 零重力 /
+  `dt = 0` no-op / 确定性 / 增删 body 后的世界重建 / 惯量。
+  断言容差全部来自实测探针(球落地 `0.49914837`、4 盒
+  `[0.49973, 1.49944, 2.49944, 3.49941]`)。
+- `examples/demo.c` 新增 `demo_step_world()` 段:落地静置高度 + 入睡零速 +
+  子步越界被拒的实测演示。
+
 **场景构建能力(`gvpe-ffi`,v0.11)**
 
 - C ABI 从 8 扩到 **13 个 `extern "C"` 入口**,新增
@@ -114,6 +141,20 @@
 - `docs/06_process/39_release_checklist.md` 从空模板改为可执行清单。
 
 ### Fixed
+
+**默认惯量导致堆叠失稳(`gvpe-ffi`,v0.13)**
+
+- `add_body` 写入的对角惯量原取「同包围球的实心球」近似
+  `I = 2/5·m·r²`(`GvpeBodyDesc` 是已冻结 POD、不能加惯量字段,故用启发式)。
+  v0.13 探针从 C ABI 走 4 盒堆叠实测:该默认下收敛到
+  `[0.500, 33.211, 43.717, 48.153]` —— 堆叠炸飞;改为逐形状精确值后收敛到
+  `[0.500, 1.499, 2.499, 3.499]`。机理:角冲量按 `1/I` 缩放,`I` 偏大 →
+  角响应偏弱 → 立方体在角接触处无法靠转动吸收切向冲量,线性部分独自承担
+  全部修正,误差在堆叠中逐层放大。**惯量偏大在多接触场景里不是保守的保守,
+  是失稳源。** 改为球 `2/5·m·r²`、盒 `m/3·(h_j²+h_k²)`、平面全 0,
+  与 `gvpe_runtime::BodyDesc::cube` / `::sphere` 给出的惯量逐位一致。
+  回归锁见 `tests/step_world.rs` 的
+  `default_inertia_equals_explicit_solid_cube_inertia_bitwise`。
 
 **求解器 / 帧循环(v0.12,均为本轮之前就存在、因「step 从未接碰撞响应」而从未暴露)**
 
@@ -171,15 +212,17 @@
 
 ### Known limitations(发布前必读)
 
-- **C ABI 的 `step` 未接碰撞响应**。场景构建在 v0.11 已可用
-  (`add_body` / `remove_body` / `set_gravity` / `*_velocity`),
-  但 `gvpe_ffi_step` 走的仍是 FFI 层自己的半隐式 Euler 积分 —— 完整帧循环
-  在 `gvpe-runtime`(`World::step`),**v0.12 尚未把它接到 C ABI 入口上**,
-  且 `gvpe-ffi` 也**不依赖** `gvpe-runtime`(依赖矩阵偏差已登记在
-  `30_integration_test_spec_template.md`)。结果:球体从 C 端放出去会穿过
-  地面,碰撞响应只在 Rust 侧可用。
+- **C ABI 步进分两个入口**。`gvpe_ffi_step` / `gvpe_ffi_step_advanced` 走的
+  仍是 FFI 层自己的半隐式 Euler 积分(**无**碰撞响应);完整帧循环在
+  `gvpe_ffi_step_world`(v0.13 新增,委托 `gvpe_runtime::World::step`)。
+  两者共用同一份 body 状态存储,交替调用合法,但**不建议混用**:帧循环的
+  接触求解会改写解析积分的输入状态。`step` 的解析解契约已被
+  `gvpe-it` 的 `case_it_06` 锁定,故 v0.13 选新增入口而非改它的语义。
 - **不产出 `cdylib`**。`gvpe-ffi` 的 `crate-type` 是
   `["staticlib", "rlib"]`,没有动态库,无法 `dlopen` / Unity `DllImport`。
+- **惯量仅对角**。`inv_inertia_diag` 是 3 分量对角量,无完整惯量张量;
+  非均质体 / 视觉形状与碰撞代理不一致时需由调用方用
+  `gvpe_ffi_body_set_inertia` 自行覆盖。
 - **`ConvexHull` 参与的接触法向不可靠**。`gvpe_collision::narrow_phase_manifold`
   只对 Box × Box 走多点裁剪,其余走 GJK + EPA;实测该路径对球体类组合产出
   错误法向。`gvpe-runtime` 已在帧循环侧补了球-球 / 球-盒的闭式解,
