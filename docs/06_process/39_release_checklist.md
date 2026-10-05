@@ -11,6 +11,7 @@
 > |---|---|---|---|
 > | v0.1 | — | — | 初版:空模板,条目仅有描述无可执行命令 |
 > | v0.2 | 2026-10-03 | 架构师(Mavis 接手 agent per DEC-008) | 改为可执行清单(每条补命令 + 判定标准);修正 §2.1 与 `gvpe-ffi` manifest 矛盾的 `cdylib` 条目(实际 `crate-type` 为 `["staticlib","rlib"]`);新增 §0.1 发布阻塞项快照(基于 `BUILD_VERIFICATION.md` 实测);新增"证据等级"标注约定 |
+> | v0.3 | 2026-10-06 | 架构师(Mavis 接手 agent per DEC-008) | §1.3 MSRV 验证由 `1.75.0` 校准为 `1.98.1`(命令 + CI 步骤名同步);三条 `check` 由"不加"改为"必须加 `--all-targets`"(原阻塞 `proptest 1.11.0` msrv 1.85 已低于新 MSRV);§0.1 第 4 项标记为已解决。§1.4 跨平台 5 target 与 §1.5 `cargo deny check` **仍未实测**,本版不动 |
 
 ## 0. Release 元数据
 
@@ -34,7 +35,7 @@
 | 1 | ⛔ 仓库无 git tag,无可 checkout 的发布点 | `git tag -l` 输出为空 | 未解决 |
 | 2 | ⛔ C 端无法构建场景:`runtime_create` 固定 `RuntimeDescriptor::empty()` → 恒 0 body;无 `add_body` / `set_gravity` | `crates/gvpe-ffi/src/lib.rs:471-476` | 未解决 |
 | 3 | ⛔ 不产出 `cdylib`(`crate-type` 仅 `staticlib` / `rlib`),无法 `dlopen` / Unity `DllImport` | `crates/gvpe-ffi/Cargo.toml` | 未解决 |
-| 4 | ⚠️ MSRV 门禁不覆盖 `tests/` / `#[cfg(test)]`;加 `--all-targets` 会因 `proptest 1.11.0`(msrv 1.85)恒为红 | `BUILD_VERIFICATION.md` §2.11.3 | 未解决 |
+| 4 | ~~MSRV 门禁不覆盖 `tests/` / `#[cfg(test)]`~~ **已解决(2026-10-06)**:MSRV 由 `1.75` 抬到 `1.98.1` 后,原阻塞原因 `proptest 1.11.0`(msrv 1.85)不再高于 MSRV,CI 的 MSRV job 三条 `check` 已加 `--all-targets` | `BUILD_VERIFICATION.md` §2.11.3(问题来源) / 本清单 §1.3(解决状态) | 已解决 |
 | 5 | ⚠️ 无 `Cargo.lock`,MSRV / `cargo-deny` 门禁每次重新解析依赖,结果随上游漂移 | `.gitignore:11` | 未解决 |
 | 6 | ⚠️ `cargo deny check` **从未本地执行过** | 本机未装 cargo-deny | 未解决 |
 | 7 | ⚠️ 跨平台 5 个 target **从未本地编译过**(本机只有 host std) | `BUILD_VERIFICATION.md` §2.12 | 未解决 |
@@ -84,17 +85,28 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 
 ### 1.3 MSRV 验证
 
+MSRV = `1.98.1`（`Cargo.toml` 的 `package.rust-version`）;仓库 `rust-toolchain.toml` 的
+channel 已由 `stable` 钉死为 `1.98.1`,三者一致(声明 = 实际构建 = CI 门禁验证)。
+
 ```bash
-# 本地(需已安装 1.75.0)
-rustup toolchain install 1.75.0
-cargo +1.75.0 check --workspace --all-features
-cargo +1.75.0 check --workspace
-cargo +1.75.0 check --workspace --no-default-features
+# 本地(需已安装 1.98.1)
+rustup toolchain install 1.98.1
+cargo +1.98.1 check --workspace --all-features --all-targets
+cargo +1.98.1 check --workspace --all-targets
+cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
 - [ ] 上述 3 条通过
-- [ ] **不要**给这些命令加 `--all-targets`(见 §0.1 第 4 项的实测原因)
-- [ ] 记录:CI `pr-checks` 的 `MSRV build check (rustc 1.75.0)` 步骤为绿
+- [ ] **必须**带 `--all-targets`:`cargo check` 默认不编译 `#[cfg(test)]` / `tests/` / `benches`,
+      不加这三个目标不在 MSRV 门禁覆盖内。§0.1 第 4 项的旧约束(加 `--all-targets` 会因
+      `proptest 1.11.0` 的 `rust-version = 1.85` > 旧 MSRV `1.75` 而恒红)**已于 2026-10-06 解除**
+      (`1.85` < `1.98.1`),故本清单由"不要加"改为"必须加"。
+- [ ] 记录:`rustc --version` 输出为 `rustc 1.98.1 (48a229cea 2026-09-01)`
+- [ ] 记录:CI `pr-checks` 的 `MSRV build check (rustc 1.98.1, 含测试与基准目标)` 步骤为绿
+
+> 迁移批次(2026-10-06)实测记录 `[实测]`:`cargo check --workspace --all-features --all-targets`
+> 在 `rustc 1.98.1` 上 exit 0;默认 feature 组合与 `--no-default-features` 组合迁移批次
+> **未单独实跑**,发版时仍须三条全跑并各自标注证据等级。
 
 ### 1.4 跨平台验证
 

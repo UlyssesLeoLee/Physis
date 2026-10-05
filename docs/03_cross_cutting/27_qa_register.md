@@ -10,7 +10,7 @@
 |---|---|
 | 文档编号 | GVPE-DOC-27 |
 | 文档类型 | 基本設計書 |
-| 版本 | v0.1 |
+| 版本 | v0.2 |
 | 状态 | Draft |
 | 适用阶段 | MVP / 实施启动前冻结 |
 | 关联系统 | GVPE / 实施前风险登记 |
@@ -24,6 +24,7 @@
 | 版本 | 日期 | 修改者 | 修改内容 |
 |---|---|---|---|
 | v0.1 | 2026-08-19 | — | 初稿：基于 `GVPE-DOC-00` ~ `GVPE-DOC-26` v0.2 全套设计，登记 8 大类共 60+ 条实施前顾虑与疑问。 |
+| v0.2 | 2026-10-06 | Ulysses / 审批: 架构师(Mavis 接手 agent per DEC-008) | MSRV 由 `1.75` 校准为 `1.98.1`:QA-T-01 前提取值更新为 `1.98.1`(顾虑原文保留)、QA-T-06 状态转「已缓解」、QA-T-13 结论转「钉死」,三者原文与理由均保留;新增 §14 修订记录(逐条判断原理由存废 + §14.4 验证状态表,明确跨平台 5 target 与 `cargo deny check` **仍未实测**);§13 DEC-001 汇总行加注指向 §14。 |
 
 ## 2. 文档目的
 
@@ -180,19 +181,19 @@
 
 | 编号 | 严重度 | 类别 | 描述 | 影响范围 | 缓解 / 验证方式 | 状态 | 责任人 | 关联节 |
 |---|---|---|---|---|---|---|---|---|
-| QA-T-01 | Blocker | T | **`portable SIMD` 仍未稳定**（`D-26 §18.5.1`）：2026 年仍属 nightly。若 MSRV 1.75 不能用 `core::simd` / `std::simd`，则 SIMD 必须**全部走 vendor intrinsics**，跨平台覆盖（x86_64 SSE/AVX2/AVX-512 + aarch64 NEON + 未来 RISC-V V）工作量翻倍。 | 性能 / 工程量 | spike：实测 `core::simd` 在目标 MSRV 的可用性；不达预期则全 vendor intrinsics。 | Open | 性能负责人 | `D-26 §18.5.1` |
+| QA-T-01 | Blocker | T | **`portable SIMD` 仍未稳定**（`D-26 §18.5.1`）：2026 年仍属 nightly。若 MSRV 1.98.1（2026-10-06 修订，原登记为 1.75）不能用 `core::simd` / `std::simd`，则 SIMD 必须**全部走 vendor intrinsics**，跨平台覆盖（x86_64 SSE/AVX2/AVX-512 + aarch64 NEON + 未来 RISC-V V）工作量翻倍。 | 性能 / 工程量 | spike：实测 `core::simd` 在目标 MSRV 的可用性；不达预期则全 vendor intrinsics。 | Open | 性能负责人 | `D-26 §18.5.1` |
 | QA-T-02 | Blocker | T | **跨平台 SIMD 行为差异**（`D-26 §18.5.4`）：NaN 处理、denormal flush、rounding mode 在不同平台可能差 1 ULP。**测试**需要覆盖：x86_64 Linux/MSVC、aarch64 macOS/Linux。 | 一致性 | CI 矩阵 + 对照 unit test。 | Open | 性能负责人 | `D-26 §18.5.4`, `R-PERF-002` |
 | QA-T-03 | High | T | **`cbindgen` 与 Rust 新版本兼容**（`D-26 §18.7.1`）：Rust 2024 edition 引入新语法（如 `let-else`、`gen blocks`）时，`cbindgen` 是否能正确生成 C 头？锁定 `cbindgen` 版本号是必要的。 | CI / 工具链 | CI 锁定 `cbindgen` 版本；每次升级前 spike。 | Open | 构建维护者 | `D-26 §18.7.1` |
 | QA-T-04 | High | T | **`cargo tree` 在 monorepo 演化中的可靠性**：当 crate 数量增加、feature 组合增多，`cargo tree` 的输出可能变得很复杂；其作为 `AC-02` 验证工具的**可读性**需要持续评估。 | CI / 可读性 | 写一个 `xtask` 把 `cargo tree` 输出 diff 化，CI 中对 PR 跑增量 diff。 | Open | 构建维护者 | `AC-02` |
 | QA-T-05 | High | T | **CI 矩阵的运行时间**（`D-26 §18.12.1`）：5 OS × arch × {fmt, clippy, test--all-features, test--no-default-features, test simd-only, test--no-default-features, bench, tree, deny, miri}，单次 PR 跑全量可能 30-60 min。需要分层：PR 跑核心集、main 分支跑全量。 | CI 反馈速度 | 写 `pr-checks.yml` 与 `full-ci.yml` 两份 workflow。 | Open | 构建维护者 | `D-26 §18.12.1` |
-| QA-T-06 | High | T | **MSRV 升级路径**（`D-26 §18.2.3`）：游戏引擎集成方（Unity / Unreal）通常滞后 Rust 版本。MSRV 升级若激进，会拒绝一部分集成方。建议**首次发版** MSRV 尽量保守。 | 集成方可达性 | 决策 MVP 首发 MSRV（候选 1.74 / 1.75 / 1.76）。 | Open | 架构师 | `D-26 §18.2.3` |
+| QA-T-06 | High | T | **MSRV 升级路径**（`D-26 §18.2.3`）：游戏引擎集成方（Unity / Unreal）通常滞后 Rust 版本。MSRV 升级若激进，会拒绝一部分集成方。建议**首次发版** MSRV 尽量保守。 | 集成方可达性 | 决策 MVP 首发 MSRV（候选 1.74 / 1.75 / 1.76）。 | Open → 已缓解（2026-10-06 修订，见 §14） | 架构师 | `D-26 §18.2.3` |
 | QA-T-07 | High | T | **`cargo deny` ban list 维护负担**（`D-26 §18.13`）：ban list 列出**显式拒绝**的库；新增依赖每次都要对照。需要 CI 强制 + 维护者纪律。 | 过程纪律 | CI 跑 `cargo deny check bans`；PR template 强制填"已对照 ban list"。 | Open | 构建维护者 | `D-26 §18.13` |
 | QA-T-08 | High | T | **RUSTSEC 公告处理**：依赖库可能爆出 CVE；`cargo audit` / `cargo deny` 检查 advisories。需要订阅 RUSTSEC 邮件列表 + 季度评估。 | 安全 | 订阅 + 季度评估。 | Open | 安全负责人 | (新项, 引入) |
 | QA-T-09 | Medium | T | **`proptest` 缩小的实用性**（`D-26 §18.10.1`）：物理仿真的不变量是"无穿透 / 能量守恒"——proptest 能否自动缩到"穿透极小但非零"的状态？经验上 proptest 对连续状态空间效果差。 | 测试效果 | spike：写一个 proptest 跑 penetration depth 边界。 | Open | QA 负责人 | `D-26 §18.10.1` |
 | QA-T-10 | Medium | T | **`miri` 性能开销**（`D-26 §18.11.1`）：miri 解释执行，单测 miri 跑可能慢 10-100x。CI 全量跑不现实。 | CI 时间 | 仅核心 unsafe crate 跑；按需触发。 | Open | 构建维护者 | `D-26 §18.11.1` |
 | QA-T-11 | Medium | T | **`criterion` 自身噪声**（`D-26 §18.10.1`）：单次 5% 噪声，趋势检测需要 5+ 次重复。CI 上 5 次重复可能不可接受。 | CI 时间 | 决策：CI 仅跑 smoke bench，完整 bench 留 nightly / 手动。 | Open | 性能负责人 | `D-26 §18.10.1` |
 | QA-T-12 | Medium | T | **`bytemuck` 的 `Pod` 派生安全**：`Pod` 派生要求类型布局确定；任何 `#[repr(C)]` 结构体加了 `f32` / 指针混用时，bytemuck 会要求手工 `unsafe impl`。需要谨慎逐个标注。 | 正确性 | code review 重点；unsafe 集中模块。 | Open | `gvpe-core` 负责人 | `D-26 §18.5.4` |
-| QA-T-13 | Medium | T | **`rust-toolchain.toml` 锁定 vs 灵活性**（`D-26 §18.2.1`）：锁定 stable channel 但 patch 版本让 rustup 自动取，可能引入编译器回归。 | 一致性 | 锁定 stable + 具体 patch 版本号（如 `1.75.0`）。 | Open | 构建维护者 | `D-26 §18.2.1` |
+| QA-T-13 | Medium | T | **`rust-toolchain.toml` 锁定 vs 灵活性**（`D-26 §18.2.1`）：锁定 stable channel 但 patch 版本让 rustup 自动取，可能引入编译器回归。 | 一致性 | 锁定 stable + 具体 patch 版本号（如 `1.75.0`；2026-10-06 实际取 `1.98.1`，并进一步把 `rust-toolchain.toml` 的 channel 由 `stable` 钉死为 `1.98.1`，见 §14）。 | Open → 已关闭（2026-10-06 修订，结论改为「钉死」，见 §14） | 构建维护者 | `D-26 §18.2.1` |
 | QA-T-14 | Low | T | **未来 Rust Edition 2024 升级窗口**（`D-26 §18.2.1`）：当 2024 edition 在目标 MSRV 上稳定且生态适配时再切换。**不应**作为 MVP gate。 | 未来 | 列入 Phase 2 评估。 | Deferred | 架构师 | `D-26 §18.2.1` |
 | QA-T-15 | Low | T | **`mdbook` 评估**（`D-26 §6`）：本轮以纯 Markdown 为主；若文档膨胀到需要搜索 / 目录 / 主题切换，再评估 mdbook。 | 工程量 | 评估窗口：文档数 > 30 时再决定。 | Deferred | 文档维护者 | `D-26 §6` |
 
@@ -329,4 +330,48 @@
 | QA-T-06 | DEC-001 | Open → Closed（缓解） | MSRV 锁定 1.75.0 |
 | QA-T-13 | DEC-001 | Open → Closed（缓解） | `rust-toolchain.toml` 锁 patch 版本 |
 
+> 注：上表两条记的是 **2026-08-20 v0.5 决策当时**的关闭方式，原文保留。2026-10-06 MSRV
+> 迁移到 `1.98.1` 后两者均再次修订（MSRV 取值改为 `1.98.1`；QA-T-13 结论由「锁定 stable +
+> patch」收紧为「**钉死 `1.98.1`**」），逐条判断见 §14 与 `GVPE-DOC-28` §16.2 DEC-001
+> 「修订记录 DEC-001-R1」。
+
 > 注：**已缓解 ≠ 实施期可忽略**。上表条目在实施期 PR review 时仍需逐项检查（特别是 QA-F-02 FFI panic 安全、QA-D-01 cargo tree 阻断、QA-T-13 toolchain 锁）。
+
+## 14. 附录：2026-10-06 MSRV 迁移（1.75 → 1.98.1）的登记项修订记录
+
+> 本节按 `28_workflow.md` §9.1「既有行不修改、不删除、不重排」的要求，**追加**修订记录。
+> §9.3 表格中 QA-T-01 / QA-T-06 / QA-T-13 的**原始描述、原始缓解措施与原始理由原文保留**，
+> 本节只记录改了什么、以及原理由是否仍成立。触发原因统一为：新指令——Rust 工具链迁移到
+> `1.98.1`；原 MSRV 声明 `1.75` 从未被实测（本机从未安装该 toolchain），声明无任何一次成功
+> 编译作证。迁移后**声明（`Cargo.toml` `package.rust-version`）= 实际构建 = CI 门禁验证 =
+> `1.98.1`**。
+
+### 14.1 QA-T-01（`portable SIMD` 的 MSRV 约束）
+
+- **改动**：§9.3 描述单元内 MSRV 取值由 `1.75` 更新为 `1.98.1`，并括注「原登记为 1.75」。顾虑本身（`core::simd` / `std::simd` 未稳定 → SIMD 全走 vendor intrinsics）原文保留。
+- **原理由是否仍成立**：**仍成立**。MSRV 抬高不改变 `core::simd` 的稳定性状态，结论（全 vendor intrinsics，与 `D-26 §18.5.1` 一致）不变；只有「目标 MSRV」这一前提取值变了。
+- **状态**：仍为 Open（`core::simd` 是否在目标 MSRV 可用，仍需按缓解列的 spike 实测）。
+
+### 14.2 QA-T-06（MSRV 升级路径 / 首发 MSRV 选型）
+
+- **改动**：状态列由 `Open` 改为 `Open → 已缓解（2026-10-06 修订）`。描述与缓解列原文保留（含当时的候选 1.74 / 1.75 / 1.76，那是 2026-08-19 登记时的候选集，不再是当前取值）。
+- **原理由是否仍成立**：**不再成立，被显式放弃**。原理由是「集成方通常滞后 Rust 版本，首次发版 MSRV 尽量保守」，即倾向选更老的编译器；现取 `1.98.1`（比三个候选都新）。放弃依据：仓库 `publish = false`、从未发过任何版本（`git tag -l` 为空）、无外部消费者，不存在需要迁就旧编译器的下游。若将来出现此类消费者，需走 `28_workflow.md` §16.3 变更流程回退。
+- **连带**：MSRV 由 `1.75` 抬到 `1.98.1` 后，dev-dep `proptest 1.11.0` 声明的 `rust-version = 1.85` 不再高于 MSRV，原先卡住 MSRV 门禁 `--all-targets` 的阻塞消失，故 CI 的 MSRV job 三条 `check` 均已加 `--all-targets`，`#[cfg(test)]` / `tests/` / `benches` 首次进入门禁覆盖内。
+
+### 14.3 QA-T-13（`rust-toolchain.toml` 浮动 vs 钉死）
+
+- **改动**：状态列由 `Open` 改为 `Open → 已关闭（结论改为「钉死」）`；缓解列原文保留并括注实际取值 `1.98.1`。
+- **新结论**：**钉死**。仓库 `rust-toolchain.toml` 的 channel 由 `stable`（浮动）改为 `1.98.1`，CI 各 job 的 toolchain 安装由 `dtolnay/rust-toolchain@stable` 改为 `dtolnay/rust-toolchain@master` + `toolchain: 1.98.1`（MSRV job 不再单独装第二个 toolchain）。
+- **为什么钉死（原登记理由的扩展）**：原理由是「patch 版本让 rustup 自动取，可能引入编译器回归」——这在原 MSRV 时代只是预防编译器回归。抬高到 `1.98.1` 后多了一条更强的、来自本项目自身的约束：**本仓有大量逐位比较断言**（动量**逐位**守恒、入睡后速度**逐位**零、两次独立构造的世界**逐位**一致），依赖 `f32` 末位行为，而 `f32` 中间精度、`mul_add` 是否融合、`const` 求值时机都会随编译器版本变化。浮动 channel 会让这批断言在一次与代码无关的工具链更新后集体变红，而红的原因不在代码——那种红会训练团队忽略红灯。钉死后，「工具链变了」必须由一次显式的、有记录的升级动作触发。
+- **代价**：工具链升级不再「自动」，需要显式 PR（改 `rust-toolchain.toml` + `Cargo.toml` `package.rust-version` + `clippy.toml` `msrv` + CI），并重跑 §14.4 的门禁。
+- **附带的 lint 面变化**：`clippy.toml` 的 `msrv` 由 `1.75` 抬到 `1.98.1` 后，clippy 的 `missing_const_for_fn` 会对「在该 MSRV 下能 const 化」的函数新暴露 7 处（`gvpe-math` 的 `Aabb::expand_to_include` / `Aabb::merged` / `Vec3::min` / `Vec3::max` / `Vec3::abs` / `Vec3::min_component` / `Vec3::max_component`），已改为 `const fn`。
+
+### 14.4 本批的验证状态（勿当作已全面验证）
+
+| 项 | 状态 | 依据 |
+|---|---|---|
+| `cargo check --workspace --all-features --all-targets`（`1.98.1`） | **已实测 exit 0** | `rustc 1.98.1 (48a229cea 2026-09-01)` |
+| 上述命令的默认 feature 组合 / `--no-default-features` 组合 | **未单独实测** | 本批只跑了 `--all-features` 一条；CI MSRV job 的三条需各自为准 |
+| 跨平台 5 个 target（x86_64/aarch64 linux、x86_64/aarch64 darwin、x86_64-pc-windows-msvc） | **未实测** | 本机只有 host std，target 未安装 |
+| `cargo deny check` | **未实测** | 本机未安装 cargo-deny |
+| 本机 rustup `default_toolchain` | 仍为 `1.98`（**本批不动**） | 机器级设置，改动会影响本机其他项目；仓库侧声明与工具链文件已钉死 `1.98.1` |
