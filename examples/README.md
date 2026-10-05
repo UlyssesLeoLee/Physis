@@ -17,7 +17,7 @@ examples/
 ## 怎么跑
 
 ```bash
-# 前置:Rust >= 1.75(仓库根 rust-toolchain.toml 会自动选 stable)
+# 前置:Rust 1.98.1(仓库根 rust-toolchain.toml 已钉死 channel = "1.98.1",会自动选中)
 
 cargo run --manifest-path examples/rust/Cargo.toml --bin free_fall
 cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
