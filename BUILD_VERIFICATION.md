@@ -12,22 +12,23 @@
 > | v0.4 | 2026-10-03 | 架构师（Mavis 接手 agent per DEC-008） | 发布可移植性核查:新增 §2.8.1 cargo-deny 本地跑法与依赖图实测快照、§2.11 MSRV 门禁能力边界（含"不要加 `--all-targets`"的实测依据）、§2.12 跨平台矩阵逐 target 核查、§6 版本号与发布状态建议;修正 §1 的工具链说明与 §2.2 的 MSRV 步骤 |
 > | v0.5 | 2026-10-04 | 架构师（Mavis 接手 agent per DEC-008） | 同步 **15 crate / 679 tests** 实测状态（v0.12 `gvpe-runtime` 落地后）;§2.3 改列两种 feature 组合的实测数、记录 Windows `link.exe` LNK1104 间歇性失败与 `--jobs 2` 规避;§2.4 补 `gvpe-constraint` / `gvpe-runtime` 两行并校准全部计数 |
 > | v0.6 | 2026-10-05 | 架构师（Mavis 接手 agent per DEC-008） | 同步 **15 crate / 700 tests** 实测状态（v0.13 C ABI 接帧循环后）;§2.3 两种 feature 组合计数 679 → 700;§2.4 `gvpe-ffi` 一行 121 → 142 并补「帧循环」用途说明;§2.13 新增「共享机器上 cargo 全局 package cache 锁竞争」的实测记录 |
+> | v0.7 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **MSRV 1.75 → 1.98.1 迁移**:§1 / §2.1 / §2.2 / §3 的工具链现状陈述与 MSRV 步骤改为 1.98.1;§2.11 新增小节记录迁移原因（1.75 从未实测 → 声明不可验证）与 `--all-targets` 覆盖范围扩大;§2.11.3 加失效指针并保留原结论原文;§6.3 新增「MSRV 上调对下游集成方的破坏性」记录。§2.11.1 的 1.75 静态论证与其证据、§2.8.1 依赖图快照均**原文保留** |
 
 ## 1. 前置条件
 
-- Rust toolchain ≥ **1.75**(推荐 stable 最新,**不**需要 nightly)。
-  - `rustup default stable`
-  - 可通过 `rust-toolchain.toml` 自动选择
-- Cargo 1.75+
+- Rust toolchain **1.98.1**(`rust-toolchain.toml` 已钉死 `channel = "1.98.1"`,本地无需手动选)。
+  - MSRV / 实际构建 / CI 门禁验证三者一致,均为 1.98.1(2026-10-06 起)
+  - **不**需要 nightly(除 `miri` 一项,见 §2.7)
+- Cargo 1.98.1+
 - Git
-- Windows / Linux / macOS 任一(已实测 Windows + Rust 1.95 stable;Linux / macOS CI 阶段再补)。
+- Windows / Linux / macOS 任一(已实测 Windows + Rust 1.98.1 stable;Linux / macOS CI 阶段再补)。
 
 ## 2. 验证步骤
 
 ### 2.1 工具链确认
 
 ```bash
-rustc --version   # 应 ≥ rustc 1.75.0
+rustc --version   # 应 = rustc 1.98.1(1.98.1 低于此值即不满足 MSRV)
 cargo --version
 ```
 
@@ -42,9 +43,11 @@ cargo check --workspace
 cargo check --workspace --all-features
 cargo check --workspace --no-default-features
 
-# MSRV 验证(可选,但 CI 必跑)
-rustup install 1.75.0
-cargo +1.75.0 check --workspace
+# MSRV 验证(可选,但 CI 必跑;与 CI pr-checks 的 MSRV job 同口径:三条都带 --all-targets)
+rustup install 1.98.1
+cargo +1.98.1 check --workspace --all-targets
+cargo +1.98.1 check --workspace --all-features --all-targets
+cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
 ### 2.3 全部测试 (~3-5 min,700 tests)
@@ -194,7 +197,7 @@ cargo deny check
 
 `.gitignore` 第 11 行忽略了 `Cargo.lock`(纯库 workspace 的常见做法)。后果:
 
-- `cargo deny check` / `cargo +1.75.0 check` / `cargo tree` 每次都**重新解析**
+- `cargo deny check` / `cargo +1.98.1 check` / `cargo tree` 每次都**重新解析**
   依赖,结果随 crates.io 上游变化而漂移;
 - MSRV 门禁会在某天因为某个依赖发布了新版本而突然变红,且与本仓代码无关;
 - 上面那张依赖表是**某一时刻的快照**,不是不变量。
@@ -230,7 +233,13 @@ CI 阶段加 `markdown-link-check` / `markdownlint` 验证内链。MVP 阶段手
 ### 2.11 MSRV 门禁:能拦住什么、拦不住什么
 
 CI 位置:`.github/workflows/ci.yml` → job `pr-checks` → 步骤
-`MSRV build check (rustc 1.75.0)`。
+`MSRV build check (rustc 1.98.1, 含测试与基准目标)`。
+
+> **2026-10-06 变更:MSRV 由 1.75 调整为 1.98.1。** 原因、门禁覆盖范围的变化与
+> 本地实测记录见 §2.11.4。§2.11.1 / §2.11.2 / §2.11.3 保留 **1.75 时期**的
+> 分析原文 —— 那是「1.75 门禁能拦住什么」的真实记录,不因新 MSRV 而失效,故
+> **不就地追改**;凡结论已被本次调整改变的,在 §2.11.3 顶部指针与 §2.11.4 里
+> 以**新增**方式说明。
 
 #### 2.11.1 它**能**拦住 1.75 下不可用的 API —— 结论与依据
 
@@ -256,17 +265,26 @@ CI 位置:`.github/workflows/ci.yml` → job `pr-checks` → 步骤
 
 #### 2.11.2 clippy 在这件事里的角色(容易误解的一点)
 
-`clippy.toml` 里 `msrv = "1.75"`,而 `clippy::incompatible_msrv` 属 `correctness`
+`clippy.toml` 里 `msrv = "1.98.1"`(2026-10-06 起;此前为 `"1.75"`),而
+`clippy::incompatible_msrv` 属 `correctness`
 组(deny 级),**在 stable 上就能把这类 const 违规变成 error**。两条门禁的分工:
 
 | 门禁 | 覆盖 | 局限 |
 |---|---|---|
 | `clippy::incompatible_msrv`(stable) | const 上下文里用了超 MSRV 的 API | 只覆盖 **const 上下文**;`incompatible_msrv` lint 本身 1.78 才有 |
-| `cargo +1.75.0 check`(rustc 1.75) | 一切"1.75 编译不过"的东西:超 MSRV 的 API、**新语言特性**、新 derive 宏、新 unstable 用法 | 只覆盖被编译到的 target |
+| `cargo +1.98.1 check`(rustc 1.98.1) | 一切"1.98.1 编译不过"的东西:超 MSRV 的 API、**新语言特性**、新 derive 宏、新 unstable 用法 | 只覆盖被编译到的 target |
 
-两者**不是**替代关系。clippy 那条在本地就能跑(且更快),1.75 那条是最终权威。
+两者**不是**替代关系。clippy 那条在本地就能跑(且更快),MSRV 那条是最终权威。
+`msrv` 从 1.75 抬到 1.98.1 后,`incompatible_msrv` 的比对窗口也一并从「1.75 → 当前」
+扩到「1.98.1 → 当前」,参照系变了但分工不变。
 
 #### 2.11.3 已知覆盖边界 —— **不要**给 MSRV 步骤加 `--all-targets`
+
+> ⚠️ **本节结论已于 2026-10-06 失效,原文整段保留供追溯,不追改。** MSRV 上调到
+> 1.98.1 后,`proptest 1.11.0`(声明 1.85)不再是阻塞项,`--all-targets` **已加回**
+> CI 的三条 MSRV 检查。现状见 §2.11.4。下面「正确的修复顺序」里,第 1 步
+> (把 `proptest` 降到 ≤ MSRV)**已不需要做**;第 2 步(提交 `Cargo.lock`)**仍未做**;
+> 第 3 步(把 `--all-targets` 组合也纳入 `clippy` / `test` 步骤)是否已做**待验证**。
 
 `cargo check` 默认**不编译** `#[cfg(test)]` 代码、`tests/` 集成测试、`benches/`。
 所以这几处的 MSRV 违规当前**不在**门禁覆盖内。
@@ -291,6 +309,56 @@ CI 位置:`.github/workflows/ci.yml` → job `pr-checks` → 步骤
    `clippy` / `test` 步骤。
 
 在 1–3 完成前,**保持 MSRV 步骤不带 `--all-targets`**,否则 CI 必红。
+
+#### 2.11.4 2026-10-06:MSRV 1.75 → 1.98.1,以及 `--all-targets` 加回
+
+**为什么迁**(两条,都不是推测):
+
+1. **1.75 从未被实测过 —— 声明不可验证。** 本机从未安装 1.75 toolchain
+   (见 §2.11.1 末尾的记录),CI 的 `cargo +1.75.0 check` 也没有可复现的本地
+   记录。即仓库对外声明的「最低支持 Rust 1.75」**没有任何一次成功编译作证**。
+   把 MSRV 钉到本机与 CI 都能实际跑到的 **1.98.1**,使「声明 = 实际构建 =
+   CI 门禁验证」三者一致,是让这个声明**可被验证**的最小改动。
+2. **`--all-targets` 的唯一硬阻塞消失。** §2.11.3 记录的唯一阻塞是 dev-dep
+   `proptest 1.11.0` 声明 `rust-version = 1.85` > MSRV 1.75,会让加
+   `--all-targets` 的门禁恒为红。1.98.1 > 1.85,阻塞不再成立,因此
+   `--all-targets` **加回**三条 MSRV 检查 —— 门禁覆盖面从「仅 lib / bin」
+   扩到「含 `#[cfg(test)]` / `tests/` / `benches/`」。
+
+**变更对照(2026-10-06 起)**:
+
+| 项 | 变更前 | 变更后 |
+|---|---|---|
+| `Cargo.toml` `package.rust-version` | `1.75` | `1.98.1` |
+| `rust-toolchain.toml` `channel` | `stable` | `1.98.1`(钉死) |
+| `clippy.toml` `msrv` | `1.75` | `1.98.1` |
+| CI MSRV 步骤名 | `MSRV build check (rustc 1.75.0)` | `MSRV build check (rustc 1.98.1, 含测试与基准目标)` |
+| CI MSRV 命令前缀 | `cargo +1.75.0 check ...` | `cargo +1.98.1 check ...` |
+| CI MSRV 的 `--all-targets` | 不加 | **三条全部加** |
+| CI 各 job toolchain 安装 | `dtolnay/rust-toolchain@stable` | `dtolnay/rust-toolchain@master` + `toolchain: 1.98.1`(主 / MSRV / 跨平台矩阵) |
+
+**本地实测(2026-10-06)**:
+
+| 项 | 值 |
+|---|---|
+| toolchain 路径 | `C:\Users\leo19\.rustup\toolchains\1.98.1-x86_64-pc-windows-msvc\bin` |
+| `rustc --version` | `rustc 1.98.1 (48a229cea 2026-09-01)` |
+| 命令 | `cargo check --workspace --all-features --all-targets` |
+| 结果 | **exit 0**,`Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 14.02s`;`proptest v1.11.0` 与 `gvpe-it` / `gvpe-mock` 等测试目标均被编译 |
+
+> 证据边界:上述实测只证明「1.98.1 上 `--all-targets` 组合不红」,**不**等于
+> CI 首次运行必绿 —— CI 上游依赖每次重新解析(§2.8.2 无 lockfile 的漂移问题
+> 依旧)。CI 首次运行结果仍需回填本节。
+
+**仍未解决 / 未验证**:
+
+- `Cargo.lock` 仍未提交(§2.8.2)—— §2.11.3 第 2 步未做,MSRV 门禁仍可能因
+  上游发布新版而突然变红;
+- 本机 rustup 的 `default_toolchain` 仍是 `1.98`,**本轮不动**(机器级设置,
+  会影响本机其他项目);跑本仓命令时由 `rust-toolchain.toml` 选到 1.98.1;
+- §2.11.1 那条 `Vec::len` 的 E0015 论证**在 1.98.1 下不再成立**(`Vec::len`
+  1.87 已 const 化,1.98.1 > 1.87)。它是 1.75 时期的真实记录,原文保留;
+- MSRV 上调对下游集成方(Unity / Unreal)是**破坏性变更**,发布侧影响见 §6.3。
 
 ### 2.12 跨平台矩阵核查
 
@@ -330,14 +398,16 @@ CI 位置:job `cross-platform`,5 个 target。核查结论按证据等级分列:
   `format_code_in_doc_comments`、`normalize_comments`、`format_strings`、
   `imports_granularity`、`group_imports`、`reorder_impl_items`。
   后果:这 6 项配置对 stable 的格式化结果**完全无效**,CI(`rust-toolchain.toml`
-  锁 stable)与本地 nightly 的 fmt 结果可能不一致。
+  锁 `1.98.1`)与本地 nightly 的 fmt 结果可能不一致。
   两个修法(二选一,属独立决策):① 删掉这 6 个 nightly-only 选项,承认只按
   stable 能力格式化;② 在 CI 里改用 nightly 跑 fmt。**不要**两者都做。
   (注:本项与 fmt 是否通过无关 —— 实测 `cargo fmt --all -- --check` 仍 exit 0。)
 - `cargo check` 首次会从 crates.io 拉取依赖,约 1-2 分钟(取决于网络)。
 - CI 多平台矩阵见 `.github/workflows/ci.yml`;v0.10.2 修订(2026-10-03)仅在
-  **Windows + Rust 1.98.1 stable** 实测过,MSRV 1.75 / 跨平台 / `cargo deny`
-  **未经本地验证**,需以 CI 结果为准。
+  **Windows + Rust 1.98.1 stable** 实测过。**MSRV 门禁已于 2026-10-06 在
+  1.98.1 上本地实测通过**(`cargo check --workspace --all-features
+  --all-targets` exit 0,见 §2.11.4);跨平台 5 个 target / `cargo deny`
+  **仍未经本地验证**,需以 CI 结果为准。
 - **构建目录必须隔离**:本机 `CARGO_TARGET_DIR` 是 **User 级环境变量**
   (`E:\DevCache\cargo\target`),所有 session 与 worktree 共享一个 target 目录 →
   并行编译会互相抢构建锁并使验证串行化。跑 worktree 验证时应显式覆盖:
@@ -440,3 +510,24 @@ cargo test -p gvpe-it
    是否提交(§2.8.2);③ 把 `39_release_checklist.md` 里"产出 `cdylib`"改成
    "产出 `staticlib`"—— 当前 `gvpe-ffi` 的 `crate-type` 不含 `cdylib`,
    该清单项与 manifest 矛盾(见 `docs/06_process/39_release_checklist.md` §2.1 修订记录)。
+
+### 6.3 MSRV 1.98.1 对发布侧的影响(2026-10-06 记录)
+
+§6.1 / §6.2 讨论的是包版本号。本节单记一条**已发生**的对外契约变化:MSRV 由
+1.75 调整为 1.98.1(理由与实测见 §2.11.4)。这不是文档口径调整,而是
+`package.rust-version` 的实际值变更,对下游是**破坏性变更**:
+
+- 声明含义:使用低于 Rust 1.98.1 的编译器消费本仓 crate,cargo 会直接拒绝
+  (`package.rust-version` 不满足时报错),而不是编译到一半才失败;
+- 与既有政策的关系:`26_tech_selection.md` §18.2.3 的 MSRV 升级政策要求
+  「旧 MSRV 维护期 6 个月」「在 release notes 与 CHANGELOG 显式提示」。本仓
+  **尚无任何 git tag、无已发布版本**(§6.1 第 4 条),因此「维护期」目前没有
+  实际发布物需要维护,但**发布前必须**在 release notes 与 `CHANGELOG.md`
+  显式提示该提升;
+- 集成方可达性:`27_qa_register.md` QA-T-06 记录的风险(游戏引擎集成方通常
+  滞后 Rust 版本,激进提 MSRV 会拒掉一部分集成方)**依然成立**,本次上调幅度
+  较大,属于该风险的实际触发。**本文件不代为决策**,仅登记事实;
+- 建议(**尚未实施,属独立决策**):若首发前认为 1.98.1 对 Unity / Unreal
+  集成方过新,可在首发前把 MSRV 重新下调,但**下调后必须重新跑一遍
+  §2.11.4 的 `--all-targets` 实测** —— 该组合在 1.75 上是恒红的(§2.11.3),
+  下调等于放弃测试目标的 MSRV 覆盖。

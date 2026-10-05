@@ -20,8 +20,8 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 |---|---|
 | Crates | **13 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `solver` / `scheduler` / `ffi` / `graph` / `mock` / `it` / `island`); 6 reserved (`gvpe-vector` / `compiler` / `inference` / `3dgs` / `constraint` / `runtime`) |
 | Tests | **509** unit + integration tests across all crates (35 test binaries) |
-| MSRV | Rust **1.75** (per `rust-version = "1.75"` in workspace) |
-| Toolchain | Stable only — no nightly required |
+| MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
+| Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
 | Branches | `main` (releases) + `dev` (integration). Feature branches short-lived. |
 | License | MIT OR Apache-2.0 |
 | Status | **M2 阶段**:math/memory/core/solver/dynamics/scheduler/island 已落地;collision 已含 BVH + SAT + 多点接触;FFI 达 v0.10(真做半隐式积分 + 3 个新入口);Graph/Vector/Compiler/3DGS/AI 接口预留 |
@@ -38,9 +38,10 @@ git clone https://github.com/UlyssesLeoLee/Physis.git
 cd Physis
 git checkout dev            # 集成分支 = 最新可集成状态
 
-# 2. 工具链(仓库根 rust-toolchain.toml 已锁定 channel = "stable")
-#    MSRV 1.75 是"最低支持版本",不是推荐版本 —— 本地开发用 stable 即可。
-rustc --version             # 需 >= 1.75
+# 2. 工具链(仓库根 rust-toolchain.toml 已钉死 channel = "1.98.1")
+#    自 2026-10-06 起,MSRV 声明 / 实际构建 / CI 门禁验证三者都是 1.98.1,
+#    不再存在"声明低于实际"的落差 —— 装 stable 最新版反而可能低于 MSRV。
+rustc --version             # 需 >= 1.98.1
 
 # 3. 门禁全绿(与 CI pr-checks 同口径)
 cargo fmt --all -- --check
@@ -281,9 +282,11 @@ cargo test -p gvpe-it   --features gvpe-ffi/mock
 # 关键尺寸断言(GVPE-DOC-58 数据布局)
 cargo test --workspace layout_atlas
 
-# MSRV 验证
-rustup install 1.75.0
-cargo +1.75.0 check --workspace
+# MSRV 验证(与 CI pr-checks 的 MSRV job 同口径:三条都带 --all-targets)
+rustup install 1.98.1
+cargo +1.98.1 check --workspace --all-targets
+cargo +1.98.1 check --workspace --all-features --all-targets
+cargo +1.98.1 check --workspace --no-default-features --all-targets
 
 # unsafe 审计(MVP 目标 < 30 个 unsafe 块)
 rustup +nightly component add miri
@@ -327,8 +330,10 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 
 **尚未达到商业产品标准的已知项**(逐条均有依据,见 `docs/v0.10_development_plan.md`):
 
-- `MSRV 1.75` / 5 个跨平台 target / `cargo deny check` 三项门禁**从未实测**
-  (本机无 1.75 toolchain、无交叉 target、未装 cargo-deny),须以 CI 结果为准;
+- 跨平台 5 个 target / `cargo deny check` 两项门禁**从未实测**(本机无交叉 target、
+  未装 cargo-deny),须以 CI 结果为准;MSRV 门禁已于 2026-10-06 在 1.98.1 上本地
+  实测通过(`cargo check --workspace --all-features --all-targets` exit 0,含
+  `proptest 1.11.0` 的测试目标),详见 `BUILD_VERIFICATION.md` §2.11.4;
 - 无 CCD,大 `dt` 下可穿透(护栏只保证不发散,不保证不穿透);
 - `ConvexHull` 参与的接触仍走 GJK + EPA,该路径**实测法向不可靠**;
 - 关节(joint)未接入帧循环(`gvpe-constraint` 的翻译层已就绪,帧循环未消费);

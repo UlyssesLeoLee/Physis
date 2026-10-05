@@ -209,6 +209,28 @@
 - `rustfmt.toml` 的 nightly-only 死配置已登记到 `BUILD_VERIFICATION.md` §3
   (实测:6 个选项在 stable 上被静默忽略,CI 与本地 nightly 的 fmt 结果可能不一致;
   本轮未改配置,仅记录)。
+- **MSRV 1.75 → 1.98.1(2026-10-06)**。`Cargo.toml` 的 `package.rust-version`、
+  `rust-toolchain.toml` 的 `channel`(由 `stable` 钉死为 `1.98.1`)、`clippy.toml`
+  的 `msrv` 三处同步改为 1.98.1。**迁移原因:1.75 从未被实测过** —— 本机从未
+  安装 1.75 toolchain,仓库对外声明的「最低支持 Rust 1.75」没有任何一次成功
+  编译作证;改为 1.98.1 后,「声明 = 实际构建 = CI 门禁验证」三者一致,该声明
+  才可被验证。这是**对下游的破坏性变更**(见 `BUILD_VERIFICATION.md` §6.3)。
+- **MSRV 门禁覆盖范围扩大(2026-10-06)**。CI 步骤名从
+  `MSRV build check (rustc 1.75.0)` 改为
+  `MSRV build check (rustc 1.98.1, 含测试与基准目标)`,命令由
+  `cargo +1.75.0 check ...` 改为 `cargo +1.98.1 check ...`,且**三条都加了
+  `--all-targets`** —— 覆盖面从「仅 lib / bin」扩到「含 `#[cfg(test)]` /
+  `tests/` / `benches/`」。旧 MSRV 1.75 下不敢加,是因为 dev-dep
+  `proptest 1.11.0` 声明 `rust-version = 1.85` > 1.75 会让门禁恒为红;
+  1.98.1 > 1.85,该阻塞消失。
+  本地实测(2026-10-06,`rustc 1.98.1 (48a229cea 2026-09-01)`):
+  `cargo check --workspace --all-features --all-targets` **exit 0**。
+- CI 各 job(主 / MSRV / 跨平台矩阵)的 toolchain 安装从
+  `dtolnay/rust-toolchain@stable` 改为 `dtolnay/rust-toolchain@master` +
+  `toolchain: 1.98.1`。
+- `README.md` / `BUILD_VERIFICATION.md` / `examples/README.md` 同步校准 MSRV
+  **现状**陈述(新增 `BUILD_VERIFICATION.md` §2.11.4;1.75 时期的分析原文与
+  历史条目一律保留不改)。
 
 ### Known limitations(发布前必读)
 
@@ -238,6 +260,11 @@
   / `benches`;且因 `proptest 1.11.0` 声明 `rust-version = 1.85` > MSRV 1.75,
   直接加 `--all-targets` 会让门禁恒为红。修复路径见
   `BUILD_VERIFICATION.md` §2.11.3。
+  —— **状态更新(2026-10-06):上一条原文保留,此处记录其阻塞已解除。** MSRV
+  上调到 1.98.1 后,`proptest 1.11.0`(声明 1.85)不再高于 MSRV,CI 的三条
+  MSRV 检查均已加 `--all-targets`,`#[cfg(test)]` / `tests/` / `benches/`
+  **已进入**门禁覆盖;本地实测 `cargo check --workspace --all-features
+  --all-targets` 在 1.98.1 上 exit 0。详见 `BUILD_VERIFICATION.md` §2.11.4。
 - **无 lockfile**。`.gitignore` 忽略 `Cargo.lock`,MSRV 门禁与 `cargo deny`
   每次重新解析依赖,结果随上游漂移(`BUILD_VERIFICATION.md` §2.8.2)。
 - **`cargo deny` 从未本地执行过**。`deny.toml` 的静态审查结论与预期告警见
