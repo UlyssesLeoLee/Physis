@@ -10,7 +10,7 @@
 |---|---|
 | 文档编号 | GVPE-DOC-26 |
 | 文档类型 | 基本設計書 |
-| 版本 | v0.1 |
+| 版本 | v0.2 |
 | 状态 | Draft |
 | 适用阶段 | MVP / Phase 1+ |
 | 关联系统 | GVPE / 整体技术栈 |
@@ -24,6 +24,7 @@
 | 版本 | 日期 | 修改者 | 修改内容 |
 |---|---|---|---|
 | v0.1 | 2026-08-19 | — | 初稿：基于 `GVPE-DOC-01` v0.2 已登记的 FR / NFR / GPH / VEC / PERF / LIC 给出技术栈决策基线；明确 Rust 主语言、自研数学库与调度器、cbindgen FFI、thiserror 错误模型；附"显式拒绝清单"。 |
+| v0.2 | 2026-10-06 | Ulysses / 审批: 架构师(Mavis 接手 agent per DEC-008) | §18.2.1 MSRV 由 `1.75` 校准为 `1.98.1`;§18.2.4 CI 矩阵固定版本由 `1.75.x` 改为 `1.98.1` 并补记「钉死 patch」的逐位断言理由与「放弃覆盖更老编译器」这条兼容性论据;§18.3.1 工具链文件由「锁定 stable channel」改为「锁定 `1.98.1`」;§18.12.1 CI 工具链由 `stable` 改为 `1.98.1`。原 `1.75` 取值的理由与存废判断见 `GVPE-DOC-28` §16.2 DEC-001「修订记录 DEC-001-R1」与 §16.3 变更记录表 |
 
 ## 2. 文档目的
 
@@ -246,7 +247,7 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 #### 18.2.1 决策
 
 - **编译器**：`rustc` stable channel（**不**锁定 nightly）；
-- **MSRV**：`1.75`（具体版本号在首次发版时确定并写入 `rust-toolchain.toml` 与 `Cargo.toml` 的 `package.rust-version`）；
+- **MSRV**：`1.98.1`（2026-10-06 修订，原记为 `1.75`；实际取值已写入 `rust-toolchain.toml` 与 `Cargo.toml` 的 `package.rust-version`，并由 CI 的 MSRV job 以 `--all-targets` 门禁验证，三者一致）；
 - **Edition**：2021（`Cargo.toml` 中 `edition = "2021"`）；当 2024 edition 在本项目目标 MSRV 上稳定后（评估窗口 6 个月），再切换。
 
 #### 18.2.2 候选与拒绝
@@ -263,7 +264,8 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 
 #### 18.2.4 风险与缓解
 
-- **风险**：Rust 生态偶尔引入新行为（编译器错误信息、trait 推导差异）→ CI 锁定 stable patch 版本号；CI 矩阵中固定 `1.75.x`（具体小版本）；
+- **风险**：Rust 生态偶尔引入新行为（编译器错误信息、trait 推导差异）→ CI 锁定 patch 版本号；CI 矩阵中固定 `1.98.1`（2026-10-06 修订，原为 `1.75.x`）。钉死 patch 的理由不止「生态偶发行为」：本仓有大量逐位比较断言（动量逐位守恒、入睡后速度逐位零、两次独立构造的世界逐位一致），依赖 `f32` 末位行为，而 `f32` 中间精度、`mul_add` 是否融合、`const` 求值时机随编译器版本变化——浮动 channel 会让这批断言在一次与代码无关的工具链更新后集体变红，而红的原因不在代码；那种红会训练团队忽略红灯；
+- **风险**：MSRV 抬高到 `1.98.1` 放弃了「覆盖更老编译器 / 迁就滞后集成方」这条兼容性论据（`GVPE-DOC-28` §16.2 DEC-001 理由 2 已被显式放弃）→ 当前可接受，因仓库 `publish = false`、从未发版（`git tag -l` 为空）、无外部消费者；将来若出现需要更老编译器的消费者，需走 `28_workflow.md` §16.3 变更流程回退；
 - **风险**：MSRV 升级与下游集成方同步 → 在 release notes 与 CHANGELOG 显式提示。
 
 ### 18.3 构建系统：Cargo
@@ -276,7 +278,7 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
   - `gvpe-ffi` 输出 `cdylib`（默认）+ `staticlib`（可选）；
   - `gvpe-runtime` 输出 `rlib`（被 `gvpe-ffi` 链接）；
   - 其它 crate 输出 `rlib`；
-- **工具链文件**：仓库根 `rust-toolchain.toml` 锁定 stable channel；
+- **工具链文件**：仓库根 `rust-toolchain.toml` 锁定 `1.98.1`（2026-10-06 修订，原为锁定 `stable` channel）；
 - **不**引入：Make / CMake / Bazel / Meson / Ninja 作为主构建；`build.rs` 仅用于 `cbindgen` 调用、链接系统库（按需），不作为通用构建逻辑。
 
 #### 18.3.2 候选与拒绝
@@ -502,7 +504,7 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **CI 平台**：**GitHub Actions**（与项目仓库托管位置保持一致；如未来迁移 GitLab，迁移 CI 配置）；
 - **CI 矩阵**（最小集）：
   - OS × arch：`windows-latest × x86_64`、`ubuntu-latest × x86_64`、`ubuntu-22.04-arm × aarch64`、`macos-latest × x86_64`、`macos-latest × aarch64`；
-  - Rust 工具链：stable（与 `rust-toolchain.toml` 锁定）；
+  - Rust 工具链：`1.98.1`（2026-10-06 修订，原为 `stable`；与 `rust-toolchain.toml` 锁定值一致，CI 以 `dtolnay/rust-toolchain@master` + `toolchain: 1.98.1` 安装）；
 - **CI 步骤**（顺序）：
   1. `cargo fmt --all -- --check`
   2. `cargo clippy --all-targets --all-features -- -D warnings`

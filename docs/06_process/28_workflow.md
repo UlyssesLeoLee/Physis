@@ -30,6 +30,7 @@
 | v0.5 | 2026-08-20 | 架构师 | **7 个前置决策全部敲定**（§16 决策登记），开启实施阶段。决策涵盖：MSRV / 签名查询 API / CCD MVP 范围 / C ABI 版本号 / panic 政策 / `deterministic` feature 骨架化 / cargo tree review 机制。 |
 | v0.6 | 2026-10-02 | Ulysses | 新增 §9.1「修订者 / 审批 / 修订历史栏填写规范」（T8 落地）：三栏角色定义 + 修订历史行格式 + commit message 对应条款 + 追溯签字规则 + 5 条硬禁止 + 引用历史的证据要求。 |
 | v0.3 | 2026-08-19 | — | 补全 14 个 §11 引用的流程级模板（`41` ~ `54`）：评审 / CR / Hypercare / Hotfix / Retro / 收尾 / KT / 验收 / 会议 / 状态 / WBS / 安全 / 测试总结 / 审计；文档集扩展至 54 份主文档。 |
+| v0.7 | 2026-10-06 | Ulysses / 审批: 架构师(Mavis 接手 agent per DEC-008) | MSRV 由 `1.75.0` 校准为 `1.98.1`：DEC-001 原文保留并新增「修订记录 DEC-001-R1」（逐条判断原理由存废），§16.1 决策清单加指向 §16.3 的修订标记，§16.3 新增变更记录表并登记 `DEC-001-R1`（含 MSRV 门禁加 `--all-targets` 后覆盖范围扩大）。 |
 
 ## 2. 文档目的
 
@@ -919,11 +920,15 @@ DDD Review(步骤 52)可直接打回。
 | DEC-004 | C ABI 版本号机制 | `extern "C" fn gvpe_abi_version() -> u32`，返回 `GVPE_ABI_VERSION` 编译期常量；集成方启动时检查 | `D-10 §10` | QA-F-01 |
 | DEC-003 | CCD MVP 范围 | **推迟到 Phase 2**；MVP 仅离散 broad + narrow phase | `D-18 §18`, `D-13 §13` | QA-I-04 |
 | DEC-002 | `PhysicsSignature` 组合查询 API 形状 | 闭 enum `SignatureQuery`，变体 `And(Vec<SubQuery>)` / `Or(Vec<SubQuery>)` / `Not(Box<SubQuery>)` / 子类型 `SubQuery::Material(...)` 等；类型层 `#[non_exhaustive]` | `D-11 §11.6` | QA-D-03, QA-VEC-002 |
-| DEC-001 | MSRV 首发版本 | **1.75.0**（stable，patch 锁定），`rust-toolchain.toml` 同步 | `D-26 §18.2.1` | QA-T-06, QA-T-13 |
+| DEC-001 | MSRV 首发版本 | **1.75.0**（stable，patch 锁定），`rust-toolchain.toml` 同步 —— **2026-10-06 修订为 `1.98.1`**，见 §16.3 变更记录 `DEC-001-R1` | `D-26 §18.2.1` | QA-T-06, QA-T-13 |
 
 ### 16.2 决策详情
 
 #### DEC-001：MSRV = 1.75.0
+
+> **当前生效取值：`1.98.1`**（2026-10-06 修订）。下方「选择 / 理由 / 影响范围 / 缓解」为
+> DEC-001 的**原始登记内容，原文保留**；逐条理由的存废判断见本节末「修订记录
+> DEC-001-R1」，亦见 §16.3。
 
 - **选择**：`rust-toolchain.toml` 锁定 `1.75.0`；`Cargo.toml` 的 `package.rust-version = "1.75"`。
 - **理由**：
@@ -933,6 +938,52 @@ DDD Review(步骤 52)可直接打回。
   - Patch 版本锁定避免 rustup 自动升级引入编译器回归。
 - **影响范围**：所有 17 个 crate、CI 工具链、集成方 MSRV 期望。
 - **缓解**：[QA-T-06] [QA-T-13] [QA-T-01]（SIMD 仍走 vendor intrinsics）。
+
+**修订记录 DEC-001-R1（2026-10-06）**
+
+- **触发原因**：新指令——Rust 工具链迁移到 `1.98.1`。原 MSRV 声明 `1.75` **从未被实测过**
+  （本机从未安装 1.75 toolchain），仓库对外声明的最低支持版本没有任何一次成功编译作证；
+  声明一个不能验证的最低版本比不声明更糟。迁移后三者合一：
+  **声明 = 实际构建 = CI 门禁验证 = `1.98.1`**。
+- **新取值**：`Cargo.toml` `package.rust-version = "1.98.1"`；`rust-toolchain.toml` channel 由
+  `stable`（浮动）改为钉死 `1.98.1`；`clippy.toml` `msrv` 由 `1.75` 改为 `1.98.1`；
+  CI 各 job 的 toolchain 安装由 `dtolnay/rust-toolchain@stable` 改为
+  `dtolnay/rust-toolchain@master` + `toolchain: 1.98.1`（MSRV job 不再单独装第二个 toolchain）。
+- **原理由逐条判断**：
+  1. 「1.75 稳定、生态成熟（cbindgen / criterion / cargo-deny 全支持）」→ **部分成立**。
+     `1.98.1` 同为 stable 发行版，工具链形态不变；但 cbindgen / criterion / cargo-deny 在
+     `1.98.1` 上的兼容性**本批未单独复验**（`cargo deny check` 至今未在本机执行过，见
+     `BUILD_VERIFICATION.md` §2.8.1、`39_release_checklist.md` §0.1 第 6 项），该论据降级为弱论据。
+  2. 「集成方（Unity / Unreal）通常滞后 Rust 版本，1.75 兼容性好」（即**支持更老版本以覆盖长期可用生态**）
+     → **不再成立，被显式放弃**。放弃理由：本仓当前 `publish = false`、从未发过任何版本
+     （`git tag -l` 为空）、无外部消费者，因此不存在需要迁就旧编译器的下游。若将来出现需要更老
+     编译器的消费者，本决策需回退（走 §16.3 变更流程）。
+  3. 「`portable SIMD`（`core::simd`）即便 1.75 也不稳定，已决定全走 vendor intrinsics」
+     → **仍成立，结论未变**；仅前提取值随之由 `1.75` 更新为 `1.98.1`
+     （`GVPE-DOC-27` 的 [QA-T-01] 已按同一日期同步修订）。
+  4. 「Patch 版本锁定避免 rustup 自动升级引入编译器回归」→ **强化并扩展**。原先只锁 CI 侧的
+     patch 序号；现改为仓库 `rust-toolchain.toml` 的 channel **直接钉死 `1.98.1`**，CI 与本地
+     共用同一取值。扩展理由：本仓有大量**逐位比较**断言（动量逐位守恒、入睡后速度逐位零、
+     两次独立构造的世界逐位一致），依赖 `f32` 末位行为，而 `f32` 中间精度、`mul_add` 是否融合、
+     `const` 求值时机都随编译器版本变化——浮动 channel 会让这批断言在一次与代码无关的工具链
+     更新后集体变红，而红的原因不在代码；那种红会训练团队忽略红灯。
+     钉死后，「工具链变了」必须由一次显式的、有记录的升级动作触发。
+     （`GVPE-DOC-27` 的 [QA-T-13] 结论由「锁定 stable + 具体 patch」修订为「**钉死 patch**」。）
+- **连带影响**：
+  - `clippy.toml` 的 `msrv` 抬高后，clippy 的 `missing_const_for_fn` 会对「在该 MSRV 下能
+    const 化」的函数新暴露 7 处（`gvpe-math` 的 `Aabb::expand_to_include` / `Aabb::merged` /
+    `Vec3::min` / `Vec3::max` / `Vec3::abs` / `Vec3::min_component` / `Vec3::max_component`），
+    已改为 `const fn`。
+  - **MSRV 门禁覆盖范围扩大**：CI 的 `MSRV build check` 三条 `cargo +1.98.1 check` 全部加
+    `--all-targets`，因此 `#[cfg(test)]` / `tests/` / `benches` 首次进入 MSRV 门禁覆盖内
+    （`cargo check` 默认不编译这三类目标）。旧 MSRV `1.75` 下不敢加，是因为 dev-dep
+    `proptest 1.11.0` 声明 `rust-version = 1.85` > 1.75 会让门禁恒红；`1.98.1` > `1.85`，
+    该阻塞消失。
+- **实测证据（2026-10-06）**：`cargo check --workspace --all-features --all-targets`
+  在 `rustc 1.98.1 (48a229cea 2026-09-01)` 上 exit 0。
+- **仍未实测**：跨平台 5 个 target（本机只有 host std）、`cargo deny check`（本机未安装
+  cargo-deny）。本机 rustup 的 `default_toolchain` 仍为 `1.98`（机器级设置，本批不动，以免
+  影响本机其他项目）；仓库侧声明与 `rust-toolchain.toml` 已钉死 `1.98.1`。
 
 #### DEC-002：`PhysicsSignature` 组合查询 API
 
@@ -1049,6 +1100,12 @@ DDD Review(步骤 52)可直接打回。
   - 更新本文件（版本号 +1）；
   - 同步更新相关 `GVPE-DOC-NN`；
   - 在 PR / 团队会议中宣布。
+
+#### 变更记录
+
+| 变更 ID | 日期 | 决策编号 | 变更内容 | 触发 | 原理由存废判断 |
+|---|---|---|---|---|---|
+| `DEC-001-R1` | 2026-10-06 | DEC-001 | MSRV 由 `1.75.0` 改为 `1.98.1`（`Cargo.toml` `package.rust-version` / `clippy.toml` `msrv` / `rust-toolchain.toml` channel 三处同步；CI 全 job 统一 `1.98.1`；MSRV job 三条 `check` 加 `--all-targets`，覆盖范围扩到 `#[cfg(test)]` / `tests/` / `benches`） | 新指令：Rust 迁移到 `1.98.1`。原 `1.75` 声明从未被实测（本机从未安装该 toolchain），MSRV 声明无任何成功编译作证 | 理由 1 生态成熟 → **部分成立**（工具链形态不变，但 cbindgen / criterion / cargo-deny 未在 `1.98.1` 上单独复验）；理由 2 集成方滞后 / 覆盖更老版本 → **不再成立，显式放弃**（`publish = false`、无 tag、无外部消费者）；理由 3 portable SIMD → **仍成立**（仍全走 vendor intrinsics，仅前提取值更新）；理由 4 patch 锁定 → **强化并扩展**（channel 由 `stable` 浮动改为钉死 `1.98.1`，因本仓大量逐位比较断言不容许浮动工具链）。逐条原文见 §16.2 DEC-001 的「修订记录 DEC-001-R1」 |
 
 ## 14. 关联文档
 
