@@ -62,6 +62,7 @@
 //! | 6 | 未做 miri 测试 | **开放** | 本 crate 全 safe 代码、无 `unsafe`；miri 验证不在本 crate 的测试编排内 |
 //! | 7 | 未做性能基准 | **部分关闭** | 新增 `tests_v010::bvh_perf_report` 以 `std::time::Instant` 实测 SAP vs BVH（N = 100 / 1000 / 10000 × grid / slab / dense）并 `--nocapture` 打印构建 / 遍历 / 总耗时与 pair 数；未引入 `[[bench]]` + `criterion`（工作区内无任何 crate 用 `[[bench]]`，引入会拉高 CI 编译时间，见测试模块文档）。结论见下方"性能实测结论" |
 //! | 8 | `deterministic` feature 占位（DEC-006） | **部分关闭** | 内部按 IEEE 754 严格运算；本轮新增的 BVH / SAT / 多点流形路径显式消除了排序不稳定来源（稳定排序 + 固定归约 + 位置字典序输出），`deterministic` feature 下同输入恒同输出。跨平台逐位一致未实测 |
+//! | 9 | ConvexHull 无面结构 ⇒ `ConvexHull × Box` 只能回落 GJK + EPA，而 EPA 的**全局 MTV** 对「静置」语义无用 | **部分关闭** | v0.18 新增 [`convex_hull`] 面结构原语（顶点 + 朝外三角面 + 半空间截距，退化有显式标记），是真 SAT 窄相的**前置原语**。**但**面结构尚未被任何既有窄相路径消费 —— `Shape::ConvexHull` 的隐式 argmax 语义不变，`sat_*` 仍不接受凸包，窄相派发在 `gvpe-runtime`。本原语**不**修复静置穿透 |
 //!
 //! ## 退化 / 非有限输入契约
 //!
@@ -71,6 +72,7 @@
 //! | [`bvh_broad_phase`] | 同 [`broad_phase`]（两者逐对一致） |
 //! | [`sat_box_box`] / [`sat_plane_box`] / [`sat_sphere_box`] | 返 `None`（形状组合不支持或输入非有限），调用方回退 GJK+EPA |
 //! | [`clip_box_box_manifold`] / [`narrow_phase_manifold`] | 返 `None`（不产出 `NaN` 接触点） |
+//! | [`convex_hull`] | 不 panic；返 `Degenerate(NonFiniteInput)`（丢弃非有限点并整体放弃）。全共线 / 全共面 / 去重后 < 4 点各有独立标记，见 [`HullDegeneracy`] |
 //! | [`gjk`] / [`epa`] | 不 panic；`NaN` 输入产生 `NaN` 字段（无定义输出）。调用方应先用 [`Shape::is_finite`] 校验 |
 //!
 //! 零半径、零体积 AABB、极端尺度（`1e-30` / `1e30`）均不 panic，行为见各模块文档。
@@ -103,6 +105,7 @@
 mod broad_phase;
 mod bvh;
 mod epa;
+mod hull;
 mod manifold;
 mod narrow_phase;
 mod sat;
@@ -115,6 +118,10 @@ pub use bvh::bvh_broad_phase;
 // `private_interfaces`）。`bvh_broad_phase` 的签名与语义不变。
 pub use bvh::{build_bvh_into, bvh_broad_phase_into, Bvh, BvhScratch};
 pub use epa::{epa, PenetrationInfo};
+// v0.18 面结构原语：点云 → 真凸多面体（顶点 + 朝外三角面 + 半空间截距）。
+// **新增独立路径，不被任何既有代码调用**（`Shape::ConvexHull` 的隐式 argmax 语义不变）；
+// 是后续 ConvexHull × Box 真 SAT 窄相的前置条件，本轮只落地面提取。
+pub use hull::{convex_hull, ConvexHull, HullDegeneracy, HullFace, HullStatus};
 pub use manifold::{
     clip_box_box_manifold, narrow_phase_manifold, ContactManifold, ContactPoint, ContactPoints,
     MAX_CONTACT_POINTS,
@@ -134,3 +141,5 @@ mod tests;
 mod tests_v010;
 #[cfg(test)]
 mod tests_v017;
+#[cfg(test)]
+mod tests_v018;
