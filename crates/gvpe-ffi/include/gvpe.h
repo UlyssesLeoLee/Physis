@@ -402,21 +402,33 @@ typedef struct GvpeWorldStepParams {
  *     uint32_t substeps;           // 实际执行的子步数
  *     uint32_t broad_phase_pairs;  // 宽相候选对总数(跨子步累加)
  *     uint32_t contact_manifolds;  // 窄相接触流形数(跨子步累加)
- *     uint32_t constraint_rows;    // 约束行总数(跨子步累加)
+ *     uint32_t constraint_rows;    // 约束行总数(跨子步累加,**已含** joint_rows)
  *     uint32_t island_count;       // 末次子步的物理岛数
  *     uint32_t largest_island;     // 末次子步的最大岛规模(body 数)
  *     uint32_t guard_rollbacks;    // 发散守卫回滚次数(跨子步累加)
  *     uint32_t speed_clamps;       // 限速触发次数(跨子步累加)
  *     uint32_t warm_start_hits;    // warm-start 命中接触点数(末次子步)
+ *     uint32_t joint_rows;         // 关节约束行数(跨子步累加,**已含**在
+ *                                   //   constraint_rows 里,不可相加)
+ *     uint32_t joints_skipped;     // 被丢弃的关节数(跨子步累加)
  * } GvpeWorldStepStats;
  * ```
  *
- * 布局:`9 × u32` = 36 字节,4 字节对齐,无 padding。
+ * 布局:`11 × u32` = 44 字节,4 字节对齐,无 padding。
  *
  * 字段语义与 `gvpe_runtime::StepStats` 逐条对应（`"跨子步累加"` / `"末次子步"`
  * 的区别见该结构体文档）。`guard_rollbacks` / `speed_clamps` 恒为 `0` 的
  * 含义是**输入没触发护栏**，不是护栏没生效 —— 限速默认关闭（见
  * [`gvpe_runtime::WorldConfig::max_speed`]），发散守卫默认开启。
+ *
+ * ## `joint_rows` 与 `constraint_rows` 是重叠的两个数（勿相加）
+ *
+ * `joint_rows` 是**关节产出的约束行数**，映射到
+ * `gvpe_runtime::StepStats::joint_rows`；而 `constraint_rows` 映射到
+ * `StepStats::constraint_rows`，后者**已经把关节行算在内**
+ * （`World` 内先写接触行再写关节行，累加的是写完后的总行长）。
+ * 因此 `joint_rows` 是 `constraint_rows` 的**子集视图**，
+ * `constraint_rows - joint_rows` 才是接触行数 —— 把两者相加会重复计数。
  */
 typedef struct GvpeWorldStepStats {
     /**
@@ -432,7 +444,11 @@ typedef struct GvpeWorldStepStats {
      */
     uint32_t contact_manifolds;
     /**
-     * 约束行总数（跨子步累加）。
+     * 约束行总数（跨子步累加，**已包含** `joint_rows`）。
+     *
+     * 映射到 `gvpe_runtime::StepStats::constraint_rows`。因为关节行与接触行
+     * 一起累加进这个总数，本值**不是**"只有接触"；要看关节的份额请读
+     * [`Self::joint_rows`]，接触行数 = `constraint_rows - joint_rows`。
      */
     uint32_t constraint_rows;
     /**
@@ -455,6 +471,26 @@ typedef struct GvpeWorldStepStats {
      * warm-start 命中缓存的接触点数（末次子步）。
      */
     uint32_t warm_start_hits;
+    /**
+     * 关节产出的约束行数（跨子步累加）。
+     *
+     * 映射到 `gvpe_runtime::StepStats::joint_rows`（`9fd19d8` 起存在，此前
+     * 只被折进 [`Self::constraint_rows`]、C 端无从观测）。**本值已包含在
+     * [`Self::constraint_rows`] 之内** —— 两个数字重叠，把它们相加会重复
+     * 计数；`constraint_rows - joint_rows` 才是接触行数。
+     *
+     * 行数是"每个关节展开成几条标量约束行"的累加，故随子步数线性放大
+     * （点关节 3 行 / 子步、固定关节 6 行 / 子步、距离关节 1 行 / 子步）。
+     */
+    uint32_t joint_rows;
+    /**
+     * 被丢弃的关节数（跨子步累加）。
+     *
+     * 映射到 `gvpe_runtime::StepStats::joint_skipped`。正常帧应为 `0`；
+     * 非 `0` 说明有关节在构建期被判为退化（锚点随位姿发散、距离关节两端
+     * 重合等），即有约束**没有**进入 `joint_rows` / `constraint_rows`。
+     */
+    uint32_t joints_skipped;
 } GvpeWorldStepStats;
 
 /**
