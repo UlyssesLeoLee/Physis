@@ -110,6 +110,10 @@ mod shape;
 
 pub use broad_phase::{broad_phase, BodyIndex};
 pub use bvh::bvh_broad_phase;
+// BVH 可复用缓冲入口：节点池 / 索引排列 / 质心 / 遍历栈四块缓冲交给调用方持有，
+// 稳态零分配；`Bvh` 随 `build_bvh_into` 的 `&Bvh` 返回值一并导出（否则触发
+// `private_interfaces`）。`bvh_broad_phase` 的签名与语义不变。
+pub use bvh::{build_bvh_into, bvh_broad_phase_into, Bvh, BvhScratch};
 pub use epa::{epa, PenetrationInfo};
 pub use manifold::{
     clip_box_box_manifold, narrow_phase_manifold, ContactManifold, ContactPoint, ContactPoints,
