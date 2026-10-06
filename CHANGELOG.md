@@ -21,6 +21,37 @@
 
 ### Added
 
+**`cdylib` 动态库(v0.15)**
+
+- `gvpe-ffi` 的 `crate-type` 加 `cdylib`:`["staticlib", "rlib", "cdylib"]`。
+  此前本 crate **产不出任何可 `LoadLibrary` / `dlopen` 的动态库** —— Unity
+  `DllImport` 与 Unreal 的动态加载路径都走不通。Rust 的 cdylib 默认只导出
+  `#[no_mangle] pub extern "C"` 符号,正好就是本 crate 那 18 个 `gvpe_ffi_*`
+  入口,不需要任何额外导出声明。
+- **实测(`rustc 1.98.1` + MSVC)**:
+  - `cargo build -p gvpe-ffi --release` exit 0 → `gvpe_ffi.dll`(319,488 B)/
+    `gvpe_ffi.dll.lib`(5,780 B)/ `gvpe_ffi.lib`(13,485,874 B)/
+    `libgvpe_ffi.rlib`(505,186 B)四件套齐出;
+  - `dumpbin /EXPORTS`:`gvpe_ffi_*` **18 个**,与头文件声明逐个对应,
+    **非 `gvpe_ffi_*` 的导出 0 个**(无 Rust 内部符号泄漏);
+  - 一条**只**用 `LoadLibraryA` + `GetProcAddress`(不链接 import lib)的
+    独立 C 程序实测:18/18 符号解析成功,经 DLL 跑完 200 帧 `step_world`,
+    距离关节末态间距 `1.000851`(rest `1.0`,容差 `2e-3`),**全部 PASS**。
+- 新增守护测试 `crate_declares_cdylib_for_dynamic_loading`(`tests/abi.rs`),
+  逐条 pin 住 `cdylib` / `staticlib` / `rlib` 三者都在 —— 少任何一个都是另一种
+  回归(丢 `cdylib` = 产不出 DLL,丢 `staticlib` = C 链接期路径断,
+  丢 `rlib` = 仓内 crate 与测试无法 import)。`gvpe-ffi` 156 → **157**。
+- **分发注意**:`dumpbin /DEPENDENTS` 实测该 DLL 链的是**共享** CRT
+  (`VCRUNTIME140.dll` + `api-ms-win-crt-*`),故目标机需装
+  **VC++ 2015-2022 Redistributable**。好处是与宿主进程共用同一份 CRT,
+  不存在双 CRT 堆不认的问题。
+- **已知未验证项(如实登记)**:FFI 边界理想上应 `panic = "abort"`,但 stable
+  不支持 per-package 的 panic override,故构建时是 `panic = "unwind"`。
+  现状靠代码自身的 `catch_unwind` 兜住并映射到错误码 `6`。一旦某条
+  `extern "C"` 路径漏了 `catch_unwind`,panic 逃逸会 abort 整个宿主进程 ——
+  对 DLL 而言后果比 staticlib 更重。**本批未做逐路径覆盖审计。**
+  详见 `BUILD_VERIFICATION.md` §2.15。
+
 **关节(v0.14)**
 
 - `gvpe_runtime::World` 新增 `add_joint` / `remove_joint` / `joint_count` /
@@ -310,6 +341,10 @@
   `gvpe-it` 的 `case_it_06` 锁定,故 v0.13 选新增入口而非改它的语义。
 - **不产出 `cdylib`**。`gvpe-ffi` 的 `crate-type` 是
   `["staticlib", "rlib"]`,没有动态库,无法 `dlopen` / Unity `DllImport`。
+  —— **状态更新(2026-10-06):上一条原文保留,此项已关闭。** `crate-type` 已加
+  `cdylib`,`gvpe_ffi.dll` 首次构建 + `LoadLibrary` 动态加载实证通过
+  (18/18 导出符号)。**残留**:需 VC++ 2015-2022 Redistributable(共享 CRT),
+  且 `catch_unwind` 的逐路径覆盖度尚未审计。详见 `BUILD_VERIFICATION.md` §2.15。
 - **惯量仅对角**。`inv_inertia_diag` 是 3 分量对角量,无完整惯量张量;
   非均质体 / 视觉形状与碰撞代理不一致时需由调用方用
   `gvpe_ffi_body_set_inertia` 自行覆盖。

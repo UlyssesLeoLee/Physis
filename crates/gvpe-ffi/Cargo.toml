@@ -23,7 +23,12 @@ mock = []
 [lib]
 # FFI 端需要静态库给 C 链接（C# / C++ / Unity DllImport 等），
 # rlib 给 Rust 内部（gvpe-graph / gvpe-vector / 测试）调用。
-crate-type = ["staticlib", "rlib"]
+#
+# v0.15: 新增 `cdylib`。此前本 crate 产不出可 `dlopen` / `LoadLibrary` 的动态库，
+# Unity `DllImport` 与 Unreal 的动态加载路径都走不通 —— 这是商业化的一处硬缺口。
+# Rust 的 cdylib 默认只导出 `#[no_mangle] pub extern "C"` 符号，正好就是本 crate
+# 那 18 个 `gvpe_ffi_*` 入口，不需要额外的导出声明。
+crate-type = ["staticlib", "rlib", "cdylib"]
 
 [dependencies]
 gvpe-core = { workspace = true }

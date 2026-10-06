@@ -20,6 +20,7 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 |---|---|
 | Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
 | Tests | **722** unit + integration tests across all crates (**27** test binaries = 15 lib unit + 12 integration,另 15 个 doc-test target) |
+| Artifacts | `gvpe_ffi.dll` (cdylib, `LoadLibrary` / `DllImport`) + `gvpe_ffi.lib` (staticlib) + `libgvpe_ffi.rlib` — 实测见 `BUILD_VERIFICATION.md` §2.15 |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
 | Branches | `main` (releases) + `dev` (integration). Feature branches short-lived. |
@@ -353,7 +354,13 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 - `ConvexHull` 参与的接触仍走 GJK + EPA,该路径**实测法向不可靠**;
 - 岛级并行未启用(求解器吃的是单个大 `Island`,岛划分目前只用于统计);
 - 惯量仅对角(`inv_inertia_diag`),无完整惯量张量;
-- 无 `cdylib` 产物(只有 `staticlib` / `rlib`),Unity / Unreal 侧需自行封装;
+- 无 `cdylib` 产物 —— **状态更新(2026-10-06):此项已关闭。** `crate-type` 已加
+  `cdylib`,`gvpe_ffi.dll` 首次构建成功,`dumpbin /EXPORTS` 实测导出 18 个
+  `gvpe_ffi_*` 符号且零非预期符号泄漏,并经 `LoadLibrary` + `GetProcAddress`
+  端到端实证通过(Unity `DllImport` / Unreal 动态加载路径已通)。**残留**:该 DLL
+  链**共享** CRT,目标机需装 VC++ 2015-2022 Redistributable;且 stable 不支持
+  per-package `panic = "abort"`,`catch_unwind` 的逐路径覆盖度**尚未审计**。
+  详见 `BUILD_VERIFICATION.md` §2.15;
 - 从未发布过任何版本(仓库无 tag)。
 
 

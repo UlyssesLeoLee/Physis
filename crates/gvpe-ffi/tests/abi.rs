@@ -854,6 +854,50 @@ fn step_advanced_empty_runtime_ok() {
 /// 一旦出现,内层 `*/` 会提前关闭外层注释,把 doc 正文当代码吐出去 ——
 /// 症状是下游 `cl /c` 报一堆莫名其妙的语法错误,离病因很远。
 #[test]
+fn crate_declares_cdylib_for_dynamic_loading() {
+    let manifest = include_str!("../Cargo.toml");
+    let mut saw_lib_section = false;
+    let mut crate_types: Vec<&str> = Vec::new();
+    for raw in manifest.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') {
+            // A new section header ends the [lib] block.
+            saw_lib_section = line == "[lib]";
+            continue;
+        }
+        if !saw_lib_section {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("crate-type") {
+            let rest = rest.trim_start().strip_prefix('=').unwrap_or(rest).trim();
+            crate_types = rest
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(|s| s.trim().trim_matches('"'))
+                .collect();
+            break;
+        }
+    }
+    assert!(
+        crate_types.contains(&"cdylib"),
+        "gvpe-ffi must declare crate-type = [\"cdylib\", ...]: without it the crate \
+         produces no DLL, so Unity DllImport / Unreal dynamic loading cannot work at \
+         all. Found: {crate_types:?}"
+    );
+    // staticlib is the link-time path and rlib is what the in-repo crates import;
+    // dropping either would be a different regression, so pin all three.
+    assert!(
+        crate_types.contains(&"staticlib"),
+        "staticlib must stay declared (C link-time path): {crate_types:?}"
+    );
+    assert!(
+        crate_types.contains(&"rlib"),
+        "rlib must stay declared (in-repo gvpe-graph / gvpe-vector / tests): {crate_types:?}"
+    );
+}
+
+#[test]
 fn header_has_no_nested_block_comments() {
     let header = include_str!("../include/gvpe.h");
     let bytes = header.as_bytes();

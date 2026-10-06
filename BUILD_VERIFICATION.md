@@ -15,6 +15,7 @@
 > | v0.7 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **MSRV 1.75 → 1.98.1 迁移**:§1 / §2.1 / §2.2 / §3 的工具链现状陈述与 MSRV 步骤改为 1.98.1;§2.11 新增小节记录迁移原因（1.75 从未实测 → 声明不可验证）与 `--all-targets` 覆盖范围扩大;§2.11.3 加失效指针并保留原结论原文;§6.3 新增「MSRV 上调对下游集成方的破坏性」记录。§2.11.1 的 1.75 静态论证与其证据、§2.8.1 依赖图快照均**原文保留** |
 > | v0.8 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **v0.14 关节**:§2.3 / §2.4 同步 **15 crate / 722 tests** 实测状态（`gvpe-runtime` 43 → 51、`gvpe-ffi` 142 → 156）;**新增 §2.13「C demo 首次真实编译 + 链接 + 运行」**（此前从未成功编译过，病因是该节记录的 `gvpe.h` 嵌套块注释）;新增 §2.14 记录 v0.6 修订行引用的「§2.13」在本文档中并不存在的编号漂移（该漂移本身未修，仅记录） |
 > | v0.9 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **两项从未实测的门禁首次实跑**:新增 **§2.8.3 `cargo deny check` 首次实测**（首次执行 exit=2、`bans` FAILED，根因 `[bans] wildcards = "deny"` 与 9 处缺 `version` 的 path 依赖相撞;补齐后 exit 0 四项全 ok，并记录 §2.8.1 两处静态推断与实测的出入）;**§2.12 由「5 个 target 全部只做过静态论证」改写为实测表**（5 个 target `cargo check` 全 exit 0 零告警，同时记录「只 check 不 link、覆盖面小于 CI」的边界与「本机两份 1.98.1 toolchain 须经 shim」的坑）;§2.3 补 `LNK1104` 的 2026-10-06 复现实证（exit=101 → 加 `--jobs 2` → 722 passed）。§2.8.1 的依赖图快照与其静态论证**原文保留** |
+> | v0.10 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.15「`cdylib` 动态库:首次构建 + 导出实证」**:`crate-type` 加 `cdylib`,补上「产不出可 `LoadLibrary` 的 DLL」这一商业化硬缺口（§2.13 记的是 staticlib 链接期路径,不能满足 Unity `DllImport` / Unreal 动态加载）。记录 4 个产物大小、`dumpbin /EXPORTS` 的 18/18 导出且**零非预期符号泄漏**、`LoadLibrary` + `GetProcAddress` 端到端实证全部 PASS、以及 `dumpbin /DEPENDENTS` 实测该 DLL 链**共享** CRT（分发需 VC++ 2015-2022 Redistributable）。同时如实标注两项边界：`1.000851` 与 §2.13 的 `1.000472` **不是同一次实验、不可互相校验**；`catch_unwind` 覆盖度**未**逐条审计（stable 不支持 per-package `panic = "abort"`） |
 
 ## 1. 前置条件
 
@@ -578,6 +579,90 @@ v0.6 修订行写「§2.13 新增「共享机器上 cargo 全局 package cache �
 记录」,但**§2.13 此前并不存在** —— 该内容实际以引用块形式落在 §2.3 里。
 按禁回溯叙事,v0.6 那行**原文保留不改**;本节只记录该漂移的现状,并把本节
 (真正的 §2.13)用于 C demo 的构建记录。
+
+### 2.15 `cdylib` 动态库:首次构建 + 导出实证(2026-10-06 新)
+
+§2.13 记的是 **staticlib 的链接期**路径(C 侧用 `/link gvpe_ffi.lib`)。那条路
+**不能**满足 Unity `DllImport` 或 Unreal 的动态加载 —— 它们要的是一个能被
+`LoadLibrary` / `dlopen` 的动态库。此前 `crate-type` 只有
+`["staticlib", "rlib"]`,**产不出任何 DLL**。
+
+**改动**:`crates/gvpe-ffi/Cargo.toml` 的 `crate-type` 加 `cdylib`(一行)。
+Rust 的 cdylib 默认只导出 `#[no_mangle] pub extern "C"` 符号,正好就是本 crate
+那 18 个 `gvpe_ffi_*` 入口,不需要任何额外导出声明。
+
+#### 产物与导出符号(实测)
+
+```
+cargo build -p gvpe-ffi --release     # exit 0, 12s
+```
+
+| 产物 | 大小 | 用途 |
+|---|---|---|
+| `release\gvpe_ffi.dll` | 319,488 B | **新增** —— `LoadLibrary` / `DllImport` |
+| `release\gvpe_ffi.dll.lib` | 5,780 B | 导入库(给显式 import 的 C / C# `P/Invoke` 用) |
+| `release\gvpe_ffi.lib` | 13,485,874 B | 既有 staticlib 路径(§2.13) |
+| `release\libgvpe_ffi.rlib` | 505,186 B | 仓内 crate / 测试用 |
+
+`dumpbin /EXPORTS gvpe_ffi.dll` 的实测结果:
+
+- `gvpe_ffi_*` 符号 **18 个,与头文件声明的 18 个入口逐个对应**;
+- **非 `gvpe_ffi_*` 的导出:0 个** —— 没有 Rust 内部符号泄漏到导出表。
+
+#### 动态加载实证(`LoadLibrary` + `GetProcAddress`,不是链接期导入)
+
+用一条独立的 C 程序(`D:\Temp\cdylib_test.c`,不链接 `gvpe_ffi.lib`、只用
+`LoadLibraryA` / `GetProcAddress`)实测:**全部 PASS**。
+
+```
+[1] GetProcAddress over all 18 declared entries
+  [PASS] LoadLibrary ok
+  resolved 18/18, missing 0
+[2] exercise the physics path through the DLL
+  [PASS] runtime_create / body_count==0 / add_body x2 / add_joint / joint_count==1
+  [PASS] 200x step_world through the DLL returned GVPE_OK(0)
+  stats: substeps=4 pairs=0 manifolds=0 rows=4 islands=1 largest=2
+  [PASS] distance joint held the gap within 2e-3 of 1.0
+        final gap = 1.000851
+ALL PASS (failures=0)
+```
+
+> ⚠️ **`1.000851` 不是 §2.13 里那个 `1.000472`,两者不可互相校验。**
+> 本节的场景是 `dt = 1/60`、`substeps = 4`、`iterations = 8`、跑 200 帧;
+> §2.13 记录的基线用的是另一组参数。两者**各自**满足「距离关节把间距守在
+> 1.0 的 2e-3 内」这一条约束,但**不是同一次实验**。这里只声称:DLL 路径与
+> 静态库路径、Rust 路径**都**满足该约束,**不**声称 DLL 复现了 `1.000472`。
+
+#### 分发注意:该 DLL 链的是**共享** CRT
+
+`dumpbin /DEPENDENTS gvpe_ffi.dll` 实测依赖:
+
+```
+KERNEL32.dll
+VCRUNTIME140.dll
+api-ms-win-crt-math-l1-1-0.dll
+api-ms-win-crt-runtime-l1-1-0.dll
+api-ms-win-crt-heap-l1-1-0.dll
+ntdll.dll
+api-ms-win-core-synch-l1-2-0.dll
+```
+
+即 **dynamic CRT**(不是 static)。两个后果:
+
+- **好处**:DLL 与宿主进程(Unity / Unreal)共用同一份 CRT,不存在「双 CRT 各带
+  一套堆」导致跨边界传指针后堆不认的经典问题。
+- **代价**:目标机器必须装有 **VC++ 2015-2022 Redistributable**。Unity 的
+  Windows 播放器通常已自带,Unreal 打包机同理;独立工具 / 服务器场景需要显式
+  安装。
+
+> ⚠️ **panic 边界的诚实说明。** `crates/gvpe-ffi/Cargo.toml` 末尾的注释指出:
+> FFI 边界理想上应 `panic = "abort"`,但 **stable 不支持 per-package 的 panic
+> override**(`-Z profile-rustflags` 需 nightly),所以本 crate 构建时是
+> `panic = "unwind"`。现状是**代码自身**用 `catch_unwind` 把 panic 兜住并映射成
+> 错误码 `6`(`GVPE_ERR_PANIC`)。但这意味着:**一旦某条 `extern "C"` 路径漏了
+> `catch_unwind`,panic 逃逸出 FFI 边界会 abort 整个进程** —— 对 DLL 宿主来说
+> 后果比 staticlib 更重(staticlib 的调用方在自己进程内,DLL 崩的是整个宿主)。
+> 本节**未**做逐条路径的 `catch_unwind` 覆盖审计,这是**已知未验证项**。
 
 
 ## 3. 已知坑
