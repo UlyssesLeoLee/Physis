@@ -536,6 +536,96 @@ impl RowPartition {
     }
 }
 
+/// `slot_index` → 稠密索引映射的缓存（`KNOWN_GAPS` #4 的"缓存，但结构上不可能
+/// 读到旧值"）。
+///
+/// # 守卫的密封性论证
+///
+/// [`Self::map`] 只由三样输入决定：`order`、`slot_high_water`，以及 `order` 里
+/// 每个句柄的 `bodies.get` 结果与 `body.slot_index`。而这三样在 `order` 与
+/// `slot_high_water` 都不变时**逐项可证不变**：
+///
+/// 1. `order` 只会变于 [`World::add_body`] 的 `push` 与 [`World::remove_body`]
+///    的 `remove` —— 改动点已穷举：全仓仅此两处（`World` 只有一个构造器
+///    [`World::with_capacity`]，无 `from_*` / `clear` / `reset` / 反序列化
+///    路径，`World` 也不导出 `&mut BodySlab` 的逃逸口）。
+/// 2. `slot_high_water` 就是 `BodySlab::next_slot`，只被 `take_slot()` 推进，
+///    而 `take_slot()` 只在 `insert_dynamic` / `insert_static` 里被调 —— **只增
+///    不减**，`BodySlab::remove` 不碰它。
+/// 3. `bodies.get(handle)` 的有效性由 `Slab` 的 generation 决定，唯一能翻转它
+///    的操作是 `Slab::free`（generation 自增），而它只能经 `BodySlab::remove`
+///    到达 —— `World::remove_body` 里它与 `order.remove(i)` **成对出现**、
+///    中间无提前返回（`?` 在前，失败即整体不改动）。槽位被复用时新句柄的
+///    generation 已自增，必然不同于 `order` 里的旧句柄，于是 `order` 内容必变。
+/// 4. `body.slot_index` 只在 `RigidBody::new_dynamic` / `new_static` 构造时由
+///    `take_slot()` 写入，此后全仓**无第二个写入点** —— 故它跟着句柄走，句柄
+///    不变故它不变。
+///
+/// 于是「`order` 与 `slot_high_water` 都不变」蕴含「映射逐位不变」。
+///
+/// # 为什么**不**用"记得在每个改动点 bump 的 epoch / version"
+///
+/// 那类设计要求每条改动路径都记得更新计数器，漏一处就**静默**返回过期值 ——
+/// 过期映射会让行解析到**错误的物理岛**，本仓已为此吃过两次亏。故本类型
+/// **不含任何计数器**：有效性完全由真实输入（`order` 的快照 + 映射长度）判定。
+#[derive(Debug, Default)]
+struct SlotDenseCache {
+    /// 计算 [`Self::map`] 时 `order` 的快照（`World::order` 的一份拷贝）。
+    ///
+    /// 命中判定就是它与 `World::order` 的逐元素比较（`Vec` 的 `PartialEq` 是
+    /// memcmp 式扫描，**零分配**）。
+    order: Vec<BodyHandle>,
+    /// `slot_index` → 稠密索引；`u32::MAX` = 该槽位无活跃体。
+    ///
+    /// **长度即缓存住的高水位**：填表时恒按当时的 `slot_high_water` 开，故不必
+    /// 再单存一个 `cached_high_water` —— 多存一份就多一处可能与 `map.len()`
+    /// 失配的状态，而 `map.len()` 本身就是那次高水位的证词。
+    map: Vec<u32>,
+}
+
+impl SlotDenseCache {
+    /// 取 `slot_index` → 稠密索引映射，必要时现填缓存。
+    ///
+    /// 返回的借用**只**挂在 `self`（`cache`）上：`bodies` / `order` 的借用在本
+    /// 方法返回时即结束。调用方因此能在持有返回值的同时继续可变借用 `World`
+    /// 的**其它**字段（分区重建要 `&mut World::partition`）。
+    ///
+    /// 命中时不做任何分配；未命中时复用两块缓冲的容量（见
+    /// [`fill_slot_to_dense`]）。
+    fn get_or_fill<'a>(&'a mut self, bodies: &BodySlab, order: &[BodyHandle]) -> &'a [u32] {
+        // `map.len()` 这一项不是冗余判据：`order` 相同而高水位变过（加体）时，
+        // 旧映射短了一截，按它下标读会漏掉新槽位。
+        if self.order != order || self.map.len() != bodies.slot_high_water() {
+            fill_slot_to_dense(&mut self.map, bodies, order);
+            self.order.clear();
+            self.order.extend_from_slice(order);
+        }
+        &self.map
+    }
+}
+
+/// 现填一份 `slot_index` → 稠密索引映射到 `map`（**复用其容量**）。
+///
+/// [`World::slot_to_dense`]（现算）与 [`SlotDenseCache::get_or_fill`]（缓存）
+/// 共用这一份逻辑 —— 两者同源同构，区别只在"存哪"，不在"算什么"。
+///
+/// `clear` + `resize` 而非 `vec![..]`：容量足够时不再向分配器要内存。
+fn fill_slot_to_dense(map: &mut Vec<u32>, bodies: &BodySlab, order: &[BodyHandle]) {
+    // **长度必须按 `slot_high_water` 开、值才填稠密索引**：两者同域，混用即
+    // `9fd19d8` 修的那类错位。
+    let high_water = bodies.slot_high_water();
+    map.clear();
+    map.resize(high_water, u32::MAX);
+    for (dense, handle) in order.iter().copied().enumerate() {
+        if let Some(body) = bodies.get(handle) {
+            let slot = body.slot_index as usize;
+            if slot < high_water {
+                map[slot] = dense as u32;
+            }
+        }
+    }
+}
+
 /// 世界：body 池 + 帧循环。
 ///
 /// ## 索引契约
@@ -595,6 +685,12 @@ pub struct World {
     /// `端点 >= body_count` 的边**静默丢弃**。把 `slot_index` 直接当稠密
     /// 索引用，会让「加体 → 删体 → step」之后的接触边整条消失。
     dense_of_slot: Vec<u32>,
+    /// `slot_index` → 稠密索引映射的**跨子步缓存**，供分区重建的每子步热路径用。
+    ///
+    /// 与 [`Self::dense_of_slot`] 同源同构却是两份独立缓冲，且**各自按各自的
+    /// 时机刷新**：`dense_of_slot` 由 `build_islands` 每子步重填，本缓存由
+    /// [`SlotDenseCache::get_or_fill`] 在 `order` / 高水位变化时才重填。
+    slot_dense: SlotDenseCache,
     /// 求解器（`dt` 每子步改写，见 `gvpe_solver::Solver::set_dt`）。
     solver: Solver,
     /// 本子步的物理岛（`build_islands` 每子步重建，喂给 `islands.rebuild`）。
@@ -651,6 +747,7 @@ impl World {
             joint_order: Vec::new(),
             joint_live: Vec::new(),
             dense_of_slot: Vec::new(),
+            slot_dense: SlotDenseCache::default(),
             solver: Solver::new(SolverConfig {
                 iterations: cfg.iterations,
                 bias_beta: cfg.bias_beta,
@@ -1079,26 +1176,25 @@ impl World {
 
     /// 现算一份 `slot_index` → 稠密索引映射（`u32::MAX` = 该槽位无活跃体）。
     ///
+    /// **每次都新分配一份** —— 只服务两类调用方：只读的
+    /// [`Self::partition_rows_by_island`]（收 `&self`，填不了缓存）与测试的
+    /// 对照 oracle。热路径（[`Self::solve_partitioned`]，**每子步**一次）走
+    /// [`SlotDenseCache::get_or_fill`]，那条路上不再有每子步的分配。
+    ///
     /// 与 [`Self::dense_of_slot`] 缓存**同源同构**（同一份 `order` + 同一个
-    /// `slot_high_water`），区别只在**现算 vs 读缓存**：分区是只读查询，可能在
-    /// 子步之外被调用，而 `dense_of_slot` 只在 `build_islands` 里刷新 —— 增删体
-    /// 后不步进就读它，会把「稠密索引整体左移」这个事实漏在旧缓存里。
+    /// `slot_high_water` + 同一份 [`fill_slot_to_dense`] 填充逻辑），区别只在
+    /// **现算 vs 读缓存**：分区是只读查询，可能在子步之外被调用，而
+    /// `dense_of_slot` 只在 `build_islands` 里刷新 —— 增删体后不步进就读它，
+    /// 会把「稠密索引整体左移」这个事实漏在旧缓存里。
     /// `partition_rows_by_island` 还额外用 `islands.body_count() == body_count()`
     /// 拦下这种不同步，但映射本身先算对，两者不互相依赖。
     ///
-    /// **长度必须按 `slot_high_water` 开、值才填稠密索引**：两者同域，混用即
-    /// `9fd19d8` 修的那类错位。
+    /// 取舍：只读查询**继续现算**而不是也缓存 —— 它不是热路径，且 `&self`
+    /// 签名本就不该为"填缓存"而放宽到 `&mut self`（那会把一个纯查询的调用
+    /// 点变成可变借用，进而传染给它的所有调用方）。
     fn slot_to_dense(&self) -> Vec<u32> {
-        let high_water = self.bodies.slot_high_water();
-        let mut map = vec![u32::MAX; high_water];
-        for (dense, handle) in self.order.iter().copied().enumerate() {
-            if let Some(body) = self.bodies.get(handle) {
-                let slot = body.slot_index as usize;
-                if slot < high_water {
-                    map[slot] = dense as u32;
-                }
-            }
-        }
+        let mut map = Vec::new();
+        fill_slot_to_dense(&mut map, &self.bodies, &self.order);
         map
     }
 
@@ -1296,14 +1392,27 @@ impl World {
     /// `gvpe-ffi` 的穷尽 `match` 钉住（新增变体会连带改 C 侧错误码表）。
     fn solve_partitioned(&mut self, stats: &mut StepStats) -> Result<(), RuntimeError> {
         // 分区失败 → 退回整份行序（见本方法文档末节）。
+        //
+        // 映射走缓存而非现算：`order` 在两次增删体之间不变，故稳态下（本分支
+        // 首次填充之后）每帧 `substeps` 次调用**全部命中**，一次分配都不做；
+        // 只有增删体或首次调用才真正重填一次。
+        //
+        // 借用说明（三处都必须不相交，故先各自取值）：
+        // - `dense_body_count` 先算出来 —— `body_count()` 收 `&self`（整个
+        //   `World`），会与 `slot_dense` 的 `&mut` 冲突；
+        // - `get_or_fill` 的返回值只挂在 `self.slot_dense` 上，`&self.bodies` /
+        //   `&self.order` 的借用当场结束；
+        // - 于是 `&mut self.partition`（重绑定借用）与上两者是不同字段，并存合法。
+        let dense_body_count = self.body_count();
+        let slot_to_dense = self.slot_dense.get_or_fill(&self.bodies, &self.order);
         if self
             .partition
             .rebuild_into(
                 &self.rows,
                 &self.islands,
                 &self.bodies,
-                &self.slot_to_dense(),
-                self.body_count(),
+                slot_to_dense,
+                dense_body_count,
             )
             .is_err()
         {
@@ -2383,6 +2492,238 @@ mod tests {
             stats.island_count >= 3,
             "前置：场景必须 >= 3 个岛，实测 {}",
             stats.island_count
+        );
+    }
+
+    // ───────────── `slot_to_dense` 的跨子步缓存 ─────────────
+
+    /// 缓存守护用的场景：两个岛、每岛两球接触、`substeps = 4`。
+    ///
+    /// 与 [`three_island_scene`] 分开：那个是 `substeps = 1` 且为分区校验而造，
+    /// 而这里要验的是"一帧内多次走热路径"，故必须 `substeps > 1`。
+    /// 重力取零：位姿不动、接触逐帧保持，前置（"场景真的产出约束行"）稳定。
+    fn slot_cache_scene() -> World {
+        let mut w = World::new(WorldConfig {
+            substeps: 4,
+            gravity: Vec3::ZERO,
+            ..WorldConfig::default()
+        });
+        w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(0.9, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(20.0, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(20.9, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w
+    }
+
+    /// 取「稠密索引 → 槽位」的对应。
+    fn slots_by_dense(w: &World) -> Vec<usize> {
+        (0..w.body_count())
+            .map(|d| {
+                let h = w.order[d as usize];
+                w.bodies.get(h).expect("句柄应有效").slot_index as usize
+            })
+            .collect()
+    }
+
+    /// 连续多帧、且一帧多子步：缓存与现算逐位相同，行仍解析到正确的岛。
+    ///
+    /// [`StepStats::partition_fallbacks`] 恒为 0 只说明**没报错**、不说明
+    /// **分对了** —— 映射若错了，分区会把行安到错的岛里且一声不响。故这里
+    /// 除了逐槽位比映射，还把每个行端点经映射回稠密索引后落到岛域内也钉住。
+    #[test]
+    fn cache_survives_repeated_steps() {
+        let mut w = slot_cache_scene();
+        w.step(1.0 / 60.0).unwrap();
+        assert!(
+            !w.rows.is_empty(),
+            "前置：场景必须真的产出约束行，否则本测试是空断言"
+        );
+        let map_ptr = w.slot_dense.map.as_ptr();
+
+        for frame in 0..5 {
+            let stats = w.step(1.0 / 60.0).unwrap();
+            assert_eq!(
+                stats.partition_fallbacks, 0,
+                "第 {frame} 帧：索引域自洽时不得退回整份行序"
+            );
+            let fresh = w.slot_to_dense();
+            let cached = w.slot_dense.get_or_fill(&w.bodies, &w.order);
+            assert_eq!(
+                cached,
+                fresh.as_slice(),
+                "第 {frame} 帧：缓存里的映射须与现算逐位相同"
+            );
+            for row in &w.rows {
+                for end in [row.body_a, row.body_b] {
+                    let slot = w.bodies.get(end).expect("端点句柄应有效").slot_index as usize;
+                    let dense = cached[slot];
+                    assert_ne!(
+                        dense,
+                        u32::MAX,
+                        "第 {frame} 帧：端点槽位 {slot} 应映到稠密索引"
+                    );
+                    assert!(
+                        w.islands.island_of(dense).is_some(),
+                        "第 {frame} 帧：稠密索引 {dense} 应落在岛映射域内"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            w.slot_dense.map.as_ptr(),
+            map_ptr,
+            "`order` 未变，缓存不该另取缓冲（基址不变 = 用的还是同一块内存）"
+        );
+    }
+
+    /// **加体后不步进**：缓存必须已经失效，映射反映新布局。
+    ///
+    /// 这是缓存最危险的形状 —— `step` 之后的缓存是热的。若失效判定漏掉"增体"
+    /// 这一半，新增槽位在旧映射里根本没有条目（`u32::MAX`），分区便拿它去
+    /// 解析行：要么报错，要么解析到**错误的岛**。
+    #[test]
+    fn add_body_invalidates_cache() {
+        let mut w = slot_cache_scene();
+        w.step(1.0 / 60.0).unwrap(); // 缓存已热
+        let old_count = w.body_count();
+        let old_slots = slots_by_dense(&w);
+
+        // 不步进，直接加体。
+        let added = w
+            .add_body(BodyDesc::sphere(Vec3::new(40.0, 0.0, 0.0), 0.2, 1.0))
+            .unwrap();
+        assert_eq!(added, old_count, "新增体的稠密索引应接在末尾");
+
+        let fresh = w.slot_to_dense();
+        let new_slot = slots_by_dense(&w)[added as usize];
+        let cached = w.slot_dense.get_or_fill(&w.bodies, &w.order);
+        assert_eq!(
+            cached,
+            fresh.as_slice(),
+            "加体后缓存必须已失效并按新布局重算"
+        );
+        assert_eq!(
+            cached.len(),
+            w.bodies.slot_high_water(),
+            "映射长度须按槽位高水位开"
+        );
+
+        // 旧体的稠密索引一个都不许动（追加发生在末尾）。
+        for (d, &slot) in old_slots.iter().enumerate() {
+            assert_eq!(cached[slot], d as u32, "旧体 {d} 的稠密索引不应被加体改动");
+        }
+        // 新体拿到**自己**的稠密索引（过期缓存会让这里拿到 `u32::MAX`）。
+        assert_eq!(cached[new_slot], added, "新增体应拿到自己的稠密索引");
+
+        // 公开只读分区 API 仍须自报岛映射已过期，而不是拿旧岛号硬算。
+        assert!(
+            matches!(
+                w.partition_rows_by_island(),
+                Err(RowPartitionError::StaleIslands { .. })
+            ),
+            "加体后不步进，岛映射仍是上一帧的 → 公开 API 必须报 StaleIslands"
+        );
+    }
+
+    /// 守卫的**长度**那一半：即便 `order` 快照是对的，只要映射长度与高水位
+    /// 不符就必须重填。
+    ///
+    /// 为什么必须单独钉：增体时 `order` 与高水位**总是**同变（`add_body` 先
+    /// 插 slab、再 `order.push`），故对所有**可达**路径而言 `order` 判据已经
+    /// 足够 —— 反证见"改坏守卫"的实测记录。长度判据兜的是那条唯一例外：
+    /// `add_body` 里 `bodies.get_mut` 的 `?` 在 `order.push` **之前**返回
+    /// `Err`（刚插进去的句柄取不到，实测不可达），此时 `order` 没变而高水位
+    /// 已经涨了，只有长度判据能抓到。手工把缓存改坏来构造该状态。
+    #[test]
+    fn cache_refills_when_length_disagrees_with_high_water() {
+        let mut w = slot_cache_scene();
+        w.step(1.0 / 60.0).unwrap();
+        let fresh = w.slot_to_dense();
+        assert!(fresh.len() > 1, "前置：场景必须不止一个槽位");
+
+        // 制造"`order` 快照正确、映射却短了一截"的缓存。
+        w.slot_dense.map.truncate(fresh.len() - 1);
+        let cached = w.slot_dense.get_or_fill(&w.bodies, &w.order);
+        assert_eq!(
+            cached.len(),
+            w.bodies.slot_high_water(),
+            "长度与高水位不符时必须重填（哪怕 `order` 看着是对的）"
+        );
+        assert_eq!(cached, fresh.as_slice(), "重填后的映射须与现算逐位相同");
+    }
+
+    /// **删体后不步进**：缓存必须已经失效，且稠密索引整体左移。
+    ///
+    /// 删的是**非末尾项**（稠密索引 1）：`remove_body` 是保序压缩而非
+    /// swap_remove（见 [`World`] 的索引契约），故其后每个体的稠密索引都减 1。
+    /// 过期缓存恰好会让它们**保持不变** —— 行于是静默解析到错误的岛。
+    #[test]
+    fn remove_body_invalidates_cache() {
+        const MID: u32 = 1;
+        let mut w = slot_cache_scene();
+        w.step(1.0 / 60.0).unwrap(); // 缓存已热
+        let old_count = w.body_count();
+        assert!(
+            old_count > MID + 1,
+            "前置：删非末尾项需要至少 3 个体，实测 {old_count}"
+        );
+        let old_slots = slots_by_dense(&w);
+        let old_handles: Vec<BodyHandle> = (0..old_count).map(|d| w.order[d as usize]).collect();
+        assert_eq!(
+            w.slot_to_dense()[old_slots[MID as usize]],
+            MID,
+            "前置：删前该槽位应映到稠密索引 {MID}"
+        );
+
+        w.remove_body(MID).unwrap(); // 不步进，直接删体
+        assert_eq!(w.body_count(), old_count - 1);
+
+        let fresh = w.slot_to_dense();
+        // （新布局先取出来：`get_or_fill` 会 `&mut` 借走 `slot_dense`，之后就不能
+        // 再整份借 `w` 了。）
+        let new_layout: Vec<(u32, usize, BodyHandle)> = (0..w.body_count())
+            .map(|d| (d, slots_by_dense(&w)[d as usize], w.order[d as usize]))
+            .collect();
+        let cached = w.slot_dense.get_or_fill(&w.bodies, &w.order);
+        assert_eq!(
+            cached,
+            fresh.as_slice(),
+            "删体后缓存必须已失效并按新布局重算"
+        );
+        assert_eq!(
+            cached.len(),
+            w.bodies.slot_high_water(),
+            "删体不降高水位，故映射长度不变（这也是守卫里必须比长度的一项）"
+        );
+
+        // 被删体的槽位必须落到 `u32::MAX`，不得残留旧稠密索引。
+        assert_eq!(
+            cached[old_slots[MID as usize]],
+            u32::MAX,
+            "被删体的槽位不应再映到任何稠密索引"
+        );
+        // 保序压缩的直接证据：MID 之前的体原地不动，MID 之后的体**左移一位**。
+        // （`remove_body` 不用 swap_remove —— 见 `World` 的索引契约。）
+        for (new_d, slot, handle) in new_layout {
+            let old_d = if new_d < MID { new_d } else { new_d + 1 };
+            assert_eq!(
+                handle, old_handles[old_d as usize],
+                "保序压缩：新稠密索引 {new_d} 应装着旧稠密索引 {old_d} 的体"
+            );
+            assert_eq!(
+                cached[slot], new_d,
+                "旧稠密索引 {old_d} 的体，其槽位现在必须映到左移后的 {new_d}"
+            );
+        }
+        assert!(
+            matches!(
+                w.partition_rows_by_island(),
+                Err(RowPartitionError::StaleIslands { .. })
+            ),
+            "删体后不步进，岛映射仍是上一帧的 → 公开 API 必须报 StaleIslands"
         );
     }
 }
