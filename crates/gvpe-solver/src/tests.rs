@@ -1067,3 +1067,243 @@ fn row_error_aborts_before_integrate_and_sleep_tick() {
         "报错后 tick_sleep 不得 tick"
     );
 }
+
+// ───────── 惰性行短路（`KNOWN_GAPS` #2）─────────
+
+/// 静止方块压在地面的法向冲量的**理论量级**（牛顿第二定律，单子步）。
+///
+/// 一个质量 `m` 的方块静止贴在地面上时，接触必须在**每个子步**恰好抵消重力带来的
+/// 速度增量，即法向冲量 `≈ m * g * dt`。本测试用它当物理判据的标尺：真实求解出来
+/// 的 `lambda` 应当落在这个量级附近，而不是随帧数线性发散。
+const SUPPORT_IMPULSE_MGDT: f32 = 1.0 * 9.81 * (1.0 / 60.0);
+
+/// 惰性行（两端都不活跃）**不被求解**，`lambda` 冻结在暖启动带来的值上。
+///
+/// ## 这条守护的是什么
+///
+/// `Solver::solve_row` 里有一段「惰性行短路」：一行的两端都静态或都已入睡时直接
+/// 返回，不动 `lambda`、不动 scratch。没有它会怎样：
+///
+/// `Solver::flush_scratch` 对静态 / 睡眠成员**不施加**冲量 ⇒ 这类行的 body 速度在
+/// 整轮 `iterations` 里冻结 ⇒ `jv` 恒定 ⇒ `delta_lambda = -inv_k * (jv + bias)`
+/// 每轮**完全相同** ⇒ `lambda` 每子步被推高 `iterations × |bias| / k`，**线性无界**。
+///
+/// 行切片跨 `solve` 调用持久（= warm-start），所以这个增长会**逐帧复合**：静止方块
+/// 在 120 帧内把 `lambda` 推到 `O(100)` 量级（正确值 ≈ `SUPPORT_IMPULSE_MGDT`），
+/// 约 1000×。能量层面的后果：唤醒那一刻这份虚假冲量一次性释放。
+///
+/// ## 三件事一起验
+///
+/// 1. **冻结**：lambda 保持喂进去的暖初值，一位不差；
+/// 2. **对照**：把睡眠体唤醒成活跃体后，同一行**会**被解（lambda 变化）——
+///    否则短路判据过宽，把正常行也吞了；
+/// 3. **两个都静态**仍走原路径返回 [`SolverError::DegenerateJacobian`]
+///    （不被短路吞掉）。
+#[test]
+fn dormant_row_is_not_solved_and_keeps_its_warm_start_lambda() {
+    const WARM_LAMBDA: f32 = 0.163_5; // ≈ SUPPORT_IMPULSE_MGDT，1 kg / dt=1/60
+    const ITERATIONS: u32 = 12;
+    const DT: f32 = 1.0 / 60.0;
+
+    /// 睡眠阈值拉到 `1.0e6`（本组断言只关心行的求解，不关心入睡状态机）。
+    fn build() -> (
+        Solver,
+        BodySlab,
+        gvpe_core::BodyHandle,
+        gvpe_core::BodyHandle,
+    ) {
+        let solver = Solver::new(SolverConfig {
+            iterations: ITERATIONS,
+            dt: DT,
+            bias_beta: 0.2,
+            sleep: SleepConfig {
+                lin_threshold: 1.0e6,
+                ang_threshold: 1.0e6,
+                frames_below_to_sleep: 1000,
+            },
+            friction: FrictionConfig { mu: 0.3 },
+        });
+        let mut bodies = BodySlab::new();
+        let (h_ground, _) = bodies.insert_static().unwrap();
+        let (h_body, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        (solver, bodies, h_ground, h_body)
+    }
+
+    /// 造一行穿透的法向接触，并预置暖启动 lambda。
+    fn penetrating_row(a: gvpe_core::BodyHandle, b: gvpe_core::BodyHandle) -> ConstraintRow {
+        let mut row = ConstraintRow::contact_normal(
+            a,
+            b,
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, -0.3, 0.0),
+            Vec3::new(0.0, -0.3, 0.0),
+            -0.2 * 0.5 / DT,
+        );
+        row.lambda = WARM_LAMBDA;
+        row
+    }
+
+    // ── ① 惰性：lambda 冻结 ──
+    let (mut solver, mut bodies, h_ground, h_body) = build();
+    bodies.get_mut(h_body).unwrap().sleep = SleepState::Sleeping;
+    let mut island = Island::new();
+    island.push(penetrating_row(h_ground, h_body));
+    solver.solve(&mut island, &mut bodies).unwrap();
+    assert_eq!(
+        island.rows[0].lambda.to_bits(),
+        WARM_LAMBDA.to_bits(),
+        "惰性行必须**冻结** lambda（逐位比较）：不求解 ⇒ 不累积 ⇒ 暖初值原样保留。\
+         实测 {}，若不等于 {WARM_LAMBDA} 说明惰性行仍在累积。",
+        island.rows[0].lambda
+    );
+
+    // ── ② 对照：唤醒后同一行会被解 ──
+    //     否则短路判据过宽（把「有端活跃」的行也吞了）。
+    let (mut solver, mut bodies, h_ground, h_body) = build();
+    bodies.get_mut(h_body).unwrap().sleep = SleepState::Active;
+    let mut island = Island::new();
+    island.push(penetrating_row(h_ground, h_body));
+    solver.solve(&mut island, &mut bodies).unwrap();
+    assert_ne!(
+        island.rows[0].lambda.to_bits(),
+        WARM_LAMBDA.to_bits(),
+        "有一端活跃的行**必须**被求解：lambda 应偏离暖初值。\
+         仍等于 {WARM_LAMBDA} 说明惰性短路判据过宽。"
+    );
+
+    // ── ③ 两个都静态：仍返回 DegenerateJacobian，不被短路吞掉 ──
+    let mut bodies = BodySlab::new();
+    let (h_a, _) = bodies.insert_static().unwrap();
+    let (h_b, _) = bodies.insert_static().unwrap();
+    let mut solver = Solver::default();
+    let mut island = Island::new();
+    island.push(penetrating_row(h_a, h_b));
+    assert!(
+        matches!(
+            solver.solve(&mut island, &mut bodies),
+            Err(SolverError::DegenerateJacobian)
+        ),
+        "两个静态体的接触 `effective_mass == 0`，必须仍然报 DegenerateJacobian；\
+         被惰性短路吞成 Ok(()) 就等于把一个真实错误悄悄变成了成功"
+    );
+}
+
+/// 物理判据：静止堆叠的法向 `lambda` 在多帧后**不得线性发散**。
+///
+/// 这条是 `KNOWN_GAPS` #2 的**能量 / 动量层面**判据 —— 与
+/// `dormant_row_is_not_solved_and_keeps_its_warm_start_lambda` 的机制判据互补：
+/// 那条钉住「短路存在且只对惰性行生效」，本条钉住「因此 λ 不再虚高」。
+///
+/// ## 物理依据
+///
+/// 1 kg 方块静止贴在静态地面上时，接触法向冲量每子步只需抵消重力带来的速度增量
+/// `g * dt`，即 `SUPPORT_IMPULSE_MGDT` ≈ 0.1635。这是**有界**的量：真实世界里
+/// 支撑力不随时间增长。而修复前的实测是每帧固定 +1.95，120 帧到 192.95
+/// （≈ 1180×）—— 一个静止堆叠攒出了 `O(100)` 的法向冲量，等价于「接触面在往上喷」。
+///
+/// ## 场景
+///
+/// 复刻 `KNOWN_GAPS` #2 的复现方式：静态地面 + 1 kg 动态方块，穿透 0.5、
+/// `bias_beta = 0.2`、`dt = 1/60`、`iterations = 12`。行切片跨帧复用（= warm-start
+/// 生效，λ 跨帧保留）。入睡阈值按仓库既有口径取 `0.06`（必须大于每子步重力速度增量
+/// `9.81 / 240 ≈ 0.0409`，否则永不入睡）。
+#[test]
+fn dormant_stack_normal_lambda_stays_within_support_impulse_over_many_frames() {
+    const FRAMES: usize = 120;
+    const SUBSTEPS: u32 = 4;
+    const DT: f32 = 1.0 / 60.0;
+    const SUBSTEP_DT: f32 = DT / 4.0;
+    const GRAVITY: f32 = -9.81;
+    const HALF_HEIGHT: f32 = 0.30;
+    /// 判据上限：真实支撑冲量的 20 倍。给求解器的收敛残差留足余量，
+    /// 同时仍比修复前的 192.95 低一个数量级以上 —— 阈值选在两个量级之间。
+    const LAMBDA_CEILING: f32 = SUPPORT_IMPULSE_MGDT * 20.0;
+
+    let mut solver = Solver::new(SolverConfig {
+        iterations: 12,
+        dt: SUBSTEP_DT,
+        bias_beta: 0.2,
+        sleep: SleepConfig {
+            lin_threshold: 0.06,
+            ang_threshold: 0.06,
+            frames_below_to_sleep: 8,
+        },
+        friction: FrictionConfig { mu: 0.4 },
+    });
+    let mut bodies = BodySlab::new();
+    let (h_ground, _) = bodies.insert_static().unwrap();
+    let (h_box, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+    bodies.get_mut(h_ground).unwrap().position = Vec3::ZERO;
+    bodies.get_mut(h_box).unwrap().position = Vec3::new(0.0, HALF_HEIGHT, 0.0);
+
+    let normal = Vec3::new(0.0, 1.0, 0.0);
+    let r = Vec3::new(0.0, -HALF_HEIGHT, 0.0);
+    let mut island = Island::new();
+    island.push(ConstraintRow::contact_normal(
+        h_ground, h_box, normal, r, r, 0.0,
+    ));
+
+    let mut lambdas = Vec::with_capacity(FRAMES);
+    let mut slept_at_frame = usize::MAX;
+    for frame in 0..FRAMES {
+        // 逐帧按真实穿透重算 bias（与 `gvpe-runtime` 帧循环一致）：
+        // 固定一个 bias 会把方块驱到恒定分离速度、顶上天、永不入睡。
+        let box_y = bodies.get(h_box).unwrap().position.y;
+        let penetration = (HALF_HEIGHT - box_y).max(0.0);
+        island.rows[0].bias = -0.2 * penetration / SUBSTEP_DT;
+
+        for _ in 0..SUBSTEPS {
+            let mass = bodies.get(h_box).unwrap().mass;
+            let body = bodies.get_mut(h_box).unwrap();
+            body.accumulated_force = body.accumulated_force + Vec3::new(0.0, GRAVITY * mass, 0.0);
+            solver.solve(&mut island, &mut bodies).unwrap();
+        }
+        if slept_at_frame == usize::MAX && bodies.get(h_box).unwrap().sleep == SleepState::Sleeping
+        {
+            slept_at_frame = frame;
+        }
+        lambdas.push(island.rows[0].lambda);
+    }
+
+    // 前提：本场景**真的**跑到了「方块入睡」这一步 —— 否则下面的判据是空跑。
+    assert_ne!(
+        slept_at_frame,
+        usize::MAX,
+        "前提失效：方块必须在 {FRAMES} 帧内入睡，否则本测试测不到惰性行"
+    );
+    let lambda_first = lambdas[0];
+    let lambda_mid = lambdas[FRAMES / 2];
+    let lambda_last = lambdas[FRAMES - 1];
+    println!(
+        "dormant-lambda 轨迹：frame {slept_at_frame} 入睡，\
+         frame 0 λ={lambda_first:.6}，frame {} λ={lambda_mid:.6}，\
+         frame {FRAMES} λ={lambda_last:.6}\
+         （理论量级 m·g·dt={SUPPORT_IMPULSE_MGDT:.6}，判据上限 {LAMBDA_CEILING:.6}）",
+        FRAMES / 2,
+    );
+
+    // 判据 1（物理量级）：末态 λ 必须落回真实支撑冲量的量级。
+    // 修复前实测末态 222.587296 —— 比这条上限（3.27）高 68×。
+    let final_lambda = lambdas[FRAMES - 1];
+    assert!(
+        final_lambda.abs() <= LAMBDA_CEILING,
+        "静止堆叠的法向 lambda 在 {FRAMES} 帧后跑到 {final_lambda}，\
+         超过支撑冲量理论值 {SUPPORT_IMPULSE_MGDT} 的 20 倍（上限 {LAMBDA_CEILING}）—— \
+         惰性行仍在无界累积（KNOWN_GAPS #2 未修好）。\
+         轨迹：{lambdas:?}"
+    );
+
+    // 判据 2（无发散）：入睡之后 λ 必须**逐位冻结** —— 一个 bit 都不许动。
+    // 这比「末值够小」更强：它直接钉住「惰性行不被求解」这个机制，
+    // 而且对帧数免疫（跑 1200 帧也必须一位不差）。
+    let frozen = lambdas[slept_at_frame];
+    for (offset, lambda) in lambdas[slept_at_frame + 1..].iter().enumerate() {
+        assert_eq!(
+            lambda.to_bits(),
+            frozen.to_bits(),
+            "入睡后第 {} 帧的 lambda = {lambda}，与入睡帧的 {frozen} 不一致 —— \
+             惰性行仍被求解（jn 冻结 ⇒ delta_lambda 每轮相同 ⇒ λ 每子步爬升）。",
+            offset + 1
+        );
+    }
+}

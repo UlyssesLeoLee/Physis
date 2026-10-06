@@ -469,6 +469,50 @@ impl Solver {
             generation: row.body_b.generation,
         })?;
 
+        // ── 惰性行短路（`KNOWN_GAPS` #2）──────────────────────────────────
+        //
+        // 一行的两端都「不活跃」（静态或已入睡）时，这一行无事可做：不求解、
+        // 不动 `lambda`、不动 scratch。
+        //
+        // ## 为什么必须有这一步
+        //
+        // [`Solver::flush_scratch`] 对静态 / 睡眠成员**只清零、不施加**冲量。
+        // 于是这类行的两个 body 在整轮 `iterations` 里速度**冻结** ⇒ `jv` 恒定
+        // ⇒ `delta_lambda = -inv_k * (jv + row.bias)` 每轮**逐位相同**，而
+        // `solve_row` 每轮都把它加进 `row.lambda`。`lambda` 因此每子步被推高
+        // `iterations × |residual| / k`，**线性无界**。
+        //
+        // 行切片跨 `solve` 调用持久（= 本仓的 warm-start 载体），所以这个增长
+        // 会**逐帧复合**。实测静止方块（1 kg，压在静态地面上，`dt = 1/60`、
+        // `iterations = 12`）每帧固定 +1.88，120 帧后 `lambda` 达 **222.59**，
+        // 而真实支撑冲量约 `m·g·h = 0.16` —— 约 **1360×**。这些冲量永远不会被
+        // 施加（flush 不给睡眠体施加、integrate 也跳过它），但它一旦在某处
+        // 被读作 warm-start 初值就会作为虚假冲量释放。
+        //
+        // ## 为什么判据是「两端都不活跃」而不是「有端睡眠」
+        //
+        // 睡眠体压**活跃**体（例如被踢的球撞上睡着的方块）时这一行**必须**求解：
+        // 活跃侧要感受反作用，冲量要进活跃侧的 scratch。`flush_scratch` 只丢弃
+        // 睡眠侧那一份，不影响活跃侧 —— 与短路判据一致。
+        //
+        // ## 为什么两个都静态的行不走这里
+        //
+        // 那样的行 `effective_mass == 0`，下面会返回
+        // [`SolverError::DegenerateJacobian`]。短路判据必须把它放过去，否则会把
+        // 一个真实错误悄悄吞成成功。
+        //
+        // ## 放在两个 body 查表**之后**
+        //
+        // 失效句柄仍要照常报 [`SolverError::BodyNotFound`]（`row_error_aborts_before_...`
+        // 钉着这条），不能被短路当成「不活跃」吞掉。
+        let a_dormant = a.is_static() || a.sleep == SleepState::Sleeping;
+        let b_dormant = b.is_static() || b.sleep == SleepState::Sleeping;
+        if a_dormant && b_dormant && !(a.is_static() && b.is_static()) {
+            // `lambda` 冻结在当前值（即 warm-start 带来的上一子步冲量），而不是清零：
+            // 唤醒之后那才是这次求解该用的初值。
+            return Ok(());
+        }
+
         // J * v：12 维 J 点积 body 速度。
         let jv = j_dot_v(row.jacobian, a, b);
 
