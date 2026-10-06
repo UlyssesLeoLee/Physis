@@ -828,3 +828,72 @@ fn step_advanced_empty_runtime_ok() {
     assert_eq!(gvpe_ffi_body_count(handle), 0);
     gvpe_ffi_runtime_destroy(handle);
 }
+
+// ============================================================================
+// 生成头文件的结构完整性（v0.14 新增）
+// ============================================================================
+//
+// ## 这里的守护针对的是一个真实发生过的缺陷
+//
+// `gvpe.h` 由 cbindgen 把 Rust 的 doc comment **原样**抄进去。v0.13 的
+// `body_set_inertia` 文档里写了 `const float* inertia /* 3 个 f32 */` ——
+// 这是个**嵌套块注释**。C 注释不嵌套,内层 `*/` 提前终止了外层 `/** */`,
+// 于是 `);`、反引号、中文说明全部被当成 C 代码吐进头文件。
+//
+// 后果不是"注释不好看",而是 `cl /c demo.c` **直接报语法错误**——
+// 整个 C ABI 表面在 v0.14 之前**从未被成功编译过**。本批用真实的
+// `cl /nologo /utf-8 /W3 /I include examples/demo.c` 编译 + 链接 + 运行
+// 验证过(见提交说明),并把已损坏的那行改成 `//` 行注释。
+//
+// 普通的"头文件包含某符号"断言抓不到它 —— 损坏发生在**注释边界**上。
+// 故这里做一次真正的注释扫描:逐字节走一遍,确认没有 `/*` 出现在一段已经
+// 打开的注释内部。
+
+/// `gvpe.h` 里不得有嵌套块注释（`/*` 出现在已打开的注释内部）。
+///
+/// 一旦出现,内层 `*/` 会提前关闭外层注释,把 doc 正文当代码吐出去 ——
+/// 症状是下游 `cl /c` 报一堆莫名其妙的语法错误,离病因很远。
+#[test]
+fn header_has_no_nested_block_comments() {
+    let header = include_str!("../include/gvpe.h");
+    let bytes = header.as_bytes();
+    let mut i = 0usize;
+    let mut line = 1usize;
+    // 每个已打开注释的起始行,用于报错时定位。
+    let mut open_at: Vec<usize> = Vec::new();
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            assert!(
+                open_at.is_empty(),
+                "gvpe.h 第 {line} 行出现嵌套块注释 `/*`,而第 {} 行的注释仍未关闭。\
+                 cbindgen 会把 Rust doc comment 原样抄进头文件,C 注释不嵌套 —— \
+                 在 doc 里写 `/* ... */` 会让内层 `*/` 提前终止外层注释,\
+                 把 `);` 之类的正文当代码吐进 C 源文件(真实发生过,见 v0.14 提交说明)。\
+                 改用 `//` 行注释。",
+                open_at.last().copied().unwrap_or(0)
+            );
+            open_at.push(line);
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            assert!(
+                !open_at.is_empty(),
+                "gvpe.h 第 {line} 行出现孤立的 `*/`(没有对应的 `/*`)"
+            );
+            open_at.pop();
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    assert!(
+        open_at.is_empty(),
+        "gvpe.h 末尾仍有未关闭的注释,起始行: {open_at:?}"
+    );
+}

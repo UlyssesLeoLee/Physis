@@ -119,6 +119,24 @@
 #define GVPE_MAX_WORLD_ITERATIONS 256
 
 /**
+ * [`GvpeJointDesc::kind`] 值：球窝（点）关节 —— 3 条点行把两个锚点钉在同一
+ * 世界位置，不约束相对朝向。
+ */
+#define GVPE_JOINT_POINT 0
+
+/**
+ * [`GvpeJointDesc::kind`] 值：距离关节 —— 1 条行，只约束两个锚点的**距离**为
+ * [`GvpeJointDesc::rest_length`]，不约束方向。
+ */
+#define GVPE_JOINT_DISTANCE 1
+
+/**
+ * [`GvpeJointDesc::kind`] 值：固定关节 —— 3 条点行 + 3 条角行，同时钉住相对
+ * 位置与相对朝向。
+ */
+#define GVPE_JOINT_FIXED 2
+
+/**
  * Runtime opaque 句柄（C ABI 端类型 = `GvpeRuntime*`）。
  *
  * C 端不可解引用,只能传回 destroy / step / query 系列函数。
@@ -438,6 +456,70 @@ typedef struct GvpeWorldStepStats {
      */
     uint32_t warm_start_hits;
 } GvpeWorldStepStats;
+
+/**
+ * [`gvpe_ffi_add_joint`] 的输入（关节规格）。
+ *
+ * C 端定义:
+ * ```c
+ * typedef struct {
+ *     uint32_t kind;          // GVPE_JOINT_POINT / _DISTANCE / _FIXED
+ *     uint32_t body_a;        // 稠密 body 索引(gvpe_ffi_add_body 的返回值)
+ *     uint32_t body_b;        // 稠密 body 索引;不得等于 body_a
+ *     float    anchor_a[3];   // body A **局部系**锚点(米)
+ *     float    anchor_b[3];   // body B **局部系**锚点(米)
+ *     float    rest_length;   // 仅 GVPE_JOINT_DISTANCE 读;其余 kind 忽略
+ *     float    compliance;    // 0 = 硬约束;>0 = XPBD 柔度
+ * } GvpeJointDesc;
+ * ```
+ *
+ * 布局：`u32 + u32 + u32 + 3×f32 + 3×f32 + f32 + f32` = `4+4+4+12+12+4+4` =
+ * **44 字节**，4 字节对齐，无 padding。
+ *
+ * **锚点是 body 局部系坐标**，不是世界坐标 —— 引擎侧通常表达"挂在这根骨头
+ * 的某个端点上"，世界坐标会随物体运动立即失效。构建时由 body 的旋转转到
+ * 世界系，故 body 自转时锚点跟着转，这正是挂点应有的行为。
+ *
+ * `rest_length` **只对** [`GVPE_JOINT_DISTANCE`] 有意义。点关节与固定关节
+ * 忽略该字段（`Zeroable` 初始化时留 `0` 即可）。
+ *
+ * `compliance` 用 `0` 表示硬约束。给正值会让约束"变软"（可被外力拉伸），
+ * 是调优项而非正确性开关。
+ *
+ * **索引语义**：`body_a` / `body_b` 是 FFI 稠密索引，区间 `0..body_count()`。
+ * 调用方必须在 [`gvpe_ffi_add_joint`] 之后不再依赖它们跨 body 集合变更的
+ * 稳定性 —— 删 body 会让更高的索引前移，库内会同步重映射关节（见本节头）。
+ */
+typedef struct GvpeJointDesc {
+    /**
+     * 关节种类（[`GVPE_JOINT_POINT`] / [`GVPE_JOINT_DISTANCE`] / [`GVPE_JOINT_FIXED`]）。
+     */
+    uint32_t kind;
+    /**
+     * body A 的 FFI 稠密索引。
+     */
+    uint32_t body_a;
+    /**
+     * body B 的 FFI 稠密索引。不得等于 `body_a`。
+     */
+    uint32_t body_b;
+    /**
+     * body A **局部系**锚点（米）。
+     */
+    float anchor_a[3];
+    /**
+     * body B **局部系**锚点（米）。
+     */
+    float anchor_b[3];
+    /**
+     * 静止长度（米）。**仅** [`GVPE_JOINT_DISTANCE`] 读取。
+     */
+    float rest_length;
+    /**
+     * 柔度。`0` = 硬约束。
+     */
+    float compliance;
+} GvpeJointDesc;
 
 #ifdef __cplusplus
 extern "C" {
@@ -784,8 +866,9 @@ int32_t gvpe_ffi_step_world(struct GvpeRuntime *handle,
  *
  * C 端签名:
  * ```c
+ * // inertia 指向 3 个 f32: [Ixx, Iyy, Izz]
  * int32_t gvpe_ffi_body_set_inertia(
- *     GvpeRuntime* handle, uint32_t body_idx, const float* inertia /* 3 个 f32 */
+ *     GvpeRuntime* handle, uint32_t body_idx, const float* inertia
  * );
  * ```
  *
@@ -819,6 +902,59 @@ int32_t gvpe_ffi_step_world(struct GvpeRuntime *handle,
 int32_t gvpe_ffi_body_set_inertia(struct GvpeRuntime *handle,
                                   uint32_t body_idx,
                                   const float *inertia);
+
+/**
+ * 添加关节，返回其 id（`0` = 成功，`> 0` = 错误码）。
+ *
+ * C 端签名:
+ * ```c
+ * int32_t gvpe_ffi_add_joint(GvpeRuntime* handle, const GvpeJointDesc* desc);
+ * ```
+ *
+ * **id 语义**：返回的关节 id 单调递增、**绝不复用**，由
+ * [`gvpe_ffi_remove_joint`] 消费。这意味着 C 端可以把 id 长期存在游戏对象上，
+ * 关节被删后再拿旧 id 去删会得到"未找到"错误，而**不会**误删到后来创建的
+ * 另一个关节上。
+ *
+ * 关节在 [`gvpe_ffi_step_world`] 的约束行里生效（追加在接触行之后），并作为
+ * union-find 的边参与物理岛构建 —— 刚性相连的两个 body 必落进同一岛。
+ *
+ * 错误码:
+ * - `1` (`NullHandle`): `handle` 或 `desc` 为 null。
+ * - `4` (`BodyOutOfBounds`): `body_a` 或 `body_b` 越界。
+ * - `8` (`InvalidArgument`): `kind` 未知、`body_a == body_b`、锚点非有限、
+ *   距离关节的 `rest_length` 非有限，或与既有活跃关节完全重复。
+ * - `6` (`Panic`): 内部 panic（已被 `catch_unwind` 捕获）。
+ *
+ * **校验先于任何状态写入**：失败时关节表不变。
+ */
+int32_t gvpe_ffi_add_joint(struct GvpeRuntime *handle,
+                           const struct GvpeJointDesc *desc);
+
+/**
+ * 移除关节（按 [`gvpe_ffi_add_joint`] 返回的 id）。
+ *
+ * C 端签名:
+ * ```c
+ * int32_t gvpe_ffi_remove_joint(GvpeRuntime* handle, uint32_t joint_id);
+ * ```
+ *
+ * id **不复用**：重复移除同一个 id 返 `8`（`InvalidArgument`，`field =
+ * "joint_id"`），不会误删到后来创建的关节上。
+ */
+int32_t gvpe_ffi_remove_joint(struct GvpeRuntime *handle, uint32_t joint_id);
+
+/**
+ * 取活跃关节数（可传 `NULL` 丢弃结果）。
+ *
+ * C 端签名:
+ * ```c
+ * int32_t gvpe_ffi_joint_count(GvpeRuntime* handle, uint32_t* out_count);
+ * ```
+ *
+ * 错误码:`1`（`handle` 为 null）、`8`（`out_count` 为 null）、`6`（`Panic`）。
+ */
+int32_t gvpe_ffi_joint_count(struct GvpeRuntime *handle, uint32_t *out_count);
 
 #ifdef __cplusplus
 }  // extern "C"

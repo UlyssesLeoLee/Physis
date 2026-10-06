@@ -68,6 +68,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h> /* memset：GvpeJointDesc 零初始化 */
 
 #include "gvpe.h"
 
@@ -268,6 +269,122 @@ static int demo_step_world(void) {
     return failures;
 }
 
+/* 关节段（v0.14）：摆锤 = 静态锚点 + 距离关节 + 摆球。
+ *
+ * 覆盖三个新入口，并演示两个 C 端必须知道的行为：
+ *   1. 关节 id 不复用 —— 删掉后再用旧 id 返 8，不会误删到别的关节；
+ *   2. remove_body 是保序压缩 —— 库内会同步重映射关节的 body 索引，
+ *      所以删掉一个**无关**的 body 不会让关节失效。
+ */
+static int demo_joint(void) {
+    int failures = 0;
+    GvpeRuntime *rt;
+    GvpeBodyDesc desc;
+    GvpeJointDesc jd;
+    GvpeWorldStepParams p;
+    GvpeWorldStepStats stats;
+    GvpeTransform anchor_out, bob_out;
+    uint32_t anchor_idx, bob_idx, spare_idx, n_joints = 0;
+    float dx, dy, dist;
+    int i;
+
+    rt = gvpe_ffi_runtime_create();
+    if (rt == NULL) {
+        return fail("gvpe_ffi_runtime_create 返回 NULL");
+    }
+    (void)gvpe_ffi_set_gravity(rt, 0.0f, GRAVITY, 0.0f);
+
+    /* 静态锚点（mass = 0）挂在世界原点。 */
+    anchor_idx = (uint32_t)gvpe_ffi_body_count(rt);
+    fill_sphere(&desc, 0.0f, RADIUS, 0.0f);
+    failures += check_rc(gvpe_ffi_add_body(rt, &desc), "add_body(anchor)");
+
+    /* 摆球从水平位置 (1, 0, 0) 起步。 */
+    bob_idx = (uint32_t)gvpe_ffi_body_count(rt);
+    fill_sphere(&desc, 0.0f, RADIUS, 1.0f);
+    desc.translation[0] = 1.0f;
+    failures += check_rc(gvpe_ffi_add_body(rt, &desc), "add_body(bob)");
+
+    /* 距离关节：两锚点都在体心，静止长度 1.0。 */
+    memset(&jd, 0, sizeof(jd));
+    jd.kind = GVPE_JOINT_DISTANCE;
+    jd.body_a = anchor_idx;
+    jd.body_b = bob_idx;
+    jd.rest_length = 1.0f;
+    jd.compliance = 0.0f;
+    failures += check_rc(gvpe_ffi_add_joint(rt, &jd), "add_joint");
+    failures += check_rc(gvpe_ffi_joint_count(rt, &n_joints), "joint_count");
+    if (n_joints != 1) {
+        failures += fail("joint_count 应为 1");
+    } else {
+        printf("  add_joint        : ok (joint_count = %u)\n", (unsigned)n_joints);
+    }
+
+    /* 校验：自环应被拒（8 = GVPE_ERR_INVALID_ARGUMENT）。 */
+    jd.body_b = anchor_idx;
+    if (gvpe_ffi_add_joint(rt, &jd) != GVPE_ERR_INVALID_ARGUMENT) {
+        failures += fail("自环关节应被拒绝(8)");
+    } else {
+        printf("  自环拒绝         : ok (返 8)\n");
+    }
+    jd.body_b = bob_idx;
+
+    /* 摆 200 帧，验证距离被钉在静止长度上。 */
+    p.dt = 1.0f / 60.0f;
+    p.substeps = SUBSTEPS;
+    p.iterations = ITERATIONS;
+    for (i = 0; i < 200; ++i) {
+        if (gvpe_ffi_step_world(rt, &p, &stats) != 0) {
+            failures += fail("step_world 在关节场景下失败");
+            break;
+        }
+    }
+    (void)gvpe_ffi_body_get_transform(rt, anchor_idx, &anchor_out);
+    (void)gvpe_ffi_body_get_transform(rt, bob_idx, &bob_out);
+    dx = bob_out.translation[0] - anchor_out.translation[0];
+    dy = bob_out.translation[1] - anchor_out.translation[1];
+    dist = sqrtf(dx * dx + dy * dy);
+    /* 实测 1.000472（见 tests/joint.rs 的容差来源）。 */
+    if (fabsf(dist - 1.0f) > 2e-3f) {
+        failures += fail("距离关节应把间距钉在 1.0");
+    } else {
+        printf("  间距             : %.6f（静止长度 1.0）\n", (double)dist);
+    }
+    if (bob_out.translation[1] >= -0.1f) {
+        failures += fail("摆球应荡到锚点下方");
+    } else {
+        printf("  摆球 y           : %.4f（已荡到锚点下方）\n",
+               (double)bob_out.translation[1]);
+    }
+
+    /* remove_body 是保序压缩：删掉一个**无关**的 body（插在锚点与摆球之间）
+     * 后，关节的 body 索引会被库内重映射，约束必须仍然生效。 */
+    spare_idx = (uint32_t)gvpe_ffi_body_count(rt);
+    fill_sphere(&desc, 5.0f, RADIUS, 1.0f);
+    failures += check_rc(gvpe_ffi_add_body(rt, &desc), "add_body(spare)");
+    failures += check_rc(gvpe_ffi_remove_body(rt, spare_idx), "remove_body(spare)");
+    failures += check_rc(gvpe_ffi_joint_count(rt, &n_joints), "joint_count(after remove)");
+    if (n_joints != 1) {
+        failures += fail("删掉无关 body 后关节数应仍为 1");
+    } else {
+        printf("  索引重映射       : ok (删无关 body 后 joint_count = 1)\n");
+    }
+
+    /* 关节 id 不复用。 */
+    failures += check_rc(gvpe_ffi_remove_joint(rt, 0), "remove_joint");
+    if (gvpe_ffi_remove_joint(rt, 0) != GVPE_ERR_INVALID_ARGUMENT) {
+        failures += fail("重复移除同一 id 应返 8");
+    } else {
+        printf("  id 不复用        : ok (旧 id 0 再删返 8)\n");
+    }
+
+    gvpe_ffi_runtime_destroy(rt);
+    if (failures == 0) {
+        printf("joint 段          : PASS\n");
+    }
+    return failures;
+}
+
 int main(void) {
     int failures = 0;
     GvpeRuntime *rt;
@@ -403,9 +520,14 @@ int main(void) {
     /* ---------------------------------------------------------------- */
     failures += demo_step_world();
 
+    /* ---------------------------------------------------------------- */
+    /* 10. 关节段（v0.14）                                              */
+    /* ---------------------------------------------------------------- */
+    failures += demo_joint();
+
     if (failures == 0) {
         printf("\nPASS: 生命周期全部入口可用，重力位移符合半隐式 Euler 解析解，"
-               "帧循环落地高度符合解析值。\n");
+               "帧循环落地高度符合解析值，关节约束生效。\n");
         return 0;
     }
     printf("\nFAIL: %d 项检查未通过。\n", failures);

@@ -72,3 +72,12 @@ pub use config::{StepStats, WorldConfig};
 pub use error::RuntimeError;
 pub use shape::ShapeSpec;
 pub use world::{BodyDesc, World};
+
+// **v0.14**：`JointSpec` 已经是 [`World::add_joint`] 的**公开签名参数**，但在此之前
+// 下游 crate 无法命名这个类型（只能靠类型推断把字面量传进去）—— 一道真实的
+// API 缺口。这里补再导出，让 `gvpe-ffi` 一类只依赖 `gvpe-runtime` 的 crate 能
+// 直接构造关节，而不必为此引入 `gvpe-constraint` 依赖（后者会把它拉进依赖图）。
+//
+// `compare_joint_specs` 一并再导出：它是关节的**身份判据**（内容相等即同一
+// 关节），去重与重复拒绝都要用。
+pub use gvpe_constraint::{compare_joint_specs, JointSpec};

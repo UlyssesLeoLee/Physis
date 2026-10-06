@@ -665,6 +665,20 @@ struct RuntimeInner {
     world: Option<gvpe_runtime::World>,
     /// `world` 是否已因 body 集合变化而失效（需重建）。
     world_dirty: bool,
+    /// **v0.14**: 关节表。`关节 id → 规格`;槽位 `None` = 已失效。
+    ///
+    /// **id 单调递增、绝不复用**（`next_joint_id` 只增），与
+    /// `gvpe_runtime::World::add_joint` 同一套防「静默错绑」设计:过期 id
+    /// 查不到东西,而不是指向后来创建的另一个关节。
+    ///
+    /// **必须存在这一层,不能只依赖 `world` 里的关节**:`ensure_world` 在
+    /// body 集合变化时从零重建 `World`,而 `World` 的关节活在自己的存储里。
+    /// 只存 `World` 的话,`gvpe_ffi_add_body` / `remove_body` /
+    /// `body_set_inertia` 任一被调用,全部关节就会**静默消失**且 C 端拿不到
+    /// 任何报错。
+    joints: Vec<Option<GvpeJointDesc>>,
+    /// **v0.14**: 下一个关节 id（`wrapping_add`,不复用）。
+    next_joint_id: u32,
     /// **Only under `mock` feature**: mark handle as destroyed so next FFI entry
     /// returns `DanglingHandle(2)`. Memory is not actually freed.
     #[cfg(feature = "mock")]
@@ -710,6 +724,8 @@ impl RuntimeInner {
             step_count: 0,
             world: None,
             world_dirty: false,
+            joints: Vec::new(),
+            next_joint_id: 0,
             #[cfg(feature = "mock")]
             mock_mark_destroyed: false,
             #[cfg(feature = "mock")]
@@ -810,9 +826,137 @@ impl RuntimeInner {
         self.descriptor.bodies.remove(spec_idx);
         self.body_index.remove(spec_idx);
         self.bodies.free(handle).map_err(|_| FfiError::Unknown)?;
+        // **v0.14**：删体会让更高的 FFI 稠密索引整体前移一格（保序压缩），
+        // 故必须同步处理关节表，否则关节会**静默绑到别的 body 上**：
+        //  1. 引用被删 body 的关节 → 就地作废（置 `None`，**不压缩** 表 ——
+        //     id 就是下标，压缩会让所有更大的 id 静默错位）；
+        //  2. 索引在被删项之后的关节 → 两个 body 索引各减 1。
+        // 少做任一步都不会报错，只会在画面上表现为"绳子突然接到了旁边那个物体"。
+        for slot in &mut self.joints {
+            let Some(d) = *slot else { continue };
+            if d.body_a == body_idx || d.body_b == body_idx {
+                *slot = None;
+                continue;
+            }
+            let mut shifted = d;
+            if shifted.body_a > body_idx {
+                shifted.body_a -= 1;
+            }
+            if shifted.body_b > body_idx {
+                shifted.body_b -= 1;
+            }
+            *slot = Some(shifted);
+        }
         // body 集合变了 → 帧循环世界需重建(索引已保序压缩,不能原地删)。
         self.world_dirty = true;
         Ok(())
+    }
+
+    // ───────────────────────── v0.14：关节 ─────────────────────────
+
+    /// **v0.14**：登记一个关节，返回其 id。
+    ///
+    /// 入参已完成基础校验（kind / 自环 / 锚点 / 静止长度 / 索引越界，见
+    /// [`gvpe_ffi_add_joint`]）；这里补最后一条 —— **重复拒绝** —— 并落表。
+    ///
+    /// 重复判据直接比 [`GvpeJointDesc`] 本身（已 `PartialEq`），**不**经
+    /// `JointSpec`：此时 `self.world` 可能尚未懒创建,`to_joint_spec` 取不到句柄。
+    /// 两者等价 —— `JointSpec` 的全部字段都是 desc 字段的逐项映射,故
+    /// `desc` 相等 ⟺ `compare_joint_specs` 为 `Equal`。
+    ///
+    /// 内容完全相同的两个关节会让同一条约束被施加两次刚度（看起来像"绳子变硬了
+    /// 两倍"而不是报错），所以在入口拦下比在求解器里静默承受好。
+    fn add_joint(&mut self, desc: GvpeJointDesc) -> Result<u32, FfiError> {
+        if self
+            .joints
+            .iter()
+            .flatten()
+            .any(|existing| *existing == desc)
+        {
+            return Err(FfiError::InvalidArgument {
+                field: "joint",
+                value: f32::NAN,
+            });
+        }
+        let id = self.next_joint_id;
+        self.next_joint_id = self.next_joint_id.wrapping_add(1);
+        if self.joints.len() <= id as usize {
+            self.joints.resize(id as usize + 1, None);
+        }
+        self.joints[id as usize] = Some(desc);
+        // 关节表变了 → 内部 World 里的关节集合已过期,下次 step 重建时重施。
+        self.world_dirty = true;
+        Ok(id)
+    }
+
+    /// **v0.14**：取关节规格（`None` = 不存在或已失效）。
+    #[inline]
+    fn joint(&self, joint_id: u32) -> Option<GvpeJointDesc> {
+        self.joints.get(joint_id as usize).copied().flatten()
+    }
+
+    /// **v0.14**：就地作废一个关节（**不压缩** `joints`，理由同
+    /// `remove_body` 的重映射说明）。
+    fn remove_joint(&mut self, joint_id: u32) {
+        if let Some(slot) = self.joints.get_mut(joint_id as usize) {
+            *slot = None;
+        }
+        self.world_dirty = true;
+    }
+
+    /// **v0.14**：活跃关节数。
+    #[inline]
+    fn joint_count(&self) -> u32 {
+        u32::try_from(self.joints.iter().filter(|s| s.is_some()).count()).unwrap_or(u32::MAX)
+    }
+
+    /// **v0.14**：把 [`GvpeJointDesc`]（FFI 稠密索引）翻译成
+    /// `gvpe_runtime::JointSpec`（`World` 的 `BodyHandle` 寻址）。
+    ///
+    /// `world` 由调用方显式传入，**不**读 `self.world`：本函数在
+    /// `ensure_world` 里被调用的时机恰好是 `self.world` 还没被赋成
+    /// `Some(world)` 的时候（赋值在灌完关节**之后**），从 `self` 取会永远
+    /// 拿到 `None`。
+    ///
+    /// ## 索引同域的依据
+    ///
+    /// `ensure_world` 按 `0..body_count()` 顺序逐个 `world.add_body`，而 FFI
+    /// 稠密索引与 `World` 稠密索引同域（`step_world` 的镜像循环已依赖这一点），
+    /// 故 `body_a` / `body_b` 可直接按下标取 `World::handle`。
+    fn to_joint_spec(world: &gvpe_runtime::World, desc: GvpeJointDesc) -> gvpe_runtime::JointSpec {
+        let anchor_a = gvpe_math::Vec3::new(desc.anchor_a[0], desc.anchor_a[1], desc.anchor_a[2]);
+        let anchor_b = gvpe_math::Vec3::new(desc.anchor_b[0], desc.anchor_b[1], desc.anchor_b[2]);
+        // `ensure_world` 刚在上方按下标顺序灌完 body,故两个句柄必然取得到;
+        // 取不到就是内部不变式被破坏,必须**响亮**地失败而不是静默丢关节。
+        // `ensure_world` 只被 `step_world` 调用,后者在 `catch_unwind` 之内,
+        // 故这里 panic 表现为 C 端的 `Panic(6)`。
+        let (Some(ha), Some(hb)) = (world.handle(desc.body_a), world.handle(desc.body_b)) else {
+            unreachable!("ensure_world 已灌完 body,关节索引必然有效")
+        };
+        match desc.kind {
+            GVPE_JOINT_POINT => gvpe_runtime::JointSpec::Point {
+                body_a: ha,
+                body_b: hb,
+                anchor_a,
+                anchor_b,
+                compliance: desc.compliance,
+            },
+            GVPE_JOINT_FIXED => gvpe_runtime::JointSpec::Fixed {
+                body_a: ha,
+                body_b: hb,
+                anchor_a,
+                anchor_b,
+                compliance: desc.compliance,
+            },
+            _ => gvpe_runtime::JointSpec::Distance {
+                body_a: ha,
+                body_b: hb,
+                anchor_a,
+                anchor_b,
+                rest_length: desc.rest_length,
+                compliance: desc.compliance,
+            },
+        }
     }
 
     /// **v0.13**：把 [`BodyState`] 翻译成 [`gvpe_runtime::BodyDesc`]。
@@ -873,6 +1017,16 @@ impl RuntimeInner {
             world.add_body(desc).map_err(map_runtime_error)?;
         }
         world.set_gravity(self.descriptor.gravity);
+        // **v0.14**：关节必须在**重建之后**重新施加。`World` 是从零建的，
+        // 它的关节存储是空的 —— 不重施就等于静默丢掉全部关节，且 C 端拿不到
+        // 任何报错（`gvpe_ffi_add_joint` 那次早就成功返回过了）。
+        //
+        // `joints` 里不可能有失效引用：`add_joint` 校验过索引，`remove_body`
+        // 会作废 / 重映射。因此这里的 `filter_map` 只做防御性跳过。
+        for slot in self.joints.iter().copied().flatten() {
+            let spec = Self::to_joint_spec(&world, slot);
+            world.add_joint(spec).map_err(map_runtime_error)?;
+        }
         self.world = Some(world);
         self.world_dirty = false;
         Ok(())
@@ -1029,6 +1183,14 @@ impl GvpeRuntime {
         // SAFETY: 调用方保证句柄有效;`inner` 由 `Box::into_raw::<RuntimeInner>`
         // 产生,`cast` 不改变地址,故反解出的引用指向一个活着的 `RuntimeInner`。
         unsafe { &mut *self.inner.cast::<RuntimeInner>() }
+    }
+
+    /// **v0.14**：只读借用（[`Self::inner_mut`] 的不可变对应）。
+    #[inline]
+    unsafe fn inner_ref(&self) -> &RuntimeInner {
+        // SAFETY: 同 [`Self::inner_mut`] —— 句柄有效时指向同一个活着的
+        // `RuntimeInner`;`*const` 化 `*mut` 借用不改变地址。
+        unsafe { &*self.inner.cast::<RuntimeInner>() }
     }
 
     /// 取回内部状态的裸指针（`destroy` 路径需要,要在 drop 之前取出）。
@@ -2421,8 +2583,9 @@ pub extern "C" fn gvpe_ffi_step_world(
 ///
 /// C 端签名:
 /// ```c
+/// // inertia 指向 3 个 f32: [Ixx, Iyy, Izz]
 /// int32_t gvpe_ffi_body_set_inertia(
-///     GvpeRuntime* handle, uint32_t body_idx, const float* inertia /* 3 个 f32 */
+///     GvpeRuntime* handle, uint32_t body_idx, const float* inertia
 /// );
 /// ```
 ///
@@ -2497,6 +2660,254 @@ pub extern "C" fn gvpe_ffi_body_set_inertia(
     });
     match result {
         Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+// ============================================================================
+// 关节（v0.14 新增）
+// ============================================================================
+//
+// 关节规格存在**两层**：本层的 `GvpeJointDesc`（按 FFI 稠密 body 索引寻址）与
+// `gvpe_runtime::JointSpec`（按 `BodyHandle` 寻址）。两者在
+// `RuntimeInner::ensure_world` 里翻译。
+//
+// ## 索引重映射是本节最大的正确性陷阱
+//
+// `RuntimeInner::remove_body` 做的是**保序压缩**（存活 body 的 FFI 索引整体
+// 前移一格）。若关节里存的 `body_a` / `body_b` 不跟着重映射，一个原本连
+// body 0 与 body 5 的关节，会在删掉 body 2 之后**静默地**改成连 body 0 与
+// body 4 —— 不报错、不掉帧，只在画面上表现为"某个物体的绳子突然接到了旁边
+// 那个物体上"。故 `remove_body` 必须同步作废 / 重映射全部活跃关节。
+//
+// ## 关节必须在 World 重建后重新施加
+//
+// `ensure_world` 在 body 集合变化时**从零重建**整个 `gvpe_runtime::World`，
+// 而 `World` 的关节活在自己的存储里。不在重建后重施，就等于静默丢掉全部
+// 关节 —— 且 C 端拿不到任何报错（`add_joint` 那次早就成功返回过了）。
+
+/// [`GvpeJointDesc::kind`] 值：球窝（点）关节 —— 3 条点行把两个锚点钉在同一
+/// 世界位置，不约束相对朝向。
+pub const GVPE_JOINT_POINT: u32 = 0;
+
+/// [`GvpeJointDesc::kind`] 值：距离关节 —— 1 条行，只约束两个锚点的**距离**为
+/// [`GvpeJointDesc::rest_length`]，不约束方向。
+pub const GVPE_JOINT_DISTANCE: u32 = 1;
+
+/// [`GvpeJointDesc::kind`] 值：固定关节 —— 3 条点行 + 3 条角行，同时钉住相对
+/// 位置与相对朝向。
+pub const GVPE_JOINT_FIXED: u32 = 2;
+
+/// [`gvpe_ffi_add_joint`] 的输入（关节规格）。
+///
+/// C 端定义:
+/// ```c
+/// typedef struct {
+///     uint32_t kind;          // GVPE_JOINT_POINT / _DISTANCE / _FIXED
+///     uint32_t body_a;        // 稠密 body 索引(gvpe_ffi_add_body 的返回值)
+///     uint32_t body_b;        // 稠密 body 索引;不得等于 body_a
+///     float    anchor_a[3];   // body A **局部系**锚点(米)
+///     float    anchor_b[3];   // body B **局部系**锚点(米)
+///     float    rest_length;   // 仅 GVPE_JOINT_DISTANCE 读;其余 kind 忽略
+///     float    compliance;    // 0 = 硬约束;>0 = XPBD 柔度
+/// } GvpeJointDesc;
+/// ```
+///
+/// 布局：`u32 + u32 + u32 + 3×f32 + 3×f32 + f32 + f32` = `4+4+4+12+12+4+4` =
+/// **44 字节**，4 字节对齐，无 padding。
+///
+/// **锚点是 body 局部系坐标**，不是世界坐标 —— 引擎侧通常表达"挂在这根骨头
+/// 的某个端点上"，世界坐标会随物体运动立即失效。构建时由 body 的旋转转到
+/// 世界系，故 body 自转时锚点跟着转，这正是挂点应有的行为。
+///
+/// `rest_length` **只对** [`GVPE_JOINT_DISTANCE`] 有意义。点关节与固定关节
+/// 忽略该字段（`Zeroable` 初始化时留 `0` 即可）。
+///
+/// `compliance` 用 `0` 表示硬约束。给正值会让约束"变软"（可被外力拉伸），
+/// 是调优项而非正确性开关。
+///
+/// **索引语义**：`body_a` / `body_b` 是 FFI 稠密索引，区间 `0..body_count()`。
+/// 调用方必须在 [`gvpe_ffi_add_joint`] 之后不再依赖它们跨 body 集合变更的
+/// 稳定性 —— 删 body 会让更高的索引前移，库内会同步重映射关节（见本节头）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GvpeJointDesc {
+    /// 关节种类（[`GVPE_JOINT_POINT`] / [`GVPE_JOINT_DISTANCE`] / [`GVPE_JOINT_FIXED`]）。
+    pub kind: u32,
+    /// body A 的 FFI 稠密索引。
+    pub body_a: u32,
+    /// body B 的 FFI 稠密索引。不得等于 `body_a`。
+    pub body_b: u32,
+    /// body A **局部系**锚点（米）。
+    pub anchor_a: [f32; 3],
+    /// body B **局部系**锚点（米）。
+    pub anchor_b: [f32; 3],
+    /// 静止长度（米）。**仅** [`GVPE_JOINT_DISTANCE`] 读取。
+    pub rest_length: f32,
+    /// 柔度。`0` = 硬约束。
+    pub compliance: f32,
+}
+
+impl GvpeJointDesc {
+    /// 全部 6 个锚点分量是否有限。
+    #[inline]
+    #[must_use]
+    fn anchors_finite(&self) -> bool {
+        self.anchor_a
+            .iter()
+            .chain(self.anchor_b.iter())
+            .all(|c| c.is_finite())
+    }
+}
+
+/// 添加关节，返回其 id（`0` = 成功，`> 0` = 错误码）。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_add_joint(GvpeRuntime* handle, const GvpeJointDesc* desc);
+/// ```
+///
+/// **id 语义**：返回的关节 id 单调递增、**绝不复用**，由
+/// [`gvpe_ffi_remove_joint`] 消费。这意味着 C 端可以把 id 长期存在游戏对象上，
+/// 关节被删后再拿旧 id 去删会得到"未找到"错误，而**不会**误删到后来创建的
+/// 另一个关节上。
+///
+/// 关节在 [`gvpe_ffi_step_world`] 的约束行里生效（追加在接触行之后），并作为
+/// union-find 的边参与物理岛构建 —— 刚性相连的两个 body 必落进同一岛。
+///
+/// 错误码:
+/// - `1` (`NullHandle`): `handle` 或 `desc` 为 null。
+/// - `4` (`BodyOutOfBounds`): `body_a` 或 `body_b` 越界。
+/// - `8` (`InvalidArgument`): `kind` 未知、`body_a == body_b`、锚点非有限、
+///   距离关节的 `rest_length` 非有限，或与既有活跃关节完全重复。
+/// - `6` (`Panic`): 内部 panic（已被 `catch_unwind` 捕获）。
+///
+/// **校验先于任何状态写入**：失败时关节表不变。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_add_joint(handle: *mut GvpeRuntime, desc: *const GvpeJointDesc) -> i32 {
+    let result = catch_unwind(|| -> Result<u32, FfiError> {
+        if handle.is_null() || desc.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。desc 的解引用在下方 unsafe 块,
+        // 在任何状态写入之前完成。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+
+        // SAFETY: 调用方保证 desc 指向至少 1 个 GvpeJointDesc 大小的有效可读
+        // 内存,生命周期覆盖本次调用(FFI 契约)。
+        let d = unsafe { *desc };
+
+        // ── 校验:全部先于状态写入 ──
+        // kind 只用于"是否需要读 rest_length"这一条判断,故归一成 bool,
+        // 避免把一个中间枚举值留在入口里当半成品状态传递。
+        let is_distance = match d.kind {
+            GVPE_JOINT_POINT | GVPE_JOINT_FIXED => false,
+            GVPE_JOINT_DISTANCE => true,
+            other => {
+                return Err(FfiError::InvalidArgument {
+                    field: "joint_kind",
+                    // u32 → f32 仅用于错误信息展示;未知的 kind 值同样只作展示。
+                    value: other as f32,
+                });
+            }
+        };
+        if d.body_a == d.body_b {
+            return Err(FfiError::InvalidArgument {
+                field: "joint_body_a",
+                value: d.body_a as f32,
+            });
+        }
+        if !d.anchors_finite() {
+            // NaN 占位:规格错误没有单一标量可展示,用 0.0 会读成"取值为零"。
+            return Err(FfiError::InvalidArgument {
+                field: "joint_anchor",
+                value: f32::NAN,
+            });
+        }
+        if is_distance && !d.rest_length.is_finite() {
+            return Err(FfiError::InvalidArgument {
+                field: "joint_rest_length",
+                value: f32::NAN,
+            });
+        }
+        let count = u32::try_from(inner.body_count()).unwrap_or(u32::MAX);
+        for idx in [d.body_a, d.body_b] {
+            if idx >= count {
+                return Err(FfiError::BodyOutOfBounds { idx, count });
+            }
+        }
+        inner.add_joint(d)
+    });
+    match result {
+        Ok(Ok(_)) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 移除关节（按 [`gvpe_ffi_add_joint`] 返回的 id）。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_remove_joint(GvpeRuntime* handle, uint32_t joint_id);
+/// ```
+///
+/// id **不复用**：重复移除同一个 id 返 `8`（`InvalidArgument`，`field =
+/// "joint_id"`），不会误删到后来创建的关节上。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_remove_joint(handle: *mut GvpeRuntime, joint_id: u32) -> i32 {
+    let result = catch_unwind(|| -> Result<(), FfiError> {
+        if handle.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用 mutate。
+        let runtime = unsafe { &mut *handle };
+        let inner = unsafe { runtime.inner_mut() };
+        if inner.joint(joint_id).is_none() {
+            return Err(FfiError::InvalidArgument {
+                field: "joint_id",
+                value: joint_id as f32,
+            });
+        }
+        inner.remove_joint(joint_id);
+        Ok(())
+    });
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e.code(),
+        Err(_) => FfiError::Panic.code(),
+    }
+}
+
+/// 取活跃关节数（可传 `NULL` 丢弃结果）。
+///
+/// C 端签名:
+/// ```c
+/// int32_t gvpe_ffi_joint_count(GvpeRuntime* handle, uint32_t* out_count);
+/// ```
+///
+/// 错误码:`1`（`handle` 为 null）、`8`（`out_count` 为 null）、`6`（`Panic`）。
+#[no_mangle]
+pub extern "C" fn gvpe_ffi_joint_count(handle: *mut GvpeRuntime, out_count: *mut u32) -> i32 {
+    let result = catch_unwind(|| -> Result<u32, FfiError> {
+        if handle.is_null() || out_count.is_null() {
+            return Err(FfiError::NullHandle);
+        }
+        // SAFETY: handle 有效;仅取借用。
+        let runtime = unsafe { &*handle };
+        let inner = unsafe { runtime.inner_ref() };
+        let n = inner.joint_count();
+        // SAFETY: 调用方保证 out_count 指向至少 1 个 u32 大小的有效可写内存,
+        // 且在本调用返回前保持有效。
+        unsafe {
+            *out_count = n;
+        }
+        Ok(n)
+    });
+    match result {
+        Ok(Ok(_)) => 0,
         Ok(Err(e)) => e.code(),
         Err(_) => FfiError::Panic.code(),
     }
