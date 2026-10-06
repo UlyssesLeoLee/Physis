@@ -727,6 +727,88 @@ fn warm_start_can_be_disabled() {
     assert!((p.y - 0.5).abs() < 2.0e-3, "冷启动也应能静止，实际 {}", p.y);
 }
 
+/// 铺平 `Vec3` 的三个分量位模式。
+fn vec3_bits(v: Vec3) -> [u32; 3] {
+    [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]
+}
+
+/// 铺平 `Quat` 的四个分量位模式。
+fn quat_bits(q: Quat) -> [u32; 4] {
+    [q.x.to_bits(), q.y.to_bits(), q.z.to_bits(), q.w.to_bits()]
+}
+
+/// **绊线测试**：钉住「warm-start 开关在本架构下不改变任何结果」。
+///
+/// 这不是对现状的背书，而是**绊线**。2026-10-06 拍板把 warm-start **降级为
+/// 统计**（见 `gvpe-solver` `KNOWN_GAPS` 的拍板记录）：旋钮与
+/// `warm_start_hits` 计数都保留，但明确标注不改变结果。所以「开关无效」现在
+/// 是**被明确接受的现状**，而非待修缺陷。
+///
+/// 但正因为它是现状，就更要有这条测试守着：一旦它开始失败，说明 warm-start
+/// **真的参与求解了** —— 此时「降级为统计」这个拍板的**前提消失**，必须重新走
+/// 一次「移除 / 改求解器形态」的拍板，**而不是把断言改回去**。
+///
+/// 对照既有两条测试的盲区：本文件原有的 `warm_start_*` 测试一条只查
+/// `warm_start_hits > 0`（查没查）、一条只查关闭后 `== 0`（关没关），
+/// **没有一条**断言它改变了结果 —— warm-start 的 no-op 因此长期未被发现。
+/// 本条补的正是「被测的量」而非「量具的读数」。
+#[test]
+fn warm_start_toggle_does_not_change_results() {
+    let build = |warm_start: bool| {
+        let mut w = World::new(WorldConfig {
+            substeps: 4,
+            iterations: 12,
+            warm_start,
+            ..WorldConfig::default()
+        });
+        w.add_body(ground(10.0)).unwrap();
+        // 3 球堆叠：接触持续存在 ⇒ 缓存必然命中，否则本测试证明不了任何事。
+        // 半径 0.45，逐个下沉 0.01 ⇒ 每层有 0.01 的初始穿透，保证接触必然生成。
+        // 用显式常量而非 `y0 + k * i`：后者的 `mul_add` 会被 clippy 挑出，而改成
+        // `mul_add` 会引入 FMA 的单次舍入，白白改变物理场景。
+        for y in [0.44_f32, 0.88, 1.32] {
+            w.add_body(BodyDesc::sphere(Vec3::new(0.0, y, 0.0), 0.45, 1.0))
+                .unwrap();
+        }
+        w
+    };
+
+    let mut on = build(true);
+    let mut off = build(false);
+    let mut hits_on = 0_u32;
+
+    for _ in 0..240 {
+        let a = on.step(1.0 / 60.0).unwrap();
+        let b = off.step(1.0 / 60.0).unwrap();
+        // 计数器也必须逐位相同：开关只该影响 warm_start_hits 本身。
+        assert_eq!(a.substeps, b.substeps);
+        assert_eq!(a.broad_phase_pairs, b.broad_phase_pairs);
+        assert_eq!(a.contact_manifolds, b.contact_manifolds);
+        assert_eq!(a.constraint_rows, b.constraint_rows);
+        assert_eq!(a.island_count, b.island_count);
+        assert_eq!(a.largest_island, b.largest_island);
+        // 注意：`warm_start_hits` **不**在此列 —— 它恰恰就是这个开关要改变的东西
+        // （开时 6 / 关时 0）。曾经把它也断言成相等，量具自身就错了。
+        hits_on += a.warm_start_hits;
+    }
+
+    // 前置断言：缓存真的命中过，否则「结果相同」可能只是因为两边都没缓存。
+    assert!(hits_on > 0, "warm-start 缓存应有命中，否则该测试是空的");
+
+    let n = on.body_count();
+    assert_eq!(n, off.body_count());
+    for i in 0..n {
+        let (pa, qa) = on.transform(i).unwrap();
+        let (pb, qb) = off.transform(i).unwrap();
+        assert_eq!(vec3_bits(pa), vec3_bits(pb), "body {i} position");
+        assert_eq!(quat_bits(qa), quat_bits(qb), "body {i} rotation");
+        let (va, wa) = on.velocity(i).unwrap();
+        let (vb, wb) = off.velocity(i).unwrap();
+        assert_eq!(vec3_bits(va), vec3_bits(vb), "body {i} lin_vel");
+        assert_eq!(vec3_bits(wa), vec3_bits(wb), "body {i} ang_vel");
+    }
+}
+
 #[test]
 fn set_velocity_wakes_a_sleeping_body() {
     let mut w = World::new(settled_cfg());
