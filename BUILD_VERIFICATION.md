@@ -19,6 +19,7 @@
 > | v0.11 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **§2.3 记录一个曾经骗过 `--no-default-features` 门禁的特性并集陷阱并已修复**:`tests/abi.rs` 的 helper 标 `#[cfg(any(test, feature = "mock"))]`,但集成测试 crate 里库侧的 `cfg(test)` 恒为 false,该分支永远不成立,导致 `cargo test -p gvpe-ffi --no-default-features` **编译失败**(exit 101)而 `--workspace` 靠特性并集**碰巧**编过 —— 即该门禁此前并未真正验证 `gvpe-ffi` 能独立编译。修法:helper + 9 个依赖它的测试统一改 `#[cfg(feature = "mock")]`(测试数不减,并集打开 `mock` 的两道门禁照常运行)。同时记录守护用的结构性不变量复扫,以及首版扫描器的假阳性(把 helper 自己的 `fn` 签名行当成使用点)与修正 |
 > | v0.12 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **727 → 735**(`gvpe-runtime` 51 → 59,新增按岛行分区 8 条测试):§2.3 / §2.4、README 的 At-a-glance / per-crate 表 / 统计段。另加两处**诚实的边界陈述**:①§2.15 的 `1.000851` 与 §2.13 的 `1.000472` 不是同一次实验、不可互相校验;②`crates/gvpe-runtime/src/lib.rs` 的 `KNOWN_GAPS` #2 行补上「第一步已落地但仍开放」,并写明**不能**逐岛调 `Solver::solve`(其 `integrate` / `tick_sleep` / `flush_scratch` 遍历整个 `BodySlab`,逐岛调会重复积分并抹掉其他岛的累积冲量) |
 > | v0.13 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.16:把 `cargo doc` 首次加进门禁并记录 26 条既有 rustdoc 告警**。此前五道门禁(`fmt` / `clippy` / `test` / `deny` / 交叉 `check`)**没有一条会碰 rustdoc** —— `rustdoc::broken_intra_doc_links` 与 `private_intra_doc_links` 是 rustdoc 的 lint,`cargo clippy` 根本不跑 rustdoc,所以「clippy 零告警」不代表文档链接是好的。实测 `cargo doc --workspace --no-deps` exit 0 但 6 个 crate 共 26 条告警(`gvpe-solver` 8 / `gvpe-ffi` 8 / `gvpe-graph` 6 / `gvpe-constraint` 6 / `gvpe-math` 3 / `gvpe-runtime` 3,其中 `gvpe-runtime` 那 3 条是本批按岛分区新引入的)。**明确不做选择性修补** —— 只修自己新引入的 3 条会显得比实际干净却留下 26 条既有的,全量清理属独立批次;是否把 rustdoc 纳入门禁**未拍板** |
+> | v0.14 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **735 → 760**(`gvpe-solver` 34 → 40、`gvpe-constraint` 71 → 90,新增 solver 逐位黄金回归 + 关节 warm-start 各一批);test binary 27 → **28**(新增 `crates/gvpe-solver/tests/golden_split_regression.rs`,已用 `cargo test --no-run --message-format=json` 实测可执行测试目标 12 → **13**,非推断)。新增 §2.17 记录本批两处**刻意偏离**与一条**指令纠错**:①接触路径的 `is_finite() && > 0.0` 守卫**未**照搬到关节 —— 已核实 `joint.rs:567/606/631` 三处为 `lower = NEG_INFINITY, upper = INFINITY`,接触法向是「只推不拉」而关节行**双边**,照搬会静默丢掉所有拉向冲量;②`solve_rows` 故意保持私有,不抢跑扩大公开 API |
 
 ## 1. 前置条件
 
@@ -56,14 +57,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,735 tests)
+### 2.3 全部测试 (~3-5 min,760 tests)
 
 ```bash
-cargo test --workspace --all-features        # 735 passed
-cargo test --workspace --no-default-features # 735 passed
+cargo test --workspace --all-features        # 760 passed
+cargo test --workspace --no-default-features # 760 passed
 ```
 
-两种 feature 组合均为 **735 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
+两种 feature 组合均为 **760 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -124,7 +125,7 @@ cargo test --workspace --no-default-features # 735 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 735。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 760。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -134,8 +135,8 @@ cargo test --workspace --no-default-features # 735 passed
 | `gvpe-shape` | `cargo test -p gvpe-shape` | 12 tests |
 | `gvpe-collision` | `cargo test -p gvpe-collision` | 84 tests,SAP + BVH broad + GJK/EPA + SAT + 多点接触 |
 | `gvpe-dynamics` | `cargo test -p gvpe-dynamics` | 19 tests,刚体动力学 |
-| `gvpe-constraint` | `cargo test -p gvpe-constraint` | 71 tests,流形/关节 → `ConstraintRow` + warm-start |
-| `gvpe-solver` | `cargo test -p gvpe-solver` | 34 tests,Sequential Impulse + warm-start + sleep |
+| `gvpe-constraint` | `cargo test -p gvpe-constraint` | 90 tests,流形/关节 → `ConstraintRow` + warm-start(接触 + 关节) |
+| `gvpe-solver` | `cargo test -p gvpe-solver` | 40 tests,Sequential Impulse + warm-start + sleep + **逐位黄金回归** |
 | `gvpe-island` | `cargo test -p gvpe-island` | 36 tests,union-find island + 顺序不变性 proptest |
 | `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
 | `gvpe-runtime` | `cargo test -p gvpe-runtime` | 59 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 + 按岛行分区 |
@@ -738,6 +739,39 @@ cargo doc --workspace --no-deps     exit 0（告警不是错误）
 26 条既有的;而全量清理涉及 6 个 crate 的文档措辞,属于独立批次。故本批
 **原样登记全部 26 条**,不做选择性修补 —— `cargo doc` 仍是 exit 0,不影响
 构建与发布。**是否把 rustdoc 纳入门禁 / 是否清理这 26 条,属独立决策,未拍板。**
+
+### 2.17 两处刻意偏离 + 一处指令纠错(2026-10-06)
+
+本批派了两个子代理(`gvpe-solver` 拆分 / `gvpe-constraint` 关节 warm-start),
+以下三件事值得记,因为它们都不是「按计划做」。
+
+**① 我下错了一条指令,子代理驳回并被证实正确。** 我在任务书里写「照搬接触
+路径的 `is_finite() && > 0.0` 守卫」。worker 指出这个守卫**不该照搬**:
+
+| | 行边界 | 负 lambda | 处置 |
+|---|---|---|---|
+| 接触法向行 | **单边** `lower = 0` | 按定义在可行域**外** | 丢弃(正确) |
+| 关节行 | **双边** `lower = -inf` | 合法的「拉」冲量 | **丢弃 = 静默吃掉全部拉向冲量** |
+
+已核实 `crates/gvpe-constraint/src/joint.rs:567-568 / 606-607 / 631-632` 三处
+均为 `lower = f32::NEG_INFINITY, upper = f32::INFINITY`,模块文档第 23 行明写
+接触是「只推不拉」而关节是「双边」。**worker 对,我错**,采纳其实现(单一原则
+「有限且对该行可行」)。
+
+**教训**:`is_finite() && > 0.0` 出现在接触路径里,不等于它是「本仓惯例」——
+**惯例的成立绑定在那个位置的语义上,不绑定在它长得像**。给子代理写「照搬 X
+的做法」时,先问「X 那个做法为什么在那里成立」。
+
+**② `solve_rows` 故意保持私有。** 它正是 `KNOWN_GAPS` #2 下一批需要的接缝,
+改成 `pub` 是一个词的改动,但**扩大公开 API 是引入岛作用域调用方的那一批的
+决定**,不该在一个「纯结构预备」批次里抢跑。
+
+**③ test binary 数从 27 → 28 是实测的,不是推断的。** 新增
+`crates/gvpe-solver/tests/golden_split_regression.rs` 后,用
+`cargo test --workspace --all-features --no-run --message-format=json` 过滤
+`reason == compiler-artifact && executable != null && kind contains test`,
+得到可执行测试目标 **13** 个(新增 `golden_split_regression`),加 15 个 lib
+unit = 28。
 
 ## 3. 已知坑
 

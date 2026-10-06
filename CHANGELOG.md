@@ -21,6 +21,69 @@
 
 ### Added
 
+**关节行 warm-start(`gvpe-constraint`,v0.15 —— 关闭「关节未接 warm-start」残留)**
+
+关节行此前**每个子步都冷启动**;接触行有跨帧冲量缓存,关节没有。纯增量,
+既有 `pub` 签名一个都没改。
+
+- `JointKey` 的等价类**就是管线自己的去重类**:`Ord::cmp` 直接委托
+  `compare_joint_specs`(而非重写),而 `canonicalize_joint_specs` 正用它把
+  内容相同的 spec 合并成一个关节。于是
+  `JointKey::of(a) == JointKey::of(b) ⟺ compare_joint_specs(a,b) == Equal` ——
+  **不引入管线尚未合并的任何碰撞面**,也没有「排序键改了、缓存键没改」的漂移。
+  字段比较序:`body_a` / `body_b` / `kind` / `anchor_a` / `anchor_b` /
+  `rest_length`(仅 Distance,否则归一 `0.0`)/ `compliance`。刻意**不实现
+  `Hash`**(`Vec3` 没有,缓存是排序 `Vec` + 二分)。
+- 被否掉的两个朴素键,各自的静默失效场景写进文档并被测试钉住:
+  `(body_a, body_b)` —— FFI id 绝不复用,同一对 body 上有两个关节是**常态**;
+  `(body_a, body_b, kind)` —— 同一对 body 上两个 `Point`(锚点不同)或
+  `Point`+`Fixed` 键碰撞、冲量互换。
+- 存储**按行**不按关节:`JointLambdas` 持每行一个值并序号对齐。单个标量代表
+  一个关节会把点关节的平动冲量放到角向行上 —— 本仓已经付过代价的「索引被
+  静默重映射」的关节版。
+- 碰撞测试**已实证有牙齿**:把 `Ord` 临时改成朴素 `(body_a, body_b, kind)` →
+  **3 条失败**;改成 `(body_a, body_b)` → **5 条失败**;回退后文件与备份
+  SHA256 逐字节一致。最锋利的一条是「同一对 body 上两个 `Point` 只差锚点」——
+  两者都是 3 行且都在正确位置,**只有键能把它们分开**。
+- 最强的一条确定性测试:走**真 `Solver::solve`** 的 2 帧 3 关节逐位比对,
+  断言「装满 NaN / ±inf 的缓存与完全没有缓存**逐位不可区分**」。
+- 新增 `build_joint_rows_into_with_warm` / `build_frame_rows_with_warm` /
+  `FrameWarmStart` / `JointWarmStartCache`,doc 均注明**尚未接入运行时求解
+  路径**,并新增 `KNOWN_GAPS #10`。`gvpe-constraint` 71 → **90**。
+
+> ⚠️ **一处刻意的偏离**:接触路径的 `is_finite() && > 0.0` 守卫**没有**照搬
+> 到关节。已核实 `joint.rs:567 / 606 / 631` 三处均为
+> `lower = NEG_INFINITY, upper = INFINITY`,模块文档明写接触法向是「只推不拉」
+> 而关节行是**双边** —— 负 lambda 在接触行按定义不可行(该丢),在关节行是合法
+> 的「拉」冲量(丢了会**静默**扔掉所有拉向冲量,正好砍半最需要它的那批行的
+> 收益)。实现改为单一原则「**有限且对该行可行**」,并用
+> `joint_warm_start_preserves_negative_lambda_while_contact_drops_it` 把两半
+> 钉在同一条测试里。
+
+**Solver `solve_rows` 拆分(`gvpe-solver`,v0.15 —— `KNOWN_GAPS` #2 结构预备)**
+
+- `Solver::solve` 拆成 `resize_scratch` → `solve_rows` → `integrate` →
+  `tick_sleep`,把 Gauss-Seidel 行迭代段与全场景段分开。三个新项**全部私有**;
+  `solve_rows` 正是下一批的接缝,但**故意不改成 `pub`** —— 扩大公开 API 该由
+  引入岛作用域调用方的那一批决定。
+- **逐位零漂移**:新文件 `crates/gvpe-solver/tests/golden_split_regression.rs`,
+  `solve_golden_bits_are_bit_exact` 钉 **111 个 `to_bits()` 值**,零容差、无
+  `approx`。顺序是「写测试 → 在**未改任何生产代码**的树上录值 → 重构 → 重跑」,
+  机器比对 `compared=111 changed=0`。场景含真 `[normal,t1,t2]` 摩擦三行布局
+  (否则 `sync_friction_bounds` 不触发)、三层堆叠、以及**子步 7 入睡**的
+  `SLEEPER`;运动量作为前置断言钉住,防止场景退化成静止。
+- 另两条集成测试锁住最容易在岛化时被改坏的性质:
+  `sleeping_body_accumulated_force_stays_bit_zero_under_repeated_gravity`
+  (`integrate` 里那处无条件清零 —— 早期版本用 `continue` 跳过静态体与睡眠体,
+  睡眠体累积重力,唤醒时到过 **-19.09 m/s**)、
+  `empty_row_set_still_integrates_and_ticks_sleep`。
+- `gvpe-solver` 34 → **40**,test binary 27 → **28**。
+
+> ⚠️ **`KNOWN_GAPS` #2 仍开放。** 本批是**纯结构预备,未做任何岛范围限制**。
+> `flush_scratch` 仍 `fill(Vec3::ZERO)` 清掉两个完整 scratch 数组并遍历整个
+> slab,所以**今天按岛调 `solve_rows` 仍不安全** —— 岛 N 的累积冲量会被岛 N+1
+> 的第一次 sweep 抹掉。`solve_rows` 的 doc 已把这个前提写成明文。
+
 **约束行按岛分区(`gvpe-runtime`,v0.15 —— `KNOWN_GAPS` #2 第一步)**
 
 - `World::partition_rows_by_island()` → `RowPartition`:每岛一个桶、**含无行的
