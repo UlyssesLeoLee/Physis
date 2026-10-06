@@ -1643,3 +1643,746 @@ proptest! {
         }
     }
 }
+
+// ============================================================================
+// 九、关节 warm-start
+// ============================================================================
+
+fn point_spec(a: BodyHandle, b: BodyHandle, anchor_a: Vec3, anchor_b: Vec3) -> JointSpec {
+    JointSpec::Point {
+        body_a: a,
+        body_b: b,
+        anchor_a,
+        anchor_b,
+        compliance: 0.0,
+    }
+}
+
+fn distance_spec(
+    a: BodyHandle,
+    b: BodyHandle,
+    anchor_a: Vec3,
+    anchor_b: Vec3,
+    rest_length: f32,
+) -> JointSpec {
+    JointSpec::Distance {
+        body_a: a,
+        body_b: b,
+        anchor_a,
+        anchor_b,
+        rest_length,
+        compliance: 0.0,
+    }
+}
+
+fn fixed_spec(a: BodyHandle, b: BodyHandle, anchor_a: Vec3, anchor_b: Vec3) -> JointSpec {
+    JointSpec::Fixed {
+        body_a: a,
+        body_b: b,
+        anchor_a,
+        anchor_b,
+        compliance: 0.0,
+    }
+}
+
+/// 关节展开后的行数（契约值，由 `joint` 模块的行布局决定）。
+fn joint_row_count(kind: JointKind) -> usize {
+    match kind {
+        JointKind::Point => 3,
+        JointKind::Distance => 1,
+        JointKind::Fixed => 6,
+    }
+}
+
+/// 行的逐位快照（确定性断言的唯一口径，见本文件头的 `float_cmp` 约定）。
+///
+/// 用 `f32::to_bits` 而不是 `PartialEq`：`+0.0 == -0.0` 且 `NaN != NaN`，
+/// 两种真实差异都会被 `==` 放过去。
+fn row_bits(row: &ConstraintRow) -> (BodyHandle, BodyHandle, Vec<u32>) {
+    let mut bits: Vec<u32> = row.jacobian.iter().map(|v| v.to_bits()).collect();
+    bits.push(row.bias.to_bits());
+    bits.push(row.compliance.to_bits());
+    bits.push(row.lambda.to_bits());
+    bits.push(row.lower.to_bits());
+    bits.push(row.upper.to_bits());
+    (row.body_a, row.body_b, bits)
+}
+
+/// 两个 body 的点关节场景（A 在原点，B 沿 +X 偏移 `gap`）。
+fn joint_slab(gap: f32) -> (BodySlab, Vec<BodyHandle>) {
+    slab_with_bodies(&[(1.0, Vec3::ZERO), (1.0, Vec3::new(gap, 0.0, 0.0))])
+}
+
+#[test]
+// 1.5 / -2.5 / 3.5 是人工写入的构造值，回填相等性是 warm-start 的确定性契约。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_hit_populates_initial_lambda() {
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+    let mut cache = JointWarmStartCache::new();
+    cache.record(JointKey::of(&spec), &[1.5, -2.5, 3.5]);
+
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    let report = build_joint_rows_into_with_warm(
+        &[spec],
+        &bodies,
+        &exact_joint_cfg(),
+        Some(&cache),
+        &mut out,
+    );
+    assert_eq!(report.stats.joints_built, 1);
+    assert_eq!(out.len(), 3);
+    assert!(out.iter().any(|r| r.lambda != 0.0), "命中后必须有非零初值");
+    assert_eq!(out[0].lambda, 1.5);
+    assert_eq!(out[1].lambda, -2.5);
+    assert_eq!(out[2].lambda, 3.5);
+}
+
+#[test]
+// 冷启动 lambda 的定义值是精确 0.0。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_miss_is_cold_start() {
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+
+    // (a) 空缓存
+    let empty = JointWarmStartCache::new();
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&[spec], &bodies, &exact_joint_cfg(), Some(&empty), &mut out);
+    assert!(out.iter().all(|r| r.lambda == 0.0), "空缓存必须冷启动");
+
+    // (b) 缓存里有别的关节
+    let mut other = JointWarmStartCache::new();
+    other.record(
+        JointKey::of(&point_spec(handles[0], handles[1], Vec3::Y, Vec3::Y)),
+        &[9.0; 3],
+    );
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&[spec], &bodies, &exact_joint_cfg(), Some(&other), &mut out);
+    assert!(
+        out.iter().all(|r| r.lambda == 0.0),
+        "键不命中必须冷启动，不能退化成最近的一条"
+    );
+
+    // (c) 根本不传缓存
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&[spec], &bodies, &exact_joint_cfg(), None, &mut out);
+    assert!(out.iter().all(|r| r.lambda == 0.0));
+}
+
+#[test]
+// 非有限缓存值在记录时按定义值 0.0 落库，回填时行初值也是 0.0。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_ignores_non_finite_cached_lambda() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let (bodies, handles) = joint_slab(1.0);
+        let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+        let mut cache = JointWarmStartCache::new();
+        cache.record(JointKey::of(&spec), &[bad, bad, bad]);
+        assert_eq!(
+            cache.get(&JointKey::of(&spec)).expect("命中").values(),
+            &[0.0, 0.0, 0.0]
+        );
+
+        let mut out: Vec<ConstraintRow> = Vec::new();
+        build_joint_rows_into_with_warm(
+            &[spec],
+            &bodies,
+            &exact_joint_cfg(),
+            Some(&cache),
+            &mut out,
+        );
+        assert!(
+            out.iter().all(|r| r.lambda == 0.0),
+            "非有限缓存值不得传播：bad = {bad}"
+        );
+    }
+}
+
+/// 关节行是**双边**的（`lower = -inf`），负冲量是合法的"拉"方向冲量，
+/// 不能像接触法向行（单边 `lower = 0`）那样被 `> 0.0` 守卫丢掉。
+#[test]
+// -4.0 是人工写入的构造值；回填相等性即本契约。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_preserves_negative_lambda_while_contact_drops_it() {
+    let (bodies, handles) = joint_slab(1.0);
+
+    // 关节路径：负值保留。
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+    let mut joint_cache = JointWarmStartCache::new();
+    joint_cache.record(JointKey::of(&spec), &[-4.0, 0.0, 0.0]);
+    let mut joint_rows: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(
+        &[spec],
+        &bodies,
+        &exact_joint_cfg(),
+        Some(&joint_cache),
+        &mut joint_rows,
+    );
+    assert_eq!(joint_rows[0].lambda, -4.0, "双边行的拉向冲量必须保留");
+    assert!(
+        joint_rows[0].lower.is_infinite() && joint_rows[0].lower.is_sign_negative(),
+        "关节行必须是双边（lower = -inf）"
+    );
+
+    // 接触路径：同一个负值被丢掉（单边行的既有口径，不因本轮改动）。
+    let mut contact_cache = WarmStartCache::new();
+    contact_cache.record(ContactKey::new(handles[0], handles[1], 0), -4.0);
+    let manifold = ContactManifold::single(
+        handles[0],
+        handles[1],
+        pnt(Vec3::new(0.5, 0.5, 0.0), Vec3::Y, 0.5),
+    );
+    let anchors = ContactAnchors::new(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+    let c = ContactConstraint::build_with_warm_start(
+        &manifold,
+        anchors,
+        &exact_contact_cfg(),
+        Some(&contact_cache),
+    );
+    assert_eq!(
+        c.normal_row(0).expect("行").lambda,
+        0.0,
+        "单边接触法向行仍按 `> 0.0` 守卫丢弃负值"
+    );
+}
+
+/// 键的碰撞测试（一）：同一对 body 上挂**不同 kind** 的三个关节。
+///
+/// `(body_a, body_b)` 与 `(body_a, body_b, kind)` 两种朴素键都会在这里错配。
+#[test]
+// 各关节的值是人工写入的构造值；行数 3 / 1 / 6 各不相同。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_does_not_cross_assign_between_kinds_on_same_body_pair() {
+    let (bodies, handles) = joint_slab(1.0);
+    let (a, b) = (handles[0], handles[1]);
+    let specs = vec![
+        point_spec(a, b, Vec3::ZERO, Vec3::ZERO),
+        distance_spec(a, b, Vec3::ZERO, Vec3::ZERO, 1.0),
+        fixed_spec(a, b, Vec3::ZERO, Vec3::ZERO),
+    ];
+    // 规范化不去重（三者 kind 不同，是三个独立约束）。
+    let mut canonical = specs.clone();
+    assert_eq!(canonicalize_joint_specs(&mut canonical), 0);
+    assert_eq!(canonical.len(), 3);
+
+    let mut cache = JointWarmStartCache::new();
+    cache.record(JointKey::of(&specs[0]), &[1.0, 2.0, 3.0]);
+    cache.record(JointKey::of(&specs[1]), &[4.0]);
+    cache.record(JointKey::of(&specs[2]), &[5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+    assert_eq!(cache.len(), 3);
+
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    let report = build_joint_rows_into_with_warm(
+        &specs,
+        &bodies,
+        &exact_joint_cfg(),
+        Some(&cache),
+        &mut out,
+    );
+    assert_eq!(report.stats.joints_built, 3);
+    assert_eq!(out.len(), 10);
+
+    let lambdas: Vec<f32> = out.iter().map(|r| r.lambda).collect();
+    assert_eq!(
+        lambdas,
+        vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+        "每个关节必须拿回自己那一份，逐行不串位"
+    );
+}
+
+/// 键的碰撞测试（二）：同一对 body 上挂**两个同 kind** 的点关节（锚点不同）。
+///
+/// 这是 `(body_a, body_b, kind)` 键唯一挡不住的场景——两者行数相同（都是 3 行），
+/// 位置差都正确，**只有键**能把它们分开。
+#[test]
+// 两个关节的值是人工写入的构造值。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_does_not_cross_assign_between_same_kind_joints_on_same_pair() {
+    let (bodies, handles) = joint_slab(1.0);
+    let (a, b) = (handles[0], handles[1]);
+    let specs = vec![
+        point_spec(a, b, Vec3::ZERO, Vec3::ZERO),
+        point_spec(a, b, Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0)),
+    ];
+    // 规范化不去重：锚点不同 = 两个不同关节（FFI 侧它们的 id 也必然不同）。
+    let mut canonical = specs.clone();
+    assert_eq!(canonicalize_joint_specs(&mut canonical), 0);
+    assert_eq!(canonical.len(), 2);
+
+    let mut cache = JointWarmStartCache::new();
+    cache.record(JointKey::of(&specs[0]), &[1.0, 2.0, 3.0]);
+    cache.record(JointKey::of(&specs[1]), &[-1.0, -2.0, -3.0]);
+
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&specs, &bodies, &exact_joint_cfg(), Some(&cache), &mut out);
+    let lambdas: Vec<f32> = out.iter().map(|r| r.lambda).collect();
+    assert_eq!(lambdas, vec![1.0, 2.0, 3.0, -1.0, -2.0, -3.0]);
+}
+
+/// 缓存条目宽度与实际行数不符时**整体冷启动**，绝不把值错位套到别的行。
+#[test]
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_entry_with_mismatched_row_count_is_ignored_wholesale() {
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+    let key = JointKey::of(&spec);
+
+    // 3 行的 Point 关节只记 1 个值 → 长度守卫拒绝 → 3 行全冷启动。
+    let mut cache = JointWarmStartCache::new();
+    cache.record(key, &[7.0]);
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&[spec], &bodies, &exact_joint_cfg(), Some(&cache), &mut out);
+    assert_eq!(out.len(), 3);
+    assert!(
+        out.iter().all(|r| r.lambda == 0.0),
+        "宽度不符必须整体冷启动，不能把 7.0 套到第 0 行"
+    );
+}
+
+/// 键的等价类恒等于帧级规范化的去重类（`JointKey::of` 与 `compare_joint_specs`）。
+#[test]
+fn joint_key_equality_matches_canonicalize_dedup_classes() {
+    let (a, b) = (h(0), h(1));
+    let base = point_spec(a, b, Vec3::ZERO, Vec3::ZERO);
+
+    // 内容相同 → 键相同；且规范化会把它去重成一项。
+    let twin = point_spec(a, b, Vec3::ZERO, Vec3::ZERO);
+    assert_eq!(JointKey::of(&base), JointKey::of(&twin));
+    let mut dup = vec![base, twin];
+    assert_eq!(
+        canonicalize_joint_specs(&mut dup),
+        1,
+        "内容相同的规格应被去重"
+    );
+    assert_eq!(dup.len(), 1);
+
+    // 逐字段扰动：键必须变，且比较器也必须判为不等（两者口径一致）。
+    let variants = vec![
+        point_spec(b, a, Vec3::ZERO, Vec3::ZERO), // 端点交换（有向）
+        point_spec(BodyHandle::new(0, 1), b, Vec3::ZERO, Vec3::ZERO), // generation
+        point_spec(a, b, Vec3::Y, Vec3::ZERO),    // anchor_a
+        point_spec(a, b, Vec3::ZERO, Vec3::Y),    // anchor_b
+        JointSpec::Point {
+            // compliance
+            body_a: a,
+            body_b: b,
+            anchor_a: Vec3::ZERO,
+            anchor_b: Vec3::ZERO,
+            compliance: 0.5,
+        },
+        distance_spec(a, b, Vec3::ZERO, Vec3::ZERO, 1.0), // kind
+        fixed_spec(a, b, Vec3::ZERO, Vec3::ZERO),         // kind
+    ];
+    for v in &variants {
+        assert_ne!(
+            JointKey::of(&base),
+            JointKey::of(v),
+            "扰动后键必须不同：{v:?}"
+        );
+        assert_ne!(
+            compare_joint_specs(&base, v),
+            Ordering::Equal,
+            "键的比较必须与 compare_joint_specs 同口径：{v:?}"
+        );
+    }
+    // rest_length 只在 Distance 内部起作用：改它必须改键。
+    assert_ne!(
+        JointKey::of(&distance_spec(a, b, Vec3::ZERO, Vec3::ZERO, 1.0)),
+        JointKey::of(&distance_spec(a, b, Vec3::ZERO, Vec3::ZERO, 2.0))
+    );
+}
+
+/// 键的回构是 `of` 的逆运算（含非 Distance 规格里那个已归一的 `rest_length`）。
+#[test]
+fn joint_key_round_trips_through_spec() {
+    for spec in [
+        point_spec(h(0), h(1), Vec3::Y, Vec3::ZERO),
+        distance_spec(h(0), h(1), Vec3::ZERO, Vec3::Z, 1.5),
+        fixed_spec(h(0), h(1), Vec3::X, Vec3::X),
+    ] {
+        let key = JointKey::of(&spec);
+        assert_eq!(key.spec(), spec);
+        assert_eq!(JointKey::of(&key.spec()), key);
+    }
+    // 手工构造的键（`new`）回构后再 `of` 也必须稳定，含非法 rest_length。
+    let manual = JointKey::new(
+        h(0),
+        h(1),
+        JointKind::Point,
+        Vec3::ZERO,
+        Vec3::ZERO,
+        7.0,
+        0.0,
+    );
+    assert_eq!(JointKey::of(&manual.spec()), manual);
+}
+
+/// 负零的逐位保持，以及 `PartialEq` 分不出它与正零这件事本身。
+#[test]
+// `0.0 == -0.0` 正是确定性断言必须比位的原因；0.0 / -0.0 都是构造值。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_preserves_negative_zero_bitwise() {
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+    let mut cache = JointWarmStartCache::new();
+    cache.record(JointKey::of(&spec), &[-0.0, 0.0, 0.0]);
+
+    let mut warm: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(
+        &[spec],
+        &bodies,
+        &exact_joint_cfg(),
+        Some(&cache),
+        &mut warm,
+    );
+    let mut cold: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into(&[spec], &bodies, &exact_joint_cfg(), &mut cold);
+
+    // 负零穿过缓存原样落到行上，位型与冷启动的正零不同。
+    assert_eq!(warm[0].lambda.to_bits(), (-0.0f32).to_bits());
+    assert_ne!(warm[0].lambda.to_bits(), cold[0].lambda.to_bits());
+    assert_eq!(cold[0].lambda.to_bits(), 0.0f32.to_bits());
+    // 但 `PartialEq` 认为两者相等：用 `==` 写确定性断言会把这条差异整个放过去。
+    assert_eq!(warm[0].lambda, cold[0].lambda);
+}
+
+/// 确定性：同一场景跑两次，逐位相同（含真实求解后的 body 状态与关节行 lambda）。
+#[test]
+fn joint_warm_start_scene_is_bitwise_deterministic() {
+    // 场景：4 body + 3 关节（Point / Distance / Fixed 混合），跑 2 帧。
+    let run = |seed: Option<&[f32]>| -> Vec<u32> {
+        let (mut bodies, handles) = slab_with_bodies(&[
+            (1.0, Vec3::ZERO),
+            (1.0, Vec3::new(1.0, 0.0, 0.0)),
+            (1.0, Vec3::new(0.0, 2.0, 0.0)),
+            (1.0, Vec3::new(2.0, 2.0, 0.0)),
+        ]);
+        let specs = vec![
+            point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO),
+            distance_spec(handles[1], handles[2], Vec3::ZERO, Vec3::ZERO, 2.0),
+            fixed_spec(handles[2], handles[3], Vec3::ZERO, Vec3::ZERO),
+        ];
+        let mut cache = JointWarmStartCache::new();
+        if let Some(values) = seed {
+            // 故意混入 NaN / -inf：守卫必须把它们变成冷启动，两次运行结果仍逐位一致。
+            cache.record(JointKey::of(&specs[0]), &[values[0], values[1], values[2]]);
+            cache.record(JointKey::of(&specs[1]), &[values[3]]);
+            cache.record(
+                JointKey::of(&specs[2]),
+                &[
+                    values[4], values[5], values[6], values[7], values[8], values[9],
+                ],
+            );
+        }
+        let mut bits: Vec<u32> = Vec::new();
+        for _ in 0..2 {
+            let mut out: Vec<ConstraintRow> = Vec::new();
+            build_joint_rows_into_with_warm(
+                &specs,
+                &bodies,
+                &exact_joint_cfg(),
+                Some(&cache),
+                &mut out,
+            );
+            let mut island = Island::with_capacity(out.len());
+            for row in &out {
+                island.push(*row);
+            }
+            let mut solver = Solver::new(SolverConfig::default());
+            solver
+                .solve(&mut island, &mut bodies)
+                .expect("确定性场景应可求解");
+            for row in &island.rows {
+                bits.extend(row_bits(row).2);
+            }
+            for body in bodies.iter() {
+                bits.push(body.position.x.to_bits());
+                bits.push(body.position.y.to_bits());
+                bits.push(body.position.z.to_bits());
+                bits.push(body.lin_vel.x.to_bits());
+                bits.push(body.lin_vel.y.to_bits());
+                bits.push(body.lin_vel.z.to_bits());
+                bits.push(body.ang_vel.x.to_bits());
+                bits.push(body.ang_vel.y.to_bits());
+                bits.push(body.ang_vel.z.to_bits());
+            }
+            // 逐关节切片回写缓存（3 / 1 / 6 行）。
+            let mut offset = 0usize;
+            let mut keys: Vec<(JointKey, u32)> = Vec::new();
+            for spec in &specs {
+                let width = joint_row_count(spec.kind());
+                cache.record_rows(JointKey::of(spec), &island.rows[offset..offset + width]);
+                keys.push((
+                    JointKey::of(spec),
+                    u32::try_from(width).expect("单关节行数远小于 u32::MAX"),
+                ));
+                offset += width;
+            }
+            bits.extend(
+                JointWarmStartCache::capture_from(&keys, &island.rows)
+                    .iter()
+                    .flat_map(|e| e.lambdas.values().iter().map(|v| v.to_bits())),
+            );
+        }
+        bits
+    };
+
+    // 冷启动两轮。
+    let cold_a = run(None);
+    let cold_b = run(None);
+    assert!(!cold_a.is_empty());
+    assert_eq!(cold_a, cold_b, "冷启动场景两次运行必须逐位相同");
+
+    // 满缓存的脏值（NaN / ±inf）两轮：守卫必须把它们全部变成冷启动。
+    let seed = [
+        f32::NAN,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+    ];
+    let poisoned_a = run(Some(&seed));
+    let poisoned_b = run(Some(&seed));
+    assert_eq!(poisoned_a, poisoned_b, "脏缓存两轮也必须逐位相同");
+    assert_eq!(
+        poisoned_a, cold_a,
+        "一整份非有限缓存必须与没有缓存逐位不可区分"
+    );
+}
+
+/// 捕获 → 下一帧复用：关节的逐行冲量原样回到同一行。
+#[test]
+// 3.5 / -1.5 是上一帧人工写入的构造值，回填相等性即契约。
+#[allow(clippy::float_cmp)]
+fn joint_warm_start_capture_then_rebuild_restores_lambdas() {
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = fixed_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+
+    let mut first = build_joint_row(&spec, &frames(), &exact_joint_cfg()).expect("固定关节");
+    for (i, row) in first.rows_mut().iter_mut().enumerate() {
+        row.lambda = if i % 2 == 0 { 3.5 } else { -1.5 };
+    }
+    let mut cache = JointWarmStartCache::new();
+    cache.record_rows(JointKey::of(&spec), first.rows());
+    assert_eq!(cache.len(), 1);
+
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&[spec], &bodies, &exact_joint_cfg(), Some(&cache), &mut out);
+    assert_eq!(out.len(), 6);
+    let restored: Vec<f32> = out.iter().map(|r| r.lambda).collect();
+    assert_eq!(restored, vec![3.5, -1.5, 3.5, -1.5, 3.5, -1.5]);
+    // 逐行语义没串：前 3 行是点行（`J_a_lin ≠ 0`），后 3 行是角行（线性块全零）。
+    assert!(lin(&out[0]).length() > 0.0);
+    assert_eq!(lin(&out[3]).length(), 0.0);
+}
+
+/// `apply_joint_warm_start` 也可脱离帧级入口单独用（单关节粒度）。
+#[test]
+#[allow(clippy::float_cmp)]
+fn apply_joint_warm_start_works_on_a_single_joint_row() {
+    let spec = point_spec(h(0), h(1), Vec3::ZERO, Vec3::ZERO);
+    let mut row = build_joint_row(&spec, &frames(), &exact_joint_cfg()).expect("点关节");
+    assert!(row.rows().iter().all(|r| r.lambda == 0.0));
+
+    apply_joint_warm_start(&mut row, &JointLambdas::from_values(&[1.0, 2.0, 3.0]));
+    let lambdas: Vec<f32> = row.rows().iter().map(|r| r.lambda).collect();
+    assert_eq!(lambdas, vec![1.0, 2.0, 3.0]);
+
+    // 行数不符 → 不写任何一行。
+    apply_joint_warm_start(&mut row, &JointLambdas::from_values(&[9.0]));
+    let lambdas: Vec<f32> = row.rows().iter().map(|r| r.lambda).collect();
+    assert_eq!(lambdas, vec![1.0, 2.0, 3.0], "宽度不符必须保持原值");
+}
+
+/// `MAX_JOINT_ROWS` 覆盖全部关节种类：新增更宽的关节类型时这条测试会失败。
+#[test]
+fn max_joint_rows_covers_every_joint_kind() {
+    assert_eq!(MAX_JOINT_ROWS, 6);
+    for spec in [
+        point_spec(h(0), h(1), Vec3::ZERO, Vec3::ZERO),
+        distance_spec(h(0), h(1), Vec3::ZERO, Vec3::ZERO, 1.0),
+        fixed_spec(h(0), h(1), Vec3::ZERO, Vec3::ZERO),
+    ] {
+        let row = build_joint_row(&spec, &frames(), &exact_joint_cfg()).expect("非退化关节");
+        assert_eq!(row.len(), joint_row_count(spec.kind()));
+        assert!(
+            row.len() <= MAX_JOINT_ROWS,
+            "{:?} 展开 {} 行，超过缓存宽度 {MAX_JOINT_ROWS}",
+            spec.kind(),
+            row.len()
+        );
+    }
+    // 超宽输入被截断而不是溢出。
+    let wide = JointLambdas::from_values(&[1.0; 16]);
+    assert_eq!(wide.len(), MAX_JOINT_ROWS);
+    assert_eq!(
+        JointLambdas::from_values(&[1.0; 16]).values().len(),
+        MAX_JOINT_ROWS
+    );
+}
+
+/// 缓存的键序维护与插入顺序无关（DEC-006）。
+#[test]
+fn joint_warm_cache_keeps_entries_sorted_regardless_of_insert_order() {
+    let mut cache = JointWarmStartCache::new();
+    let a = h(0);
+    let specs = [
+        fixed_spec(a, h(3), Vec3::ZERO, Vec3::ZERO),
+        point_spec(a, h(1), Vec3::ZERO, Vec3::ZERO),
+        distance_spec(a, h(2), Vec3::ZERO, Vec3::ZERO, 1.0),
+    ];
+    for (i, spec) in specs.iter().enumerate() {
+        cache.record(JointKey::of(spec), &[i as f32]);
+    }
+    assert_eq!(cache.len(), 3);
+    let keys: Vec<(u32, u32, JointKind)> = cache
+        .iter()
+        .map(|e| (e.key.body_a.index, e.key.body_b.index, e.key.kind))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            (0, 1, JointKind::Point),
+            (0, 2, JointKind::Distance),
+            (0, 3, JointKind::Fixed)
+        ]
+    );
+    for (i, spec) in specs.iter().enumerate() {
+        assert_eq!(cache.joint_lambda(&JointKey::of(spec), 0), Some(i as f32));
+    }
+    assert_eq!(
+        cache.joint_lambda(
+            &JointKey::of(&point_spec(a, h(9), Vec3::ZERO, Vec3::ZERO)),
+            0
+        ),
+        None
+    );
+}
+
+#[test]
+fn joint_warm_cache_record_replaces_existing_key() {
+    let spec = point_spec(h(1), h(2), Vec3::ZERO, Vec3::ZERO);
+    let mut cache = JointWarmStartCache::with_capacity(4);
+    cache.record(JointKey::of(&spec), &[1.0, 2.0, 3.0]);
+    cache.record(JointKey::of(&spec), &[4.0, 5.0, 6.0]);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(
+        cache.get(&JointKey::of(&spec)).expect("命中").values(),
+        &[4.0, 5.0, 6.0]
+    );
+    cache.clear();
+    assert!(cache.is_empty());
+}
+
+/// `capture_from` 触到行缓冲末尾时截断，不 panic。
+#[test]
+fn joint_capture_from_truncates_instead_of_panicking() {
+    let a = point_spec(h(0), h(1), Vec3::ZERO, Vec3::ZERO);
+    let b = distance_spec(h(0), h(1), Vec3::ZERO, Vec3::ZERO, 1.0);
+    let keys = vec![(JointKey::of(&a), 3u32), (JointKey::of(&b), 1u32)];
+    // 只有 2 行：第一个关节（要 3 行）只拿到 2 行，第二个关节不再捕获。
+    let rows = vec![ConstraintRow::default(), ConstraintRow::default()];
+    let cache = JointWarmStartCache::capture_from(&keys, &rows);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.get(&JointKey::of(&a)).expect("命中").len(), 2);
+    assert!(cache.get(&JointKey::of(&b)).is_none());
+    // 截断出来的宽度（2）与 Point 关节的行数（3）不符 → 整体冷启动，不会错位生效。
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_joint_rows_into_with_warm(&[spec], &bodies, &exact_joint_cfg(), Some(&cache), &mut out);
+    assert!(out.iter().all(|r| r.lambda == 0.0));
+}
+
+/// 既有冷启动入口的签名与行为都不变：即使缓存里有值，[`build_joint_rows_into`]
+/// 也不查它。
+#[test]
+#[allow(clippy::float_cmp)]
+fn build_joint_rows_into_stays_cold_start() {
+    let (bodies, handles) = joint_slab(1.0);
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+    let mut cache = JointWarmStartCache::new();
+    cache.record(JointKey::of(&spec), &[1.0, 2.0, 3.0]);
+
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    let report = build_joint_rows_into(&[spec], &bodies, &exact_joint_cfg(), &mut out);
+    assert_eq!(report.stats.joints_built, 1);
+    assert_eq!(out.len(), 3);
+    assert!(
+        out.iter().all(|r| r.lambda == 0.0),
+        "生产路径（冷启动入口）不得被 warm 缓存影响"
+    );
+}
+
+/// 帧级入口：旧的 [`build_frame_rows`] 仍只喂接触路径，关节行保持冷启动。
+#[test]
+#[allow(clippy::float_cmp)]
+fn build_frame_rows_keeps_joint_rows_cold_while_warming_contacts() {
+    let (bodies, handles) = joint_slab(1.0);
+    let manifold = ContactManifold::single(
+        handles[0],
+        handles[1],
+        pnt(Vec3::new(0.5, 0.5, 0.0), Vec3::Y, 0.5),
+    );
+    let spec = point_spec(handles[0], handles[1], Vec3::ZERO, Vec3::ZERO);
+
+    let mut contact_cache = WarmStartCache::new();
+    contact_cache.record(ContactKey::new(handles[0], handles[1], 0), 4.0);
+    let mut joint_cache = JointWarmStartCache::new();
+    joint_cache.record(JointKey::of(&spec), &[1.0, 2.0, 3.0]);
+
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_frame_rows(
+        core::slice::from_ref(&manifold),
+        &[spec],
+        &bodies,
+        &exact_contact_cfg(),
+        &exact_joint_cfg(),
+        Some(&contact_cache),
+        &mut out,
+    );
+    // 前 3 行是接触组（[normal, t1, t2]），后 3 行是点关节。
+    assert_eq!(out.len(), 6);
+    assert_eq!(out[0].lambda, 4.0, "接触法向行照旧命中 warm 缓存");
+    assert_eq!(out[1].lambda, 0.0);
+    assert_eq!(out[2].lambda, 0.0);
+    assert!(
+        out[3..].iter().all(|r| r.lambda == 0.0),
+        "旧帧级入口对关节行仍是冷启动"
+    );
+
+    // 新入口两张缓存各喂各的，互不串味。
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_frame_rows_with_warm(
+        &[manifold],
+        &[spec],
+        &bodies,
+        &exact_contact_cfg(),
+        &exact_joint_cfg(),
+        FrameWarmStart::new(Some(&contact_cache), Some(&joint_cache)),
+        &mut out,
+    );
+    assert_eq!(out[0].lambda, 4.0);
+    let joint_lambdas: Vec<f32> = out[3..].iter().map(|r| r.lambda).collect();
+    assert_eq!(joint_lambdas, vec![1.0, 2.0, 3.0]);
+
+    // `FrameWarmStart::NONE` 与不传等价（两张缓存都冷启动）。
+    let mut out: Vec<ConstraintRow> = Vec::new();
+    build_frame_rows_with_warm(
+        &[],
+        &[spec],
+        &bodies,
+        &exact_contact_cfg(),
+        &exact_joint_cfg(),
+        FrameWarmStart::NONE,
+        &mut out,
+    );
+    assert!(out.iter().all(|r| r.lambda == 0.0));
+    assert_eq!(FrameWarmStart::default(), FrameWarmStart::NONE);
+}

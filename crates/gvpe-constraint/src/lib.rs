@@ -39,7 +39,7 @@
 //! | `jacobian[9..12]` = `J_b_ang` | `+(r_b × n)` | `+axis`（角行） |
 //! | `bias` | `-bias_beta · depth / dt` | `-bias_beta · C / dt`（角行恒 `0`） |
 //! | `compliance` | 恒 `0`（Gen 1 硬接触） | `JointSpec::compliance()`（XPBD 字段预留） |
-//! | `lambda` | warm-start 缓存命中值 | 恒 `0` |
+//! | `lambda` | warm-start 缓存命中值 | warm-start 缓存命中值（**生产仍恒 `0`**，见 `KNOWN_GAPS` #10） |
 //! | `lower` / `upper` | 法向 `0 / +inf`；摩擦 `∓mu·|λ_n|` | 双边 `-inf / +inf` |
 //!
 //! 雅可比一律经 [`gvpe_solver::ConstraintRow::contact_normal`] /
@@ -57,6 +57,9 @@
 //! - 退化鲁棒：空流形 / 自指 / `NaN` 法线 / 零长法线 / 非有限深度 / 极端尺度
 //!   / 缺 body / 退化关节全部不 panic，并有显式计数口径（[`BuildStats`]）；
 //! - warm-start：键 = `(body_a, body_b, 点序)`，键序 `Vec` + 二分查找。
+//! - 关节 warm-start：键 = 关节规格全内容（[`JointKey`]），逐行冲量按行序对齐
+//!   （[`JointWarmStartCache`]）；**能力已落地但未接入运行时求解路径**，见
+//!   `KNOWN_GAPS` #10。
 //!
 //! 详见下方 `KNOWN_GAPS`。
 //!
@@ -74,6 +77,7 @@
 //! | 7 | 关节 `compliance` 未被求解 | **部分关闭** | 字段已写入 `ConstraintRow::compliance`，但 `Solver` 的 MVP SI 步（`ConstraintRow::solve_single` / `Solver::solve_row`）不读该字段；XPBD 属第二世代（`07_solver_design.md` §6.2） |
 //! | 8 | 性能基准 / miri | **开放** | 无 `[[bench]]`（工作区内无任何 crate 用 `[[bench]]`）；本 crate 全 safe、无 `unsafe`，miri 未跑 |
 //! | 9 | `deterministic` feature | **占位** | 与 `gvpe-core` / `gvpe-collision` / `gvpe-island` 同名对齐的 DEC-006 占位开关；本 crate **无条件**确定性（无 `HashMap` 参与行序、无浮点不稳定排序、无线程） |
+//! | 10 | 关节 warm-start 未接入求解路径 | **能力已落地 / 接线未做** | [`JointWarmStartCache`] + [`build_joint_rows_into_with_warm`] + [`build_frame_rows_with_warm`] 已可用（键 = 关节规格全内容，逐行对齐，键的失败模式写在 [`JointKey`] 文档里并有测试钉住），但 `gvpe-runtime` 调用的仍是冷启动的 [`build_joint_rows_into`] / [`build_frame_rows`]：生产里关节行**每个子步仍从零构建**。接线需改 `gvpe-runtime`（本轮只读依赖） |
 //!
 //! ## 安全政策
 //!
@@ -101,14 +105,18 @@ mod warm_start;
 pub use config::{BuildReport, BuildStats, ContactConfig, JointConfig};
 pub use contact::{build_single_point_rows, ContactAnchors, ContactConstraint, ROWS_PER_CONTACT};
 pub use frame::{
-    build_contact_rows_into, build_frame_rows, build_joint_rows_into, canonicalize_joint_specs,
-    canonicalize_manifolds, compare_manifolds,
+    build_contact_rows_into, build_frame_rows, build_frame_rows_with_warm, build_joint_rows_into,
+    build_joint_rows_into_with_warm, canonicalize_joint_specs, canonicalize_manifolds,
+    compare_manifolds, FrameWarmStart,
 };
 pub use joint::{
     build_joint_row, compare_joint_specs, flatten_joint_rows, flatten_joint_specs, BodyFrames,
     JointKind, JointRow, JointSpec,
 };
-pub use warm_start::{ContactKey, WarmStartCache, WarmStartEntry};
+pub use warm_start::{
+    apply_joint_warm_start, ContactKey, JointKey, JointLambdas, JointWarmStartCache,
+    JointWarmStartEntry, WarmStartCache, WarmStartEntry, MAX_JOINT_ROWS,
+};
 
 #[cfg(test)]
 mod tests;
