@@ -13,6 +13,7 @@ use crate::constraint::ConstraintRow;
 use crate::error::SolverError;
 use crate::friction::FrictionConfig;
 use crate::sleep::{tick_sleep, SleepConfig};
+use gvpe_core::BodyHandle;
 use gvpe_math::Vec3;
 
 /// 求解器配置。
@@ -92,6 +93,15 @@ impl Island {
     }
 }
 
+/// `flush_scratch` 的一个去重成员：body 句柄 + 它的冲量 scratch 槽位。
+#[derive(Clone, Copy, Debug)]
+struct FlushMember {
+    /// Body 句柄（带 generation —— `bodies.get_mut` 顺带做一次代次校验）。
+    handle: BodyHandle,
+    /// `RigidBody::slot_index`，即冲量 scratch 的下标。
+    slot: usize,
+}
+
 /// 求解器：持有配置。
 ///
 /// 求解入口 [`Solver::solve`] 流程（per `07_solver_design.md` §9）：
@@ -110,6 +120,15 @@ pub struct Solver {
     /// 重用容量以避免每帧分配。
     scratch_lin: Vec<Vec3>,
     scratch_ang: Vec<Vec3>,
+    /// [`Solver::flush_scratch`] 本次要刷的成员（去重后；行里出现过的 body）。
+    /// 跨调用复用容量：`iterations × 行数` 次 flush 都不重新分配。
+    flush_members: Vec<FlushMember>,
+    /// `flush_members` 的槽位去重标记（按 `slot_index` 索引）。
+    ///
+    /// 每次 flush **结束**时随槽位清零一起复位（见 [`Solver::flush_scratch`]），
+    /// 所以这里只需要保证「上一趟 flush 结束时全为 `false`」——由那里的
+    /// `debug_assert!` 兜底，而不是每趟整体清零。
+    flush_seen: Vec<bool>,
 }
 
 impl Default for Solver {
@@ -126,6 +145,8 @@ impl Solver {
             cfg,
             scratch_lin: Vec::new(),
             scratch_ang: Vec::new(),
+            flush_members: Vec::new(),
+            flush_seen: Vec::new(),
         }
     }
 
@@ -166,9 +187,10 @@ impl Solver {
     /// 3. [`Solver::integrate`] + [`Solver::tick_sleep`] —— **整世界阶段，各调一次**。
     ///
     /// 为什么第 3 步必须留在 `solve` 而不能下沉进 `solve_rows`：按岛逐个调用
-    /// `solve` 会让 `integrate` 跑 N 次（每个 body 被积分 N 次）、
-    /// `flush_scratch` 每次清零整片 scratch（抹掉别岛的累积冲量）、
-    /// `accumulated_force` 的无条件清零也会重复或漏掉。拆出 `solve_rows` 之后，
+    /// `solve` 会让 `integrate` 跑 N 次（每个 body 被积分 N 次），而
+    /// `accumulated_force` 的无条件清零会在**第一次** `integrate` 就把本子步的
+    /// 外力吃掉，后面 N-1 次无外力可施。`flush_scratch` 已按行集成员收窄
+    /// （见其文档），不再是这条理由。拆出 `solve_rows` 之后，
     /// 「行迭代」与「整世界阶段」在类型上就分开了，下一批把
     /// `solve_rows` 按岛调用时，`integrate` / `tick_sleep` 天然仍只跑一次。
     ///
@@ -219,8 +241,9 @@ impl Solver {
     /// 本方法**只碰约束行 + 冲量 scratch**，不推进位置、不清
     /// `accumulated_force`、不 tick sleeping —— 那三件事属于
     /// [`Solver::integrate`] / [`Solver::tick_sleep`]，由调用方在
-    /// **所有**行集跑完之后各调一次。因此按岛逐个调用本方法是安全的
-    /// （前提是 `flush_scratch` 仍覆盖整片 slab；按岛收窄它属于下一批）。
+    /// **所有**行集跑完之后各调一次。因此按岛逐个调用本方法是安全的：
+    /// [`Solver::flush_scratch`] 已按 `rows` 的成员收窄，既不会施加别岛的
+    /// 冲量、也不会清掉别岛累积的冲量。
     ///
     /// ## 提前返回的语义
     ///
@@ -253,7 +276,7 @@ impl Solver {
             // 4 J 涨到 26471 J（完全非弹性碰撞本应 <= 4 J）。
             // 刷入后每次扫描看到的是**上一次扫描的解**（block
             // Gauss–Seidel），`iterations` 才真正起作用。
-            self.flush_scratch(bodies);
+            self.flush_scratch(bodies, rows);
 
             // 同步摩擦 box（按 normal→t1,t2 三元组）。
             self.sync_friction_bounds(rows);
@@ -265,37 +288,128 @@ impl Solver {
         Ok(())
     }
 
-    /// 把 scratch 里累积的冲量刷进 body 速度，然后清零 scratch。
+    /// 把 `rows` 的**成员 body** 在 scratch 里累积的冲量刷进速度，然后清掉这些槽位。
     ///
     /// 缩放约定与 [`Solver::integrate`] 一致：线冲量乘 `inv_mass`，角冲量按
     /// `inv_inertia_diag` 逐轴缩放（主轴对齐世界轴的 MVP 假设）。
     ///
     /// 跳过静态体与睡眠体 —— 二者的速度不该被接触冲量改变
-    /// （`integrate` 同样跳过它们）。
-    fn flush_scratch(&mut self, bodies: &mut BodySlab) {
+    /// （`integrate` 同样跳过它们）。注意**跳过的是「施加」不是「清零」**：
+    /// 静态体 / 睡眠体照样是行成员，`solve_row` 照样往它们的槽位累加，
+    /// 所以它们的槽位仍必须清零，否则残冲量会跨 `iterations` 越滚越大。
+    ///
+    /// ## 成员集 = 行里出现过的 body（`KNOWN_GAPS` #2 第 3 步）
+    ///
+    /// 本方法只碰 `rows` 里 `body_a` / `body_b` 出现过的 body。原先它遍历
+    /// **整片 slab**、并 `fill(ZERO)` **整个** scratch 数组，因此按岛逐个调用
+    /// [`Solver::solve_rows`] 是破坏性的：岛 B 的第一次 flush 会把岛 A 已累积的
+    /// 冲量抹成 0，而 A 的行还没被解完 —— 那份冲量就此丢失。
+    ///
+    /// 成员集从**行**推导而不是遍历 slab：`ConstraintRow` 自带 `BodyHandle`，
+    /// `bodies.get_mut(handle)` 顺带做一次 generation 校验（比按 `slot_index`
+    /// 直接下标更严格），也就不必给 `BodySlab` 加槽位下标的访问器。
+    ///
+    /// ## 「只清用掉的槽位」与整片 `fill(ZERO)` 逐位等价（全行集时）
+    ///
+    /// [`Solver::solve_row`] 只会往 `row.body_a` / `row.body_b` 的槽位累加，
+    /// 而 [`Solver::resize_scratch`] 每次 `solve` 都把整片 scratch 清零。
+    /// 因此**任何时刻非成员槽位必为 `Vec3::ZERO`**，对已经是零的槽位再
+    /// `fill(ZERO)` 一个位都不会变 —— 收窄清零范围对「全行集」是可证明的逐位
+    /// 等价，而不是「大概没关系」。
+    ///
+    /// ## 一处真实、但被 `integrate` 掩盖的位差：`-0.0`
+    ///
+    /// 收窄之后，**没有任何行引用**的动态清醒 body 不再执行
+    /// `lin_vel + ZERO * inv_mass`。对绝大多数取值这是 no-op，对 `-0.0` 不是：
+    /// IEEE 754 规定 `-0.0 + 0.0 == +0.0`，旧实现会把这种 body 的 `-0.0`
+    /// 分量悄悄翻成正零，收窄后则原样保留。
+    ///
+    /// 这条差异在 `Solver::solve` 的可观测输出上**不可见**，因为
+    /// [`Solver::integrate`] 对每个清醒动态 body 还会再做一次**逐位相同**的
+    /// `lin_vel + ZERO * inv_mass`（它读到的 scratch 本来就是零）—— 两次翻转
+    /// 的结果一致。`tests/golden_split_regression.rs` 抓不到它还有第二个原因：
+    /// 那 4 个 body 全部出现在 9 行里，场景里**根本不存在无行 body**。
+    /// 两侧锚点：白盒见本文件末尾 `flush_scratch` 的单元测试，
+    /// 黑盒见该文件 `row_less_negative_zero_body_is_normalized_by_integrate`。
+    fn flush_scratch(&mut self, bodies: &mut BodySlab, rows: &[ConstraintRow]) {
         if self.scratch_lin.is_empty() {
             return;
         }
-        for body in bodies.iter_mut() {
-            if body.is_static() || body.sleep == SleepState::Sleeping {
+        self.collect_flush_members(bodies, rows);
+        for member in &self.flush_members {
+            let slot = member.slot;
+            if slot >= self.scratch_lin.len() {
                 continue;
             }
-            let idx = body.slot_index as usize;
-            if idx >= self.scratch_lin.len() {
-                continue;
+            if let Some(body) = bodies.get_mut(member.handle) {
+                if !body.is_static() && body.sleep != SleepState::Sleeping {
+                    let dlin = self.scratch_lin[slot];
+                    let dang = self.scratch_ang[slot];
+                    body.lin_vel = body.lin_vel + dlin * body.inv_mass;
+                    body.ang_vel = body.ang_vel
+                        + Vec3::new(
+                            dang.x * body.inv_inertia_diag[0],
+                            dang.y * body.inv_inertia_diag[1],
+                            dang.z * body.inv_inertia_diag[2],
+                        );
+                }
             }
-            let dlin = self.scratch_lin[idx];
-            let dang = self.scratch_ang[idx];
-            body.lin_vel = body.lin_vel + dlin * body.inv_mass;
-            body.ang_vel = body.ang_vel
-                + Vec3::new(
-                    dang.x * body.inv_inertia_diag[0],
-                    dang.y * body.inv_inertia_diag[1],
-                    dang.z * body.inv_inertia_diag[2],
-                );
+            // 只清本成员用掉的槽位 —— 「清零」与「施加」必须分开：静态体 /
+            // 睡眠体不施加，但它们的槽位被 `solve_row` 写过，仍属用掉的槽位。
+            // 非成员槽位恒为 `Vec3::ZERO`（`resize_scratch` + 上面的论证），
+            // 所以不 clear 它们与旧的整片 `fill(ZERO)` 逐位等价。
+            self.scratch_lin[slot] = Vec3::ZERO;
+            self.scratch_ang[slot] = Vec3::ZERO;
+            // 标记复位，供下一趟 `collect_flush_members` 使用。
+            self.flush_seen[slot] = false;
         }
-        self.scratch_lin.fill(Vec3::ZERO);
-        self.scratch_ang.fill(Vec3::ZERO);
+    }
+
+    /// 从 `rows` 推导出本次 flush 的成员集合（去重，复用 `flush_members` 容量）。
+    ///
+    /// **成员集为什么就是行里出现过的 body**：`Solver::solve_row` 只往
+    /// `row.body_a` / `row.body_b` 对应的两个槽位累加冲量，所以「本次扫描内
+    /// 可能非零的槽位」⊆「行里出现过的槽位」。反过来不成立，而且不需要成立 ——
+    /// 没有任何行引用的 body，其槽位恒为 `Vec3::ZERO`，刷不刷都一样。
+    ///
+    /// **去重是必需的，不是优化**：同一个 body 通常出现在很多行里（每组接触
+    /// 就是 `normal` / `t1` / `t2` 三行，外加多组接触共享同一 body）。不去重
+    /// 就会在一次 flush 里把同一个 body 的冲量施加 N 次 —— 表现为「冲量随行数
+    /// 线性放大」的静默错误，比漏刷更难定位。
+    ///
+    /// 去重按**槽位**而不是按句柄：`BodySlab` 的 `slot_index` 来自单调游标，
+    /// 任一时刻在用 body 的槽位两两不同（见 `BodySlab::next_slot` 的文档），
+    /// 所以「同槽位」等价于「同 body」；而重复施加的判据本来就是槽位。
+    fn collect_flush_members(&mut self, bodies: &BodySlab, rows: &[ConstraintRow]) {
+        self.flush_members.clear();
+        let n_slots = self.scratch_lin.len();
+        if self.flush_seen.len() < n_slots {
+            self.flush_seen.resize(n_slots, false);
+        }
+        // 标记的复位由 `flush_scratch` 收尾负责，且那个函数没有任何提前返回
+        // 路径（`solve_row` 的 `?` 发生在一次**已完成**的 flush 之后）。若日后
+        // 有人在 `flush_scratch` 中间提前 `return`，这个断言会立刻炸，
+        // 而不是让残留的 `true` 静默跳过一个成员一整趟。
+        debug_assert!(
+            self.flush_seen[..n_slots].iter().all(|seen| !seen),
+            "flush 去重标记必须在上一趟 flush 结束时全部复位"
+        );
+        for row in rows {
+            for handle in [row.body_a, row.body_b] {
+                // 句柄代次校验在这里顺带做了：失效句柄 `get` 返回 `None`，
+                // 不会被当成成员。`solve_row` 会把同样的问题报成
+                // `SolverError::BodyNotFound`，本方法不重复报错。
+                let Some(body) = bodies.get(handle) else {
+                    continue;
+                };
+                let slot = body.slot_index as usize;
+                if slot >= n_slots || self.flush_seen[slot] {
+                    continue;
+                }
+                self.flush_seen[slot] = true;
+                self.flush_members.push(FlushMember { handle, slot });
+            }
+        }
     }
 
     /// 同步摩擦 box 上下界（每 3 行一接触组：normal/t1/t2）。
@@ -526,4 +640,300 @@ pub fn effective_mass(j: [f32; 12], a: &RigidBody, b: &RigidBody) -> f32 {
         a_lin_sq,
         b.inv_mass.mul_add(b_lin_sq, a_ang_term + b_ang_term),
     )
+}
+
+// ───────── 成员集收窄（`flush_scratch`）的白盒单元测试 ─────────
+//
+// 这些测试要直接调私有方法、直接读私有 scratch 字段，因此必须住在 `solver`
+// 模块**内部** —— `src/tests.rs` 是 `solver` 的兄弟模块，够不着这些私有项。
+// 黑盒侧的对应锚点在 `tests/golden_split_regression.rs`。
+
+#[cfg(test)]
+mod flush_scope_tests {
+    use super::*;
+
+    /// 负零：IEEE 754 规定 `-0.0 + 0.0 == +0.0`（这与 `==` 判等是两回事）。
+    const NEG_ZERO: f32 = -0.0;
+    /// 负零的位模式。
+    const NEG_ZERO_BITS: u32 = 0x8000_0000;
+    /// 正零的位模式。
+    const POS_ZERO_BITS: u32 = 0x0000_0000;
+    /// 竖直向上的接触法向。
+    const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+
+    /// `iterations = 1` 的求解器。
+    ///
+    /// 一次扫描 = 「flush（上一次的结果）+ 解所有行」，因此
+    /// `solve_rows` 返回时 scratch 里留下的正是**这次**解出的冲量 ——
+    /// 「累积冲量能不能活过下一次 flush」可以直接从字段上看出来。
+    fn one_sweep_solver() -> Solver {
+        Solver::new(SolverConfig {
+            iterations: 1,
+            ..SolverConfig::default()
+        })
+    }
+
+    /// 穿透 0.5 m、带 Baumgarte 的接触行（取值沿用 `src/tests.rs` 同款）。
+    fn penetrating_contact(a: BodyHandle, b: BodyHandle, dt: f32) -> ConstraintRow {
+        ConstraintRow::contact_normal(a, b, UP, Vec3::ZERO, Vec3::ZERO, -0.2 * 0.5 / dt)
+    }
+
+    /// 一次 flush 只清「行成员」的槽位：别岛累积的冲量必须活下来。
+    ///
+    /// 这是本批次的交付点。旧实现收尾是 `scratch_lin.fill(Vec3::ZERO)`，
+    /// 岛 B 的**第一次** flush 就会抹掉岛 A 的全部累积冲量，而 A 的行可能
+    /// 还没解完 —— 那份冲量就此丢失。所以「`solve_rows` 按岛逐个调用」在旧
+    /// 实现下是破坏性的。
+    #[test]
+    fn flush_scratch_keeps_scratch_of_bodies_outside_the_row_set() {
+        let mut solver = one_sweep_solver();
+        let dt = solver.config().dt;
+        let mut bodies = BodySlab::new();
+        let (h_ground, _) = bodies.insert_static().unwrap();
+        let (h_a, slot_a) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        let (h_b, slot_b) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        let (slot_a, slot_b) = (slot_a as usize, slot_b as usize);
+
+        let mut rows_a = vec![penetrating_contact(h_ground, h_a, dt)];
+        let mut rows_b = vec![penetrating_contact(h_ground, h_b, dt)];
+
+        solver.resize_scratch(&bodies);
+
+        // 岛 A 解一轮：冲量留在 A 的槽位里。
+        solver.solve_rows(&mut rows_a, &mut bodies).unwrap();
+        let a_after_its_own_sweep = solver.scratch_lin[slot_a];
+        assert_ne!(
+            a_after_its_own_sweep.y.to_bits(),
+            POS_ZERO_BITS,
+            "前提失效：岛 A 必须真的累积了法向冲量，否则本测试区分不出两种清零范围"
+        );
+
+        // 岛 B 解一轮：它的 flush 只许碰 GROUND 与 B。
+        solver.solve_rows(&mut rows_b, &mut bodies).unwrap();
+
+        let a_after_b = solver.scratch_lin[slot_a];
+        assert_eq!(
+            a_after_b.y.to_bits(),
+            a_after_its_own_sweep.y.to_bits(),
+            "岛 B 的 flush 抹掉了岛 A 的累积冲量（实测 {}，期望保持 {}）—— \
+             按岛逐个调用 solve_rows 仍是破坏性的",
+            a_after_b.y,
+            a_after_its_own_sweep.y
+        );
+        assert_ne!(
+            solver.scratch_lin[slot_b].y.to_bits(),
+            POS_ZERO_BITS,
+            "前提失效：岛 B 必须也累积了法向冲量"
+        );
+
+        // 整世界阶段：两岛的冲量都得被施加（数据没在 flush 里被丢掉）。
+        solver.integrate(&mut bodies);
+        assert!(
+            bodies.get(h_a).unwrap().lin_vel.y > 0.0,
+            "岛 A 的冲量必须活到 integrate，实测 v_y={}",
+            bodies.get(h_a).unwrap().lin_vel.y
+        );
+        assert!(
+            bodies.get(h_b).unwrap().lin_vel.y > 0.0,
+            "岛 B 的冲量必须活到 integrate，实测 v_y={}",
+            bodies.get(h_b).unwrap().lin_vel.y
+        );
+    }
+
+    /// 去重：同一 body 出现在很多行里，一次 flush 只施加**一次**冲量。
+    ///
+    /// 每组接触就是 `normal` / `t1` / `t2` 三行，多组接触还会共享 body，
+    /// 所以「同一 body 出现 N 次」是常态。不去重就会把冲量施加 N 次 ——
+    /// 表现为「冲量随行数线性放大」的静默错误，比漏刷更难定位。
+    #[test]
+    fn member_set_is_deduplicated_so_impulse_is_applied_once() {
+        let mut solver = one_sweep_solver();
+        let dt = solver.config().dt;
+        let mut bodies = BodySlab::new();
+        let (h_ground, slot_ground) = bodies.insert_static().unwrap();
+        let (h_dyn, slot_dyn) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        let (slot_ground, slot_dyn) = (slot_ground as usize, slot_dyn as usize);
+
+        // 同一个 body 对出现 4 次。
+        let rows: Vec<ConstraintRow> = (0..4)
+            .map(|_| penetrating_contact(h_ground, h_dyn, dt))
+            .collect();
+
+        solver.resize_scratch(&bodies);
+        let impulse = Vec3::new(0.0, 1.0, 0.0);
+        solver.scratch_lin[slot_dyn] = impulse;
+        solver.scratch_ang[slot_dyn] = Vec3::new(0.0, 0.0, 1.0);
+        solver.scratch_lin[slot_ground] = impulse;
+
+        solver.flush_scratch(&mut bodies, &rows);
+
+        // 恰好一次：`inv_mass = 1`，所以 v_y 正好是 1.0；施加 4 次会是 4.0。
+        assert_eq!(
+            bodies.get(h_dyn).unwrap().lin_vel.y.to_bits(),
+            1.0f32.to_bits(),
+            "动态体必须被恰好施加一次冲量，实测 v_y={}（施加多次会线性放大）",
+            bodies.get(h_dyn).unwrap().lin_vel.y
+        );
+        assert_eq!(
+            bodies.get(h_dyn).unwrap().ang_vel.z.to_bits(),
+            1.0f32.to_bits(),
+            "角冲量同样必须被恰好施加一次"
+        );
+        // 静态体不施加，但它的槽位被写过，仍属「用掉的槽位」→ 必须清零。
+        assert_eq!(
+            solver.scratch_lin[slot_ground].y.to_bits(),
+            POS_ZERO_BITS,
+            "静态体槽位必须被清零"
+        );
+        assert_eq!(
+            solver.scratch_lin[slot_dyn].y.to_bits(),
+            POS_ZERO_BITS,
+            "动态体槽位必须被清零"
+        );
+    }
+
+    /// 静态体 / 睡眠体：不施加冲量，但它们的槽位仍必须清零。
+    ///
+    /// 「清零」与「施加」是两件事：`solve_row` 照样往静态体 / 睡眠体的槽位
+    /// 累加（雅可比的两半都算），所以若把清零跟 `continue` 绑在一起，这些
+    /// 槽位会跨 `iterations` 越滚越大，直到该体被唤醒时一次性施加一大坨 ——
+    /// 与 `sleeping_body_accumulated_force_stays_bit_zero_...` 守着的历史 bug
+    /// 同构。
+    #[test]
+    fn flush_scratch_zeroes_static_and_sleeping_member_slots_without_applying() {
+        let mut solver = one_sweep_solver();
+        let dt = solver.config().dt;
+        let mut bodies = BodySlab::new();
+        let (h_ground, slot_ground) = bodies.insert_static().unwrap();
+        let (h_sleeper, slot_sleeper) = bodies.insert_dynamic(2.0, [2.0; 3]).unwrap();
+        let (slot_ground, slot_sleeper) = (slot_ground as usize, slot_sleeper as usize);
+        bodies.get_mut(h_sleeper).unwrap().sleep = SleepState::Sleeping;
+
+        let rows = [penetrating_contact(h_ground, h_sleeper, dt)];
+        solver.resize_scratch(&bodies);
+
+        let impulse = Vec3::new(0.0, 5.0, 0.0);
+        solver.scratch_lin[slot_ground] = impulse;
+        solver.scratch_ang[slot_ground] = impulse;
+        solver.scratch_lin[slot_sleeper] = impulse;
+        solver.scratch_ang[slot_sleeper] = impulse;
+
+        solver.flush_scratch(&mut bodies, &rows);
+
+        // 速度一个 bit 都没动。
+        let ground = bodies.get(h_ground).unwrap();
+        assert_eq!(
+            ground.lin_vel.y.to_bits(),
+            POS_ZERO_BITS,
+            "静态体速度不得被 flush 改动"
+        );
+        assert_eq!(
+            ground.ang_vel.z.to_bits(),
+            POS_ZERO_BITS,
+            "静态体角速度不得被 flush 改动"
+        );
+        let sleeper = bodies.get(h_sleeper).unwrap();
+        assert_eq!(
+            sleeper.lin_vel.y.to_bits(),
+            POS_ZERO_BITS,
+            "睡眠体速度不得被 flush 改动"
+        );
+        assert_eq!(
+            sleeper.ang_vel.z.to_bits(),
+            POS_ZERO_BITS,
+            "睡眠体角速度不得被 flush 改动"
+        );
+
+        // 但两个槽位都必须已清零。
+        for (label, slot) in [("静态体", slot_ground), ("睡眠体", slot_sleeper)] {
+            assert_eq!(
+                solver.scratch_lin[slot].y.to_bits(),
+                POS_ZERO_BITS,
+                "{label} 的线冲量槽位必须清零，实测 {}",
+                solver.scratch_lin[slot].y
+            );
+            assert_eq!(
+                solver.scratch_ang[slot].z.to_bits(),
+                POS_ZERO_BITS,
+                "{label} 的角冲量槽位必须清零，实测 {}",
+                solver.scratch_ang[slot].z
+            );
+        }
+    }
+
+    /// 无行 body 的 `-0.0` 速度分量：收窄后**原样保留**。
+    ///
+    /// 旧实现遍历整片 slab，于是这种 body 也会执行
+    /// `lin_vel + ZERO * inv_mass`；而 IEEE 754 规定 `-0.0 + 0.0 == +0.0`，
+    /// 所以旧实现会把它的 `-0.0` 分量悄悄翻成**正**零。收窄到行成员之后
+    /// 这条加法不再发生，`-0.0` 原样留下。
+    ///
+    /// 这条差异在 `Solver::solve` 的输出上被 `Solver::integrate` 掩盖
+    /// （它对每个清醒动态体再做一次逐位相同的加法），但它在本方法这一层是
+    /// 真实存在的位差，必须被钉住 —— 否则日后有人把
+    /// `integrate` 里的加法「顺手优化」掉，差异就会浮出水面。
+    #[test]
+    fn flush_scratch_leaves_row_less_body_bit_untouched_including_negative_zero() {
+        let mut solver = one_sweep_solver();
+        let dt = solver.config().dt;
+        let mut bodies = BodySlab::new();
+        let (h_ground, _) = bodies.insert_static().unwrap();
+        let (h_member, slot_member) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        let (h_rowless, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        let slot_member = slot_member as usize;
+
+        bodies.get_mut(h_rowless).unwrap().lin_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+        bodies.get_mut(h_rowless).unwrap().ang_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+
+        // 行集只认 GROUND 与 h_member；h_rowless 不出现在任何一行里。
+        let rows = [penetrating_contact(h_ground, h_member, dt)];
+        solver.resize_scratch(&bodies);
+        solver.scratch_lin[slot_member] = Vec3::new(0.0, 2.0, 0.0);
+        solver.scratch_ang[slot_member] = Vec3::new(0.0, 0.0, 3.0);
+
+        solver.flush_scratch(&mut bodies, &rows);
+
+        // 先证明本测试不是空跑：行成员确实被施加了冲量。
+        assert_eq!(
+            bodies.get(h_member).unwrap().lin_vel.y.to_bits(),
+            2.0f32.to_bits(),
+            "行成员必须被施加冲量"
+        );
+        assert_eq!(
+            bodies.get(h_member).unwrap().ang_vel.z.to_bits(),
+            3.0f32.to_bits(),
+            "行成员的角冲量必须被施加"
+        );
+
+        // 无行 body：六个分量逐位保持 `-0.0`。
+        let rowless = bodies.get(h_rowless).unwrap();
+        for (axis, c) in [
+            ('x', rowless.lin_vel.x),
+            ('y', rowless.lin_vel.y),
+            ('z', rowless.lin_vel.z),
+            ('x', rowless.ang_vel.x),
+            ('y', rowless.ang_vel.y),
+            ('z', rowless.ang_vel.z),
+        ] {
+            assert_eq!(
+                c.to_bits(),
+                NEG_ZERO_BITS,
+                "无行 body 的速度分量 {axis} 必须逐位保持 -0.0（{NEG_ZERO_BITS:#010x}），\
+                 实测 {:#010x} —— 被谁翻成正零了？",
+                c.to_bits()
+            );
+        }
+
+        // 差异的机制：旧实现（整片遍历）执行的是 `lin_vel + dlin * inv_mass`。
+        // 拆成两步分别断言，让「零冲量乘质量倒数」与「负零加正零」两件事
+        // 各自可读（也顺手避开 `clippy::suboptimal_flops` 对嵌套乘加的建议 ——
+        // 这里要断言的正是**没有**发生 FMA 重排的那一步）。
+        let scaled = Vec3::ZERO.x * 1.0f32;
+        assert_eq!(scaled.to_bits(), POS_ZERO_BITS, "零冲量乘质量倒数仍是正零");
+        assert_eq!(
+            (NEG_ZERO + scaled).to_bits(),
+            POS_ZERO_BITS,
+            "IEEE 754: -0.0 + 0.0 == +0.0 —— 这就是旧实现会翻转符号的那一步"
+        );
+    }
 }
