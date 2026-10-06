@@ -98,9 +98,11 @@ impl Island {
 /// 1. 跳过 Sleeping / Static body。
 /// 2. 迭代 `iterations` 次：对每行计算 `J * v + bias`，求 effective mass，
 ///    累加冲量到 `lambda`，并用 `lower/upper` 投影；同时把冲量累加到
-///    `body_scratch[body.slot_index]`。
+///    `body_scratch[body.slot_index]`。这一段已经拆成独立的
+///    [`Solver::solve_rows`]（接收行切片，为按岛调用预留接缝）。
 /// 3. 积分（`x += v * dt`，`q += 0.5 * omega * q * dt`），并应用 scratch 冲量。
-/// 4. tick sleeping。
+///    整世界阶段，由 [`Solver::solve`] 调用一次，不随行集拆分。
+/// 4. tick sleeping。同样是整世界阶段，由 [`Solver::solve`] 调用一次。
 #[derive(Debug)]
 pub struct Solver {
     cfg: SolverConfig,
@@ -154,44 +156,34 @@ impl Solver {
     ///
     /// 摩擦 box 同步：按约定，约束布局 = `[normal, t1, t2, normal, t1, t2, ...]`
     /// （每 3 行一接触组）。其它布局下跳过 box 更新（仅做静态上下界）。
+    ///
+    /// ## 三段结构（`KNOWN_GAPS` #2 的前置拆分）
+    ///
+    /// 本方法现在是三步薄壳，顺序与拆分前逐字一致：
+    ///
+    /// 1. [`Solver::resize_scratch`] —— 按 `slot_high_water()` 定冲量 scratch 尺寸。
+    /// 2. [`Solver::solve_rows`] —— 全部行的 GS 扫描（`iterations` 轮）。
+    /// 3. [`Solver::integrate`] + [`Solver::tick_sleep`] —— **整世界阶段，各调一次**。
+    ///
+    /// 为什么第 3 步必须留在 `solve` 而不能下沉进 `solve_rows`：按岛逐个调用
+    /// `solve` 会让 `integrate` 跑 N 次（每个 body 被积分 N 次）、
+    /// `flush_scratch` 每次清零整片 scratch（抹掉别岛的累积冲量）、
+    /// `accumulated_force` 的无条件清零也会重复或漏掉。拆出 `solve_rows` 之后，
+    /// 「行迭代」与「整世界阶段」在类型上就分开了，下一批把
+    /// `solve_rows` 按岛调用时，`integrate` / `tick_sleep` 天然仍只跑一次。
+    ///
+    /// 本批次 `solve_rows` 收到的仍是**全部行**，不做任何按岛限制 ——
+    /// 这一批只做结构准备，数值行为一个 bit 都不变
+    /// （回归锚点见 `tests/golden_split_regression.rs`）。
     pub fn solve(&mut self, island: &mut Island, bodies: &mut BodySlab) -> Result<(), SolverError> {
         if bodies.is_empty() {
             return Ok(());
         }
-        // scratch 按**槽位上界**定尺寸（不是活跃 body 数）：`slot_index` 由
-        // BodySlab 的单调游标分配，删过 body 后 `slot_index` 可以 >= len。
-        // 按 len 开会把这些 body 的冲量静默丢掉。
-        let n_slots = bodies.slot_high_water();
-        self.scratch_lin.clear();
-        self.scratch_lin.resize(n_slots, Vec3::ZERO);
-        self.scratch_ang.clear();
-        self.scratch_ang.resize(n_slots, Vec3::ZERO);
+        // scratch 按槽位上界定尺寸（理由见 `resize_scratch` 的文档）。
+        self.resize_scratch(bodies);
 
-        if !island.is_empty() {
-            let iterations = self.cfg.iterations.max(1);
-
-            for _ in 0..iterations {
-                // 每次扫描前先把上一扫描累积的冲量刷进 body 速度。
-                //
-                // **为什么必须刷**：`solve_row` 用 `j_dot_v(row.jacobian, a, b)`
-                // 读 body 的**当前**速度来算 `delta_lambda`，而冲量在扫描期间
-                // 只累加进 scratch、并不立即改速度。不刷的话整个 `iterations`
-                // 循环读到的都是同一份速度 —— 每轮都算出同一个 `delta_lambda`
-                // 并累加，等价于「把本该施加 1 次的冲量施加了 iterations 次」。
-                // 实测后果：20 次迭代的对撞从 ±2 m/s 被打到 ±58 m/s，动能从
-                // 4 J 涨到 26471 J（完全非弹性碰撞本应 <= 4 J）。
-                // 刷入后每次扫描看到的是**上一次扫描的解**（block
-                // Gauss–Seidel），`iterations` 才真正起作用。
-                self.flush_scratch(bodies);
-
-                // 同步摩擦 box（按 normal→t1,t2 三元组）。
-                self.sync_friction_bounds(island);
-
-                for row in &mut island.rows {
-                    self.solve_row(row, bodies)?;
-                }
-            }
-        }
+        // GS 行迭代（全部行；按岛限制留给下一批）。
+        self.solve_rows(&mut island.rows, bodies)?;
 
         // 积分活跃 body（应用 scratch + accumulated force）。
         self.integrate(bodies);
@@ -199,6 +191,77 @@ impl Solver {
         // sleep tick。
         self.tick_sleep(bodies);
 
+        Ok(())
+    }
+
+    /// 按 `slot_high_water()` 把冲量 scratch 重新定尺寸并清零。
+    ///
+    /// 从 [`Solver::solve`] 原样搬出。**为什么按槽位上界而不是 `len`**：
+    /// `slot_index` 由 `BodySlab` 的单调游标分配，删过 body 后 `slot_index`
+    /// 可以 `>= len`；按 len 开会把这些 body 的冲量静默丢掉。
+    fn resize_scratch(&mut self, bodies: &BodySlab) {
+        let n_slots = bodies.slot_high_water();
+        self.scratch_lin.clear();
+        self.scratch_lin.resize(n_slots, Vec3::ZERO);
+        self.scratch_ang.clear();
+        self.scratch_ang.resize(n_slots, Vec3::ZERO);
+    }
+
+    /// GS 行迭代阶段：对 `rows` 跑 `iterations` 轮扫描。
+    ///
+    /// 这是 [`Solver::solve`] 里唯一「按行集」的那一段，从原循环原样搬出：
+    /// 每轮先 [`Solver::flush_scratch`]（刷上一扫描的冲量）、
+    /// 再 [`Solver::sync_friction_bounds`]（刷摩擦 box）、再逐行
+    /// [`Solver::solve_row`]。
+    ///
+    /// ## 与整世界阶段的分工
+    ///
+    /// 本方法**只碰约束行 + 冲量 scratch**，不推进位置、不清
+    /// `accumulated_force`、不 tick sleeping —— 那三件事属于
+    /// [`Solver::integrate`] / [`Solver::tick_sleep`]，由调用方在
+    /// **所有**行集跑完之后各调一次。因此按岛逐个调用本方法是安全的
+    /// （前提是 `flush_scratch` 仍覆盖整片 slab；按岛收窄它属于下一批）。
+    ///
+    /// ## 提前返回的语义
+    ///
+    /// - `rows` 为空 → 直接 `Ok(())`，一个扫描都不跑（等价于原先
+    ///   `if !island.is_empty()` 那一层 guard）。
+    /// - 任一行 `solve_row` 报错 → 立刻向上传播，**不**跑剩余扫描。
+    ///   原实现同样是在这里 `?` 出 `solve`、从而整个 `integrate` /
+    ///   `tick_sleep` 都被跳过 —— 本方法保持了这一点。
+    ///
+    /// `iterations` 仍按 `max(1)` 兜底（配置为 0 时至少扫一轮）。
+    fn solve_rows(
+        &mut self,
+        rows: &mut [ConstraintRow],
+        bodies: &mut BodySlab,
+    ) -> Result<(), SolverError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let iterations = self.cfg.iterations.max(1);
+
+        for _ in 0..iterations {
+            // 每次扫描前先把上一扫描累积的冲量刷进 body 速度。
+            //
+            // **为什么必须刷**：`solve_row` 用 `j_dot_v(row.jacobian, a, b)`
+            // 读 body 的**当前**速度来算 `delta_lambda`，而冲量在扫描期间
+            // 只累加进 scratch、并不立即改速度。不刷的话整个 `iterations`
+            // 循环读到的都是同一份速度 —— 每轮都算出同一个 `delta_lambda`
+            // 并累加，等价于「把本该施加 1 次的冲量施加了 iterations 次」。
+            // 实测后果：20 次迭代的对撞从 ±2 m/s 被打到 ±58 m/s，动能从
+            // 4 J 涨到 26471 J（完全非弹性碰撞本应 <= 4 J）。
+            // 刷入后每次扫描看到的是**上一次扫描的解**（block
+            // Gauss–Seidel），`iterations` 才真正起作用。
+            self.flush_scratch(bodies);
+
+            // 同步摩擦 box（按 normal→t1,t2 三元组）。
+            self.sync_friction_bounds(rows);
+
+            for row in rows.iter_mut() {
+                self.solve_row(row, bodies)?;
+            }
+        }
         Ok(())
     }
 
@@ -239,20 +302,24 @@ impl Solver {
     ///
     /// Heuristic：normal 行的 `bias > 0`（穿透修正），
     /// 摩擦行 `bias == 0`。本函数找到该模式后调用 [`update_friction_bounds`]。
-    fn sync_friction_bounds(&self, island: &mut Island) {
+    ///
+    /// 接收 `&mut [ConstraintRow]` 而不是 `&mut Island`：摩擦 box 是
+    /// 「行集」层面的概念，不该跟 `Island` 这个容器绑死 —— 拆出
+    /// [`Solver::solve_rows`] 后调用方传进来的就是一个行切片。
+    fn sync_friction_bounds(&self, rows: &mut [ConstraintRow]) {
         let cfg_fric = &self.cfg.friction;
         let mut i = 0;
-        while i + 2 < island.rows.len() {
-            let normal_has_bias = island.rows[i].bias.abs() > f32::EPSILON;
-            let t1_zero_bias = island.rows[i + 1].bias.abs() <= f32::EPSILON;
-            let t2_zero_bias = island.rows[i + 2].bias.abs() <= f32::EPSILON;
+        while i + 2 < rows.len() {
+            let normal_has_bias = rows[i].bias.abs() > f32::EPSILON;
+            let t1_zero_bias = rows[i + 1].bias.abs() <= f32::EPSILON;
+            let t2_zero_bias = rows[i + 2].bias.abs() <= f32::EPSILON;
             if normal_has_bias && t1_zero_bias && t2_zero_bias {
-                let normal_lambda = island.rows[i].lambda;
+                let normal_lambda = rows[i].lambda;
                 let max_friction = cfg_fric.mu * normal_lambda.abs();
-                island.rows[i + 1].lower = -max_friction;
-                island.rows[i + 1].upper = max_friction;
-                island.rows[i + 2].lower = -max_friction;
-                island.rows[i + 2].upper = max_friction;
+                rows[i + 1].lower = -max_friction;
+                rows[i + 1].upper = max_friction;
+                rows[i + 2].lower = -max_friction;
+                rows[i + 2].upper = max_friction;
                 i += 3;
             } else {
                 i += 1;
