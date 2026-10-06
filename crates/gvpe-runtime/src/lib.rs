@@ -71,7 +71,7 @@ mod tests;
 pub use config::{StepStats, WorldConfig};
 pub use error::RuntimeError;
 pub use shape::ShapeSpec;
-pub use world::{BodyDesc, World};
+pub use world::{BodyDesc, RowBucket, RowPartition, RowPartitionError, World};
 
 // **v0.14**：`JointSpec` 已经是 [`World::add_joint`] 的**公开签名参数**，但在此之前
 // 下游 crate 无法命名这个类型（只能靠类型推断把字面量传进去）—— 一道真实的

@@ -1189,3 +1189,166 @@ fn removing_a_body_invalidates_the_joints_that_referenced_it() {
     assert_eq!(stats.joints_skipped, 0, "不应有死句柄残留到求解阶段");
     assert_eq!(w.joint_count(), 1);
 }
+
+// ─────────────────── 约束行按岛分区（`KNOWN_GAPS` #2 前置） ───────────────────
+//
+// 分区的忠实性断言（不丢 / 不重 / 逐位 / 端点同岛）需要拿**输入行序**做对照，
+// 而 `World::rows` 是私有缓冲，故那部分放在 `world.rs` 的白盒测试模块里。
+// 本节只用**公开 API** 验证调用方唯一拿得到的交叉校验：分区的桶序 / 桶数必须
+// 与 `StepStats::island_count` 报出的岛统计对得上 —— 未来的 `gvpe-scheduler`
+// fan-out 就是靠这条把"调度单元"和"岛"对齐的。
+//
+// 注意：分区**不改变求解行为**，`KNOWN_GAPS` #2 仍是开放。
+
+/// 3 簇互不相连：簇 0 / 簇 1 靠接触相连，簇 2 零接触、靠距离关节相连。
+fn three_cluster_world() -> World {
+    let mut w = World::new(WorldConfig {
+        substeps: 1,
+        gravity: Vec3::ZERO,
+        ..WorldConfig::default()
+    });
+    w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+    w.add_body(BodyDesc::sphere(Vec3::new(0.9, 0.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    w.add_body(BodyDesc::sphere(Vec3::new(20.0, 0.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    w.add_body(BodyDesc::sphere(Vec3::new(20.9, 0.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    let c0 = w
+        .add_body(BodyDesc::sphere(Vec3::new(40.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let c1 = w
+        .add_body(BodyDesc::sphere(Vec3::new(42.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    // 静止长度 = 当前间距，初始位姿下即被满足 → 场景不会因关节而移动。
+    w.add_joint(JointSpec::Distance {
+        body_a: w.handle(c0).unwrap(),
+        body_b: w.handle(c1).unwrap(),
+        anchor_a: Vec3::ZERO,
+        anchor_b: Vec3::ZERO,
+        rest_length: 2.0,
+        compliance: 0.0,
+    })
+    .unwrap();
+    w
+}
+
+#[test]
+fn row_partition_buckets_line_up_with_reported_island_stats() {
+    let mut w = three_cluster_world();
+    let s = w.step(1.0 / 60.0).unwrap();
+
+    // 硬前置：场景必须真的给出 >= 3 个互不相连的岛，否则下面的桶断言全在
+    // "1 个岛也成立"的退化前提下通过，等于什么都没验。
+    assert!(
+        s.island_count >= 3,
+        "3 簇应给出 >= 3 个互不相连的岛，实测 {}",
+        s.island_count
+    );
+    assert_eq!(s.island_count, 3, "3 簇应各成一岛");
+    assert_eq!(s.contact_manifolds, 2, "簇 0 / 簇 1 各一处接触");
+    assert_eq!(s.joint_rows, 1, "簇 2 的距离关节产出 1 行");
+    assert_eq!(s.joints_skipped, 0, "非退化关节不该被跳过");
+    assert_eq!(s.constraint_rows, 7, "2 接触 × 3 行 + 1 关节行 = 7");
+
+    let p = w.partition_rows_by_island().expect("分区应成功");
+    assert_eq!(
+        p.buckets().len(),
+        s.island_count as usize,
+        "桶数必须等于 StepStats 报的岛数"
+    );
+    for (k, bucket) in p.buckets().iter().enumerate() {
+        assert_eq!(
+            bucket.island.index() as usize,
+            k,
+            "桶序必须与岛号升序一致（确定性契约 DEC-006）"
+        );
+    }
+    // 逐岛行数：接触组 3 行（法向 + 2 摩擦），关节组 1 行。
+    assert_eq!(p.buckets()[0].rows.len(), 3, "岛 0 = 簇 0 的接触组");
+    assert_eq!(p.buckets()[1].rows.len(), 3, "岛 1 = 簇 1 的接触组");
+    assert_eq!(p.buckets()[2].rows.len(), 1, "岛 2 = 簇 2 的距离关节行");
+    assert_eq!(p.row_count(), 7, "分区覆盖的行数须等于本步约束行数");
+    assert_eq!(
+        p.bucket(p.buckets()[2].island).map(|b| b.rows.len()),
+        Some(1),
+        "按岛号取桶应与按下标取桶一致"
+    );
+}
+
+#[test]
+fn row_partition_is_deterministic_across_repeated_calls() {
+    // 同一个 `World` 连查两次必须逐字段相等 —— 分区是 `gvpe-scheduler`
+    // fan-out 的输入，不可重复调用就漂移的话，岛内行序契约无从谈起。
+    let mut w = three_cluster_world();
+    w.step(1.0 / 60.0).unwrap();
+    let first = w.partition_rows_by_island().expect("首次分区");
+    let second = w.partition_rows_by_island().expect("二次分区");
+    assert_eq!(first, second, "同一 World 的分区必须是纯函数");
+}
+
+#[test]
+fn querying_the_partition_does_not_change_simulation_results() {
+    // 方法文档里那句「调用本方法不改变模拟结果」必须被验证，而不是只写在注释
+    // 里 —— 本仓吃过"看起来接上了、其实没接"的亏。做法：两个**独立构造**的等价
+    // `World` 跑同样的帧序列，其中一个每帧都查一次分区，逐位比对全部位姿 / 速度。
+    //
+    // 用逐位比较（`==` 而非容差）而不是容差：这里要抓的是"分区查询意外改了求解
+    // 状态"，任何非零偏差都是回归，不该被容差吸收。
+    let run = |query_partition: bool| {
+        let mut w = three_cluster_world();
+        let start: Vec<Vec3> = (0..w.body_count())
+            .map(|i| w.transform(i).unwrap().0)
+            .collect();
+        for _ in 0..30 {
+            w.step(1.0 / 60.0).unwrap();
+            if query_partition {
+                // 刻意忽略返回值：本测试只关心"调用有没有副作用"。
+                let _ = w.partition_rows_by_island();
+            }
+        }
+        let end: Vec<Vec3> = (0..w.body_count())
+            .map(|i| w.transform(i).unwrap().0)
+            .collect();
+        // 顺带守住本测试的前提：场景必须真的动过。两簇接触球初始是重叠的，
+        // Baumgarte 会把它们推开；若哪天它们静止了，这个比对就退化成"比一串
+        // 恒定值"，变成空断言。故把"动过"作为硬前置写进测试体。
+        assert!(
+            start.iter().zip(&end).any(|(a, b)| a != b),
+            "前置条件：场景必须真的运动，否则逐位比对是空断言"
+        );
+        (0..w.body_count())
+            .map(|i| (w.transform(i).unwrap(), w.velocity(i).unwrap()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        run(true),
+        run(false),
+        "查询分区不得改变模拟结果（它是只读查询，且不在求解路径上）"
+    );
+}
+
+#[test]
+fn row_partition_rejects_a_stale_island_map_after_body_removal() {
+    // 公开 API 侧的行为契约：增删体后**未步进**就查分区必须报错（而不是拿
+    // 上一帧的岛映射硬算）。白盒侧在 `world.rs` 里断言了具体错误变体。
+    let mut w = three_cluster_world();
+    w.step(1.0 / 60.0).unwrap();
+    assert!(
+        w.partition_rows_by_island().is_ok(),
+        "步进后索引域自洽，分区应成功"
+    );
+
+    w.remove_body(0).unwrap();
+    assert_eq!(w.body_count(), 5, "稠密体数已减 1");
+    assert!(
+        w.partition_rows_by_island().is_err(),
+        "岛映射与 body 集不同步时必须报错"
+    );
+
+    w.step(1.0 / 60.0).unwrap();
+    assert!(
+        w.partition_rows_by_island().is_ok(),
+        "再步进一次后应恢复自洽"
+    );
+}

@@ -47,7 +47,7 @@ use gvpe_constraint::{
     ContactConfig, ContactConstraint, JointConfig, JointSpec, WarmStartCache,
 };
 use gvpe_core::BodyHandle;
-use gvpe_island::{ContactPair, Islands};
+use gvpe_island::{ContactPair, IslandId, Islands};
 use gvpe_math::{Aabb, Quat, Vec3};
 use gvpe_solver::{BodySlab, ConstraintRow, Island, SleepState, Solver, SolverConfig};
 
@@ -137,6 +137,321 @@ impl BodyDesc {
     pub const fn with_angular_velocity(mut self, w: Vec3) -> Self {
         self.ang_vel = w;
         self
+    }
+}
+
+// ─────────────────── 约束行按岛分区（`KNOWN_GAPS` #2 的前置） ───────────────────
+//
+// 本节**不改变求解行为**：`Solver::solve` 仍然拿单个大 `Island`（含全部行）
+// 跑完整帧，`KNOWN_GAPS` #2「岛级并行未启用」**仍是开放**。这里交付的只有
+// 「把行按岛切开」这件数据结构，并把它做成**构造期即校验**的验证类型，让
+// "分区忠实于输入"成为类型不变量，而不是注释里的一句承诺。
+//
+// 刻意**不**做成「按岛逐个调 `solve`」：那是错的 —— `solve` 是 whole-world
+// 的（内部 `integrate` / `tick_sleep` / `flush_scratch` 全都遍历整个
+// `BodySlab`），调 N 次会把每个体积分 N 次、并把别的岛累积的冲量清零。
+// 真正的岛级并行要等 `gvpe-scheduler` 侧提供「按岛 fan-out + 岛内行序不变」
+// 的求解入口，本仓的 `Solver` 尚无此入口。
+
+/// 行分区失败原因。
+///
+/// 全部是**显式报错**而非静默丢行：本仓曾因索引域混用（`slot_index` vs 稠密
+/// 索引）让接触边被 `normalize_edges` 当成"越界边"整条丢弃（修复见 `9fd19d8`）
+/// —— 静默丢弃的代价远高于报错。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RowPartitionError {
+    /// 岛映射与当前 body 集不同步（典型：删体 / 加体后**尚未**步进）。
+    #[error(
+        "岛映射的 body 数为 {islands}，与当前稠密 body 数 {bodies} 不同步（增删体后未步进？）"
+    )]
+    StaleIslands {
+        /// 岛映射（`Islands`）自带的 body 数（稠密域）。
+        islands: u32,
+        /// 当前 `World` 的稠密 body 数。
+        bodies: u32,
+    },
+
+    /// 行的某个端点句柄无法解析成稠密索引（已删体 / generation 过期 / 槽位越界）。
+    #[error("第 {row} 行的 {endpoint} 端点无法解析成稠密索引（句柄已失效或槽位越界？）")]
+    StaleEndpoint {
+        /// 输入行序中的行号。
+        row: u32,
+        /// 出问题的端点名（`body_a` / `body_b`）。
+        endpoint: &'static str,
+    },
+
+    /// 行的两个端点落在**不同**物理岛 —— 该行无法忠实归入单个桶。
+    #[error("第 {row} 行的两端分属不同物理岛（{island_a} / {island_b}），无法归入单个桶")]
+    SplitRow {
+        /// 输入行序中的行号。
+        row: u32,
+        /// `body_a` 所属岛。
+        island_a: IslandId,
+        /// `body_b` 所属岛。
+        island_b: IslandId,
+    },
+
+    /// 行解析出的岛编号没有对应的桶（岛编号越界）。
+    ///
+    /// 与 [`StaleIslands`](Self::StaleIslands) / [`StaleEndpoint`](Self::StaleEndpoint)
+    /// 同属「索引域不一致」家族：**今天不可达** —— [`resolve_island`] 返回的
+    /// `IslandId` 来自 `Islands::island_of`，而 `Islands` 的 `batches().len()`
+    /// 恒等于 `island_count`、桶又是照着 `batches()` 一一建出来的，所以编号必在
+    /// 桶下标域内。
+    ///
+    /// 保留它的理由只有一条：`IslandId::new` 是 `pub const fn`，将来的 API 存在
+    /// 绕过 `Islands::from_contacts` 直接造出越界编号的路径。与其那时在库内部
+    /// panic，不如现在就把这条路径归到"可诊断的 `Err`"这一族里 —— 这也是本枚举
+    /// 存在的统一风格：索引域风险一律报错，一律不 panic。
+    ///
+    /// 本变体**没有测试覆盖**，因为 `Islands` 的字段全私有、且只有
+    /// `from_contacts` / `from_contacts_checked` / `from_aabbs` / `rebuild`
+    /// 四个构造器，它们都维持该不变量，测试无法从外部造出越界编号。
+    #[error("第 {row} 行解析出岛编号 {island}，但只建了 {island_count} 个桶（岛编号越界？）")]
+    IslandIdOutOfRange {
+        /// 输入行序中的行号。
+        row: u32,
+        /// 越界的岛编号。
+        island: IslandId,
+        /// 实际建出的桶数（恒等于 `Islands::count()`）。
+        island_count: usize,
+    },
+
+    /// 构造期自检失败：分区结果与「逐行恰一分桶 / 桶内为输入子序列」不符。
+    ///
+    /// 这只可能来自本模块自身的 bug —— 类型是**私有字段 + 私有构造器**，
+    /// [`RowPartition`] 根本不可能在自检之外被造出来。所以这条分支不可达，
+    /// 它存在的意义只有一个：把"忠实性靠推理"降级为"忠实性靠断言"。将来谁
+    /// 动了分桶逻辑破坏了不变量，这里会立刻失败，而不是静默产出一个错分区。
+    #[error("分区构造期自检失败：{0}")]
+    InvariantViolated(&'static str),
+}
+
+/// 单个物理岛的约束行桶。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowBucket {
+    /// island 编号。数组下标即编号（与 [`Islands::batches()`] 同序升序）。
+    pub island: IslandId,
+    /// 桶内行，**保持输入相对行序**（稳定分桶）。
+    pub rows: Vec<ConstraintRow>,
+    /// `rows[k]` 在输入行序中的下标，**严格升序**、与 `rows` 等长同序。
+    ///
+    /// 这一串下标是「桶内为输入行序的子序列」与「每行恰一分桶」的机器可验证
+    /// 凭证：构造期正是拿它做 [`RowPartition::build`] 里的 P1 / P2 校验。
+    pub source: Vec<u32>,
+}
+
+/// 约束行的按岛稳定分区。
+///
+/// ## 构造期即校验
+///
+/// 私有构造器 [`RowPartition::build`] 在返回前把三条不变量跑成断言，违反即
+/// [`RowPartitionError::InvariantViolated`]。因此**持有 [`RowPartition`] 就等价于
+/// 「下面三条性质成立」**，不依赖调用方信任文档：
+///
+/// 1. **P1 恰一归属**：每行出现在且仅出现在一个桶里（`seen` 位图抓重复，
+///    行数比对 + `seen` 全 true 抓丢失）；
+/// 2. **P2 稳定 + 逐位忠实**：桶内 `source` 严格升序（故桶内是输入行序的
+///    **子序列**），且 `rows[k]` 与 `input[source[k]]` **逐位**相同
+///    （用 `f32::to_bits` 比，不用 `PartialEq` —— 后者会把 `+0.0 == -0.0`、
+///    `NaN != NaN` 判成"相同"或"不同"，正好放过"行被改写"这类回归）；
+/// 3. **P3 岛一致性**：行的两个端点解析出的岛号相等，且等于所在桶的编号
+///    （不等即 [`RowPartitionError::SplitRow`]）。
+///
+/// ## 「拼接 == 输入行序」是**条件**成立，不是恒等
+///
+/// 把各桶按编号升序拼接，其结果**恒为**「输入行序按岛做的稳定 group-by」，
+/// 即上面 P1 + P2 的推论。但它与**输入行序本身**逐位相同，只在输入行序**已经
+/// 按岛分组**时成立。真实帧里 `build_rows` 先按 BVH 宽相序产出接触行、再把关节
+/// 行追加在末尾，两个簇的行可以交替出现 —— 此时拼接与输入同序**不成立**，
+/// [`Self::order_preserved`] 会如实报 `false`。这不是分区出错，而是"未来按岛
+/// 求解能否复现串行行序"这个问题的真实答案，必须由它自己回答而不是被断言掩盖。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowPartition {
+    /// 桶数组，编号升序、含无行的空岛。
+    buckets: Vec<RowBucket>,
+    /// 拼接是否与输入行序逐位同序（见类型文档末段）。
+    order_preserved: bool,
+}
+
+impl RowPartition {
+    /// 构造并校验一个分区（**唯一**构造路径）。
+    ///
+    /// # 参数
+    ///
+    /// - `rows`：输入行序（`World` 末次子步的约束行）。
+    /// - `islands`：同一子步的岛映射，其 body 域必须是**稠密**域。
+    /// - `bodies`：body 池；用于**带 generation 校验**地把句柄解成槽位。
+    /// - `slot_to_dense`：`BodySlab::slot_index` → 稠密索引，长度按
+    ///   `slot_high_water` 开、值才是稠密索引（两者必须同域）。
+    /// - `dense_body_count`：当前稠密 body 数，用于索引域守卫。
+    ///
+    /// # Errors
+    ///
+    /// 见 [`RowPartitionError`]。
+    fn build(
+        rows: &[ConstraintRow],
+        islands: &Islands,
+        bodies: &BodySlab,
+        slot_to_dense: &[u32],
+        dense_body_count: u32,
+    ) -> Result<Self, RowPartitionError> {
+        // ── 索引域守卫（第一道，先于任何逐行解析）─────────────────────────
+        // `Islands` 只在 `build_islands` 里刷新。增删体后不步进就查，拿到的是
+        // 上一帧的 `island_of_body` —— 而稠密索引已整体左移，按它解析出的岛号
+        // 会静默错位。先在这里拦下，比逐行解析时才发现更早也更准。
+        if islands.body_count() != dense_body_count {
+            return Err(RowPartitionError::StaleIslands {
+                islands: islands.body_count(),
+                bodies: dense_body_count,
+            });
+        }
+
+        // 桶与 `Islands::batches()` 一一对应、按岛号升序（**含无行的空岛**）：
+        // 调度侧 fan-out 的单元数必须等于岛数，否则"有行的岛"会被漏掉；而
+        // 桶序稳定正是确定性契约（DEC-006）要求的。
+        let mut buckets: Vec<RowBucket> = islands
+            .batches()
+            .iter()
+            .map(|batch| RowBucket {
+                island: batch.island,
+                rows: Vec::new(),
+                source: Vec::new(),
+            })
+            .collect();
+        // 桶数在建桶后不再变（循环里只 `get_mut`，不 `push`），故先取出来 ——
+        // 越界报错要用它，而报错分支里不能再借 `buckets`（`get_mut` 的可变借
+        // 届时仍然活着）。
+        let island_count = buckets.len();
+
+        for (index, row) in rows.iter().enumerate() {
+            let index = index as u32;
+            // ── 索引域守卫（第二道）──────────────────────────────────────
+            // 句柄 → 槽位（`bodies.get` 做 generation 校验，删体后返回 `None`）
+            // → 稠密索引。**不能**直接读 `handle.index` 当槽位：那跳过了
+            // generation 校验，删掉的 body 会被它的复用槽位冒名顶替。
+            // 也不能把槽位号当稠密索引用 —— 它来自只增不减的分配游标，删体后
+            // 可以 `>= body_count`，会被 `island_of` 判越界。
+            let island_a = resolve_island(bodies, slot_to_dense, islands, row.body_a).ok_or(
+                RowPartitionError::StaleEndpoint {
+                    row: index,
+                    endpoint: "body_a",
+                },
+            )?;
+            let island_b = resolve_island(bodies, slot_to_dense, islands, row.body_b).ok_or(
+                RowPartitionError::StaleEndpoint {
+                    row: index,
+                    endpoint: "body_b",
+                },
+            )?;
+            // P3：两端点必须同岛，否则这一行没有"属于哪个岛"的答案。
+            if island_a != island_b {
+                return Err(RowPartitionError::SplitRow {
+                    row: index,
+                    island_a,
+                    island_b,
+                });
+            }
+            // 分桶。`buckets[island_a.index()]` 在今天**必然**在界内（岛号由
+            // `islands.island_of` 给出、桶由 `batches()` 一一建出），但这里仍走
+            // `.get()`：库内部不应有 panic 路径，索引域风险统一归到
+            // `RowPartitionError` 家族（见 `IslandIdOutOfRange` 的说明）。
+            let bucket = buckets.get_mut(island_a.index() as usize).ok_or(
+                RowPartitionError::IslandIdOutOfRange {
+                    row: index,
+                    island: island_a,
+                    island_count,
+                },
+            )?;
+            bucket.rows.push(*row);
+            bucket.source.push(index);
+        }
+
+        Self::validate(rows, &buckets)?;
+        let order_preserved = is_order_preserved(&buckets, rows.len());
+        Ok(Self {
+            buckets,
+            order_preserved,
+        })
+    }
+
+    /// 构造期自检：把 P1 / P2 跑成断言。
+    fn validate(rows: &[ConstraintRow], buckets: &[RowBucket]) -> Result<(), RowPartitionError> {
+        // P1 的"不重"：位图标记，第二次遇到同一源行即失败。
+        let mut seen = vec![false; rows.len()];
+        let mut total = 0usize;
+        for bucket in buckets {
+            total += bucket.rows.len();
+            if bucket.rows.len() != bucket.source.len() {
+                return Err(RowPartitionError::InvariantViolated(
+                    "桶内 rows 与 source 长度不等",
+                ));
+            }
+            for (k, &src) in bucket.source.iter().enumerate() {
+                let flag = seen
+                    .get_mut(src as usize)
+                    .ok_or(RowPartitionError::InvariantViolated("桶内 source 下标越界"))?;
+                if *flag {
+                    return Err(RowPartitionError::InvariantViolated("同一行被分进多个桶"));
+                }
+                *flag = true;
+                // P2 的"稳定"：桶内 source 严格升序 → 桶内是输入行序的子序列。
+                if k > 0 && bucket.source[k - 1] >= src {
+                    return Err(RowPartitionError::InvariantViolated(
+                        "桶内 source 非严格升序",
+                    ));
+                }
+                // P2 的"逐位忠实"：桶内元素与源行逐位相同。
+                let source_row = rows[src as usize];
+                if !row_bits_eq(&bucket.rows[k], &source_row) {
+                    return Err(RowPartitionError::InvariantViolated(
+                        "桶内行与输入行逐位不等",
+                    ));
+                }
+            }
+        }
+        // P1 的"不丢"：总数相等 + 位图全 true。
+        if total != rows.len() {
+            return Err(RowPartitionError::InvariantViolated(
+                "各桶行数之和与输入行数不等",
+            ));
+        }
+        if seen.iter().any(|flag| !flag) {
+            return Err(RowPartitionError::InvariantViolated("存在未归桶的行"));
+        }
+        Ok(())
+    }
+
+    /// 桶数组（编号升序、含无行的空岛；下标即 `island.index()`）。
+    #[inline]
+    #[must_use]
+    pub fn buckets(&self) -> &[RowBucket] {
+        &self.buckets
+    }
+
+    /// 岛编号升序取某岛的桶；编号越界返回 `None`（**不 panic**）。
+    #[inline]
+    #[must_use]
+    pub fn bucket(&self, island: IslandId) -> Option<&RowBucket> {
+        self.buckets.get(island.index() as usize)
+    }
+
+    /// 分区覆盖的行数（等于各桶行数之和，构造期已强制与输入行数相等）。
+    #[inline]
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.buckets.iter().map(|b| b.rows.len()).sum()
+    }
+
+    /// 各桶按编号升序拼接后，是否与**输入行序**逐位同序。
+    ///
+    /// 等价于「输入行序已经按岛分组」（详见类型文档末段）。真实帧里接触行按
+    /// BVH 宽相序产出、关节行追加在末尾，簇间可交替，故它**通常为 `false`** ——
+    /// 这正是"未来的按岛求解能否复现串行行序"需要先回答的问题。
+    #[inline]
+    #[must_use]
+    pub const fn order_preserved(&self) -> bool {
+        self.order_preserved
     }
 }
 
@@ -390,6 +705,62 @@ impl World {
         self.bodies.get(*handle).map(|b| b.mass)
     }
 
+    /// 把末次子步的约束行按物理岛**稳定**分组（`KNOWN_GAPS` #2 岛级并行的前置）。
+    ///
+    /// ## 本方法不改变求解行为
+    ///
+    /// 求解仍按行序**串行**跑完整个 `self.rows`（见 `substep` 里那唯一一次
+    /// `solver.solve(&mut self.island_rows, &mut self.bodies)`）。
+    /// `KNOWN_GAPS` #2「岛级并行未启用」**仍是开放**。
+    ///
+    /// 刻意**不**做成「按岛逐个调 `Solver::solve`」：那会让每个体被积分 N 次
+    /// （`Solver::integrate` 遍历整个 `BodySlab`），且 `flush_scratch` 会把别的岛
+    /// 累积的冲量清零。真正的岛级并行要等 `gvpe-scheduler` 侧提供「按岛 fan-out
+    /// + 岛内行序不变」的求解入口。
+    ///
+    /// ## 本方法目前**没有任何生产调用方**
+    ///
+    /// 全仓唯一调用它的地方是 `gvpe-runtime` 自己的测试。它是**故意早于消费方
+    /// 落地**的前置结构：消费方（未来的按岛求解）还不存在，所以它**不在求解路径
+    /// 上**。因此：
+    ///
+    /// - 调用本方法**不改变模拟结果** —— 它只读 `rows` / `islands`，不写任何
+    ///   求解状态，步进结果与不调用时逐位相同；
+    /// - 不要因为它返回了正确的分区就以为"岛级并行已经生效" —— 没有，
+    ///   `solve` 仍然只被调用一次、吃的是整份扁平行序。
+    ///
+    /// 本仓吃过"看起来接上了、其实没接"的亏（`KNOWN_GAPS` 里多条），故把这条
+    /// 写在方法上而不是只写在提交信息里。
+    ///
+    /// ## 调用时机
+    ///
+    /// `rows` 与 `islands` 都来自**末次子步**。`step` 之后两者自洽；**增删体后
+    /// 未再步进就调用**会因索引域错位被 [`RowPartitionError::StaleIslands`]
+    /// 拦下，而不是拿上一帧的岛映射硬算。
+    ///
+    /// ## 保证（由 [`RowPartition`] 构造期校验强制，不是文档承诺）
+    ///
+    /// 1. 每行恰入一个桶（不丢不重）；
+    /// 2. 桶内行是输入行序的子序列，且与源行**逐位**相同；
+    /// 3. 行的两个端点同岛，桶号即该岛号。
+    ///
+    /// 至于「各桶拼接 == 输入行序」—— 这只在输入行序**已按岛分组**时成立，见
+    /// [`RowPartition::order_preserved`]。
+    ///
+    /// # Errors
+    ///
+    /// [`RowPartitionError`]：岛映射与 body 集不同步、行的端点句柄失效、
+    /// 行的两端点分属不同岛、岛编号越界，或构造期自检失败。**本方法不 panic。**
+    pub fn partition_rows_by_island(&self) -> Result<RowPartition, RowPartitionError> {
+        RowPartition::build(
+            &self.rows,
+            &self.islands,
+            &self.bodies,
+            &self.slot_to_dense(),
+            self.body_count(),
+        )
+    }
+
     /// 追加一个 body，返回其稠密索引。
     ///
     /// 失败条件（不 panic）：形状规格不合法（[`RuntimeError::InvalidShape`]）、
@@ -621,6 +992,31 @@ impl World {
             Some(&dense) if dense != u32::MAX => Some(dense),
             _ => None,
         }
+    }
+
+    /// 现算一份 `slot_index` → 稠密索引映射（`u32::MAX` = 该槽位无活跃体）。
+    ///
+    /// 与 [`Self::dense_of_slot`] 缓存**同源同构**（同一份 `order` + 同一个
+    /// `slot_high_water`），区别只在**现算 vs 读缓存**：分区是只读查询，可能在
+    /// 子步之外被调用，而 `dense_of_slot` 只在 `build_islands` 里刷新 —— 增删体
+    /// 后不步进就读它，会把「稠密索引整体左移」这个事实漏在旧缓存里。
+    /// `partition_rows_by_island` 还额外用 `islands.body_count() == body_count()`
+    /// 拦下这种不同步，但映射本身先算对，两者不互相依赖。
+    ///
+    /// **长度必须按 `slot_high_water` 开、值才填稠密索引**：两者同域，混用即
+    /// `9fd19d8` 修的那类错位。
+    fn slot_to_dense(&self) -> Vec<u32> {
+        let high_water = self.bodies.slot_high_water();
+        let mut map = vec![u32::MAX; high_water];
+        for (dense, handle) in self.order.iter().copied().enumerate() {
+            if let Some(body) = self.bodies.get(handle) {
+                let slot = body.slot_index as usize;
+                if slot < high_water {
+                    map[slot] = dense as u32;
+                }
+            }
+        }
+        map
     }
 
     /// 改写稠密索引处的位姿（teleport）。
@@ -1033,6 +1429,69 @@ fn expand(bb: Aabb, margin: Vec3) -> Aabb {
     Aabb::new(bb.min - margin, bb.max + margin)
 }
 
+/// `slot_index` → 稠密索引；槽位无活跃体 / 越界时 `None`。
+///
+/// `map` 的**长度**按 `slot_high_water` 开、`u32::MAX` 表示"该槽位无活跃体"，
+/// 它的**值**才是稠密索引 —— 两个域必须同域，混用就是 `9fd19d8` 修的那类错位。
+fn lookup_dense(slot_to_dense: &[u32], slot: u32) -> Option<u32> {
+    match slot_to_dense.get(slot as usize) {
+        Some(&dense) if dense != u32::MAX => Some(dense),
+        _ => None,
+    }
+}
+
+/// 行端点句柄 → 所属岛（`handle` → 槽位 → 稠密索引 → 岛）。
+///
+/// 任一环失败都返回 `None`，由调用方转成可定位的 [`RowPartitionError`]。
+/// `bodies.get` 是**唯一**做 generation 校验的一环：删掉的 body 句柄在此返回
+/// `None`，而它的槽位可能已被新 body 复用 —— 跳过这一步就会静默错绑。
+fn resolve_island(
+    bodies: &BodySlab,
+    slot_to_dense: &[u32],
+    islands: &Islands,
+    handle: BodyHandle,
+) -> Option<IslandId> {
+    let body = bodies.get(handle)?;
+    let dense = lookup_dense(slot_to_dense, body.slot_index)?;
+    islands.island_of(dense)
+}
+
+/// 各桶 `source` 按桶序展平后是否恰为 `0..row_count`（升序、无洞）。
+///
+/// 即「拼接结果与输入行序逐位同序」。构造期已证 P1（每行恰一份）+ P2（桶内逐位
+/// 忠实），故这个升序条件与「拼接逐位等于输入」互为充要。
+fn is_order_preserved(buckets: &[RowBucket], row_count: usize) -> bool {
+    let mut expected = 0usize;
+    for bucket in buckets {
+        for &src in &bucket.source {
+            if src as usize != expected {
+                return false;
+            }
+            expected += 1;
+        }
+    }
+    expected == row_count
+}
+
+/// 两个 [`ConstraintRow`] 是否**逐位**相同。
+///
+/// 不能用 `PartialEq`：`f32` 的 `+0.0 == -0.0` 为真、`NaN != NaN` 也为真 ——
+/// 两者都会把"位不同"判成"相同"，正好放过"行被改写"这类回归。句柄是整数，
+/// `PartialEq` 对整数是位安全的，可直接用。
+fn row_bits_eq(a: &ConstraintRow, b: &ConstraintRow) -> bool {
+    a.body_a == b.body_a
+        && a.body_b == b.body_b
+        && a.jacobian
+            .iter()
+            .zip(&b.jacobian)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+        && a.bias.to_bits() == b.bias.to_bits()
+        && a.compliance.to_bits() == b.compliance.to_bits()
+        && a.lambda.to_bits() == b.lambda.to_bits()
+        && a.lower.to_bits() == b.lower.to_bits()
+        && a.upper.to_bits() == b.upper.to_bits()
+}
+
 // ───────────────────────── 白盒测试 ─────────────────────────
 //
 // 发散守卫的触发前提是 body 状态含 `NaN`，而公开 API（`add_body` /
@@ -1209,5 +1668,367 @@ mod tests {
             SleepState::Sleeping,
             "有支撑接触的体不应被误唤醒"
         );
+    }
+
+    // ─────────────────── 约束行按岛分区（`KNOWN_GAPS` #2 前置） ───────────────────
+    //
+    // 放在白盒模块里的理由：忠实性断言要拿**输入行序**做对照，而 `World::rows`
+    // 是私有缓冲，只有 `world` 的子模块能直接看到。公开 API 侧的交叉校验在
+    // `tests.rs`（桶数 vs `StepStats::island_count`）。
+
+    /// 3 簇互不相连的球 → **实测 3 个岛**。
+    ///
+    /// 前置条件本身就是断言对象：若有人改窄相 / 关节接线让簇粘连，`island_count`
+    /// 会掉到 2 甚至 1，此时下面的分区断言就变成"对 1 个岛也成立"的空断言。
+    /// 故 `island_count >= 3` 必须写死在测试体里，不能只靠"场景看起来是 3 簇"。
+    fn three_island_scene() -> World {
+        let mut w = World::new(WorldConfig {
+            substeps: 1,
+            gravity: Vec3::ZERO,
+            ..WorldConfig::default()
+        });
+        // 簇 0：接触相连（两球重叠）。
+        w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(0.9, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        // 簇 1：接触相连（两球重叠）。与簇 0 相距 20 m，AABB 绝不重叠。
+        w.add_body(BodyDesc::sphere(Vec3::new(20.0, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(20.9, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        // 簇 2：**零接触**，靠距离关节相连（专测关节行也进分区）。
+        // 静止长度取当前间距 2 m，关节在初始位姿下即被满足 → 不产生运动。
+        let c0 = w
+            .add_body(BodyDesc::sphere(Vec3::new(40.0, 0.0, 0.0), 0.2, 1.0))
+            .unwrap();
+        let c1 = w
+            .add_body(BodyDesc::sphere(Vec3::new(42.0, 0.0, 0.0), 0.2, 1.0))
+            .unwrap();
+        w.add_joint(JointSpec::Distance {
+            body_a: w.handle(c0).unwrap(),
+            body_b: w.handle(c1).unwrap(),
+            anchor_a: Vec3::ZERO,
+            anchor_b: Vec3::ZERO,
+            rest_length: 2.0,
+            compliance: 0.0,
+        })
+        .unwrap();
+        w
+    }
+
+    /// 逐条核对分区对输入行的忠实性（P1 恰一归属 / P2 稳定 + 逐位 / P3 岛一致）。
+    ///
+    /// 抽成 helper 是为了让"性质"只有**一处**定义：三个测试各抄一遍的话，迟早
+    /// 有一份被改弱而没人发现。任一条不成立都会带上行号 / 岛号 / 源行号失败。
+    fn assert_partition_is_faithful(w: &World, p: &RowPartition) {
+        let input: &[ConstraintRow] = &w.rows;
+
+        // 桶与岛一一对应、按编号升序（含无行的空岛）。
+        assert_eq!(
+            p.buckets().len(),
+            w.islands.count(),
+            "桶数须等于岛数（每个岛一个桶，含空岛）"
+        );
+        for (k, bucket) in p.buckets().iter().enumerate() {
+            assert_eq!(
+                bucket.island.index() as usize,
+                k,
+                "桶下标须即岛号（升序、与 batches() 同序）"
+            );
+            assert_eq!(
+                bucket.rows.len(),
+                bucket.source.len(),
+                "岛 {k}：rows 与 source 必须等长同序"
+            );
+        }
+
+        // P1「不丢」：各桶行数之和等于输入行数。
+        assert_eq!(
+            p.buckets().iter().map(|b| b.rows.len()).sum::<usize>(),
+            input.len(),
+            "各桶行数之和须等于输入行数（不丢行）"
+        );
+
+        // P1「不重」+ P2「稳定 / 逐位」+ P3「岛一致」：逐行核对。
+        let dense_map = w.slot_to_dense();
+        let mut seen = vec![false; input.len()];
+        for (k, bucket) in p.buckets().iter().enumerate() {
+            for (i, (&src, row)) in bucket.source.iter().zip(&bucket.rows).enumerate() {
+                let flag = seen
+                    .get_mut(src as usize)
+                    .unwrap_or_else(|| panic!("岛 {k} 引用了不存在的源行 {src}"));
+                assert!(!*flag, "源行 {src} 被分进了多个桶（重复）");
+                *flag = true;
+
+                if i > 0 {
+                    assert!(
+                        bucket.source[i - 1] < src,
+                        "岛 {k} 的 source 必须严格升序（稳定分桶），实测 {} 后是 {src}",
+                        bucket.source[i - 1]
+                    );
+                }
+                assert!(
+                    row_bits_eq(row, &input[src as usize]),
+                    "岛 {k} 桶内第 {i} 行与输入第 {src} 行必须逐位相同"
+                );
+
+                // P3：两个端点各自解析出的岛号，都必须等于所在桶的编号。
+                for (end, handle) in [("body_a", row.body_a), ("body_b", row.body_b)] {
+                    let body = w.bodies.get(handle).expect("端点句柄应有效");
+                    let dense = dense_map[body.slot_index as usize];
+                    assert_ne!(dense, u32::MAX, "{end} 的槽位应映射到稠密索引");
+                    assert_eq!(
+                        w.islands.island_of(dense),
+                        Some(bucket.island),
+                        "岛 {k} 桶内第 {i} 行的 {end} 岛号须等于桶号"
+                    );
+                }
+            }
+        }
+        assert!(seen.iter().all(|f| *f), "存在未归桶的行（静默丢行）");
+    }
+
+    #[test]
+    fn row_partition_assigns_every_row_to_exactly_one_island() {
+        let mut w = three_island_scene();
+        let stats = w.step(1.0 / 60.0).unwrap();
+
+        // ── 硬前置：场景必须真的产出 >= 3 个互不相连的岛 ──
+        assert!(
+            stats.island_count >= 3,
+            "本测试的前提是 >= 3 个互不相连的岛，实测 {} —— 场景退化会让分区断言变成空断言",
+            stats.island_count
+        );
+        assert_eq!(stats.island_count, 3, "3 簇应各成一岛");
+        assert_eq!(stats.contact_manifolds, 2, "簇 0 / 簇 1 各一处接触");
+        assert_eq!(stats.joint_rows, 1, "簇 2 的距离关节产出 1 行");
+        assert_eq!(stats.joints_skipped, 0, "非退化关节不该被跳过");
+        assert_eq!(stats.constraint_rows, 7, "2 接触 × 3 行 + 1 关节行 = 7");
+
+        let p = w.partition_rows_by_island().expect("分区应成功");
+        assert_partition_is_faithful(&w, &p);
+
+        // 本场景的行序恰好已按岛分组（`canonicalize_manifolds` 把接触流形按
+        // body 索引排好、簇 2 的 body 索引又最大，关节行再追加在末尾），所以
+        // 拼接**确实**与输入行序逐位同序。这是**场景的性质、不是分区保证** ——
+        // 反例见 `partition_flags_whether_concatenation_reproduces_input_row_order`。
+        assert!(
+            p.order_preserved(),
+            "本场景的行序已按岛分组，拼接应与输入行序逐位同序"
+        );
+        let flat: Vec<u32> = p
+            .buckets()
+            .iter()
+            .flat_map(|b| b.source.iter().copied())
+            .collect();
+        assert_eq!(
+            flat,
+            (0..p.row_count() as u32).collect::<Vec<u32>>(),
+            "拼接顺序 = 升序 0..n，即与输入行序同序"
+        );
+        for bucket in p.buckets() {
+            for (i, &src) in bucket.source.iter().enumerate() {
+                assert!(
+                    row_bits_eq(&bucket.rows[i], &w.rows[src as usize]),
+                    "拼接顺序下可直接按位置逐位对照输入行序"
+                );
+            }
+        }
+
+        // 逐岛的期望行数：接触组 3 行（法向 + 2 摩擦），关节组 1 行。
+        assert_eq!(p.buckets()[0].rows.len(), 3, "岛 0 = 簇 0 的接触组");
+        assert_eq!(p.buckets()[1].rows.len(), 3, "岛 1 = 簇 1 的接触组");
+        assert_eq!(p.buckets()[2].rows.len(), 1, "岛 2 = 簇 2 的距离关节行");
+        assert_eq!(p.row_count(), 7, "分区覆盖的行数");
+        assert_eq!(
+            p.bucket(p.buckets()[2].island).map(|b| b.rows.len()),
+            Some(1),
+            "按岛号取桶应与下标取桶一致"
+        );
+        assert!(
+            p.bucket(IslandId::new(99)).is_none(),
+            "越界岛号应返回 None 而不是 panic"
+        );
+    }
+
+    #[test]
+    fn partition_flags_whether_concatenation_reproduces_input_row_order() {
+        // 这条测试回答「未来按岛求解能否复现串行行序」。答案不是恒 yes：
+        // 拼接**恒为**输入行序按岛的稳定 group-by，但与输入行序本身逐位相同
+        // 只在输入**已按岛分组**时成立。两条分支都必须被钉住。
+        let mut w = World::new(WorldConfig {
+            gravity: Vec3::ZERO,
+            ..WorldConfig::default()
+        });
+        for _ in 0..4 {
+            w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+        }
+        let handles: Vec<BodyHandle> = (0..4).map(|i| w.handle(i).unwrap()).collect();
+        // 岛 0 = body 0,1；岛 1 = body 2,3。
+        let islands = Islands::from_contacts(4, &[ContactPair::new(0, 1), ContactPair::new(2, 3)]);
+        // 新建世界的 `slot_index` 恰等于稠密索引（尚未删过体）。
+        let dense = vec![0_u32, 1, 2, 3];
+        // 用 `bias` 作标签让每行互不相同 —— 否则"逐位相同"这条断言会被
+        // 两行内容相同而误判为"通过"。
+        let row = |a: usize, b: usize, tag: f32| ConstraintRow {
+            body_a: handles[a],
+            body_b: handles[b],
+            bias: tag,
+            ..ConstraintRow::default()
+        };
+
+        // (a) 输入已按岛分组 → 拼接逐位等于输入。
+        let grouped = [row(0, 1, 0.0), row(1, 0, 1.0), row(2, 3, 2.0)];
+        let p = RowPartition::build(&grouped, &islands, &w.bodies, &dense, 4).expect("应成功");
+        assert!(p.order_preserved(), "输入已按岛分组时拼接应与输入同序");
+        assert_eq!(p.row_count(), grouped.len());
+        // `order_preserved` 为真即意味着展平的 source 是 `0..n` 升序，故逐位
+        // 对照可以直接按**展平位置**做。
+        let mut flat_pos = 0usize;
+        for bucket in p.buckets() {
+            for (i, src) in bucket.source.iter().enumerate() {
+                assert_eq!(*src as usize, flat_pos, "分组输入下 source 即展平位置");
+                assert!(
+                    row_bits_eq(&bucket.rows[i], &grouped[*src as usize]),
+                    "分组输入下拼接须逐位等于输入"
+                );
+                flat_pos += 1;
+            }
+        }
+        assert_eq!(flat_pos, grouped.len(), "展平行数须等于输入行数");
+
+        // (b) 输入岛间交替 → 拼接是稳定 group-by，但**不等于**输入序。
+        let interleaved = [row(0, 1, 0.0), row(2, 3, 2.0), row(1, 0, 1.0)];
+        let p = RowPartition::build(&interleaved, &islands, &w.bodies, &dense, 4).expect("应成功");
+        assert!(
+            !p.order_preserved(),
+            "岛间交替时拼接不可能与输入同序，标志必须如实报 false"
+        );
+        assert_eq!(
+            p.buckets()[0].source,
+            [0, 2],
+            "岛 0 桶 = 输入里属岛 0 的行，保持相对序"
+        );
+        assert_eq!(p.buckets()[1].source, [1], "岛 1 桶 = 输入里属岛 1 的行");
+        assert_eq!(p.row_count(), interleaved.len(), "换序但一行不多一行不少");
+        // 拼接是**置换**，不能按位置对照输入，必须按每行自带的 `source` 回到
+        // 源行去比 —— 这正是"换序但每一行都逐位不变"的确切含义。
+        for bucket in p.buckets() {
+            for (i, &src) in bucket.source.iter().enumerate() {
+                assert!(
+                    row_bits_eq(&bucket.rows[i], &interleaved[src as usize]),
+                    "岛 {} 桶内第 {i} 行必须与源行 {src} 逐位相同",
+                    bucket.island
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn row_partition_survives_a_middle_body_removal() {
+        let mut w = World::new(WorldConfig {
+            substeps: 1,
+            gravity: Vec3::ZERO,
+            ..WorldConfig::default()
+        });
+        // 簇 0 = body 0,1（接触）；body 2 是夹在中间的孤立体；簇 1 = body 3,4（接触）。
+        w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.5, 1.0)).unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(0.9, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(10.0, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(20.0, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.add_body(BodyDesc::sphere(Vec3::new(20.9, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        // 末尾再占一个槽位（slot 5）后删掉：删两个体后稠密体数 4，但 body 4 的
+        // 槽位号仍是 4 → `slot_index >= body_count`，正是 `9fd19d8` 修的那个错位。
+        let gone = w
+            .add_body(BodyDesc::sphere(Vec3::new(40.0, 0.0, 0.0), 0.5, 1.0))
+            .unwrap();
+        w.remove_body(gone).expect("删末尾孤立体");
+        w.remove_body(2).expect("删中间孤立体");
+        assert_eq!(w.body_count(), 4);
+
+        let stats = w.step(1.0 / 60.0).unwrap();
+        assert_eq!(stats.island_count, 2, "两簇各成一岛");
+        assert_eq!(stats.largest_island, 2, "最大岛含 2 个体");
+        assert_eq!(stats.contact_manifolds, 2, "两处接触都要活下来");
+
+        // 索引域前提（把"这个测试到底在测什么"钉死）：末体的槽位号已越界，
+        // 当稠密索引用必然查不到岛。
+        let last = w.handle(3).expect("末体句柄");
+        let last_slot = w.bodies.get(last).expect("末体").slot_index;
+        assert_eq!(last_slot, 4, "末体的槽位号仍是 4");
+        assert!(
+            last_slot >= w.body_count(),
+            "槽位号 {} 必须已 >= 稠密体数 {}，否则本测试没在测索引域错位",
+            last_slot,
+            w.body_count()
+        );
+        assert_eq!(
+            w.islands.island_of(last_slot),
+            None,
+            "把槽位号当稠密索引用会查不到岛（这正是要避开的错）"
+        );
+        assert_eq!(
+            w.islands.island_of(3),
+            Some(IslandId::new(1)),
+            "末体的真稠密索引 3 落在岛 1"
+        );
+
+        let p = w
+            .partition_rows_by_island()
+            .expect("删中间体后分区仍应成功");
+        assert_partition_is_faithful(&w, &p);
+        assert_eq!(p.row_count(), 6, "2 接触 × 3 行 = 6");
+        assert_eq!(p.buckets()[0].rows.len(), 3, "岛 0 3 行");
+        assert_eq!(
+            p.buckets()[1].rows.len(),
+            3,
+            "岛 1 3 行（含越界槽位号那一体）"
+        );
+
+        // 顺序性质在删中间体之后**依然成立**：拼接顺序 = 升序 `0..n`，即与
+        // 删体后的输入行序逐位同序。删体只把稠密索引整体左移（簇 1 的两体
+        // 从 3,4 变成 2,3），并没有把两个簇的行交错起来。
+        assert!(p.order_preserved(), "删中间体后拼接仍应与输入行序同序");
+        let flat: Vec<u32> = p
+            .buckets()
+            .iter()
+            .flat_map(|b| b.source.iter().copied())
+            .collect();
+        assert_eq!(
+            flat,
+            (0..p.row_count() as u32).collect::<Vec<u32>>(),
+            "拼接顺序须是升序 0..n"
+        );
+    }
+
+    #[test]
+    fn row_partition_rejects_a_stale_island_map_after_body_removal() {
+        let mut w = three_island_scene();
+        w.step(1.0 / 60.0).unwrap();
+        assert!(
+            w.partition_rows_by_island().is_ok(),
+            "步进后索引域自洽，分区应成功"
+        );
+
+        // 删体但**不步进**：稠密索引整体左移，`islands` 仍是上一帧的（body_count 6）。
+        w.remove_body(0).expect("删簇 0 的一个体");
+        assert_eq!(w.body_count(), 5, "稠密体数已减 1");
+        assert_eq!(
+            w.partition_rows_by_island(),
+            Err(RowPartitionError::StaleIslands {
+                islands: 6,
+                bodies: 5,
+            }),
+            "岛映射与 body 集不同步时必须报错，不能拿上一帧的映射硬算"
+        );
+
+        // 步进一次后恢复自洽。
+        w.step(1.0 / 60.0).unwrap();
+        let p = w.partition_rows_by_island().expect("步进后应恢复");
+        assert_partition_is_faithful(&w, &p);
     }
 }
