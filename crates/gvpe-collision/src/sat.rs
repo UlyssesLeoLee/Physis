@@ -33,9 +33,100 @@
 //!
 //! `sep == 0` 归入 `Overlapping`（`penetration == 0`），与 `Aabb::overlaps` 的
 //! "边界相切视为重叠"语义保持一致。
+//!
+//! ## v0.19：`ConvexHull` 面结构 SAT 专路径（[`sat_convex_hull_box`] /
+//! [`sat_convex_hull_hull`]）
+//!
+//! [`crate::convex_hull`]（v0.18）已给出点云的**真凸多面体**面结构（朝外三角面 +
+//! 半空间截距），本节在其上落地**真正的分离轴测试**。
+//!
+//! ### 候选轴集合与完备性论证
+//!
+//! 分离轴定理（SAT）的完备形式：对两个凸多面体 `A`、`B`，若存在分离平面，
+//! 则必存在一根分离轴落在下列三类之一：
+//!
+//! | 轴类 | 数量 | 依据 |
+//! |---|---|---|
+//! | `A` 的面法向 | `F_A` | Minkowski 差 `A ⊖ B` 上离原点最近的点是 `A` 的面支撑点时 |
+//! | `B` 的面法向 | `F_B` | 同上，对称地是 `B` 的面支撑点时 |
+//! | 边-边叉积 | `E_A × E_B` | 最近点对是 `A` 的边与 `B` 的边的**最近点对**时 |
+//!
+//! **论证**（最小平移向量 = Minkowski 差 `C = A ⊖ B` 上离原点最近的边界点）：
+//! `C = A + (−B)`。两个凸多面体作 Minkowski 和，其边界面结构是**顶点-面、
+//! 面-顶点、边-边**三种组合（这是 Minkowski 和的经典性质：`∂(P⊕Q)` 的每个面
+//! 都能写成 `P` 的某个面加 `Q` 的某个面）。故离原点最近点的**位置**必属以下
+//! 三类之一，其所在面的外法向（即 MTV 方向）于是必为：
+//! - `A` 的面法向（顶点-面 / 面-顶点的面法向就是其中一方的面法向，取反即另一侧）；
+//! - `B` 的面法向；
+//! - 边-边的叉积方向（面-边组合给出 `边法向 × 面法向`，而面法向已被前两类覆盖，
+//!   真正的边-边组合给出 `e_A × e_B`）。
+//!
+//! 三类轴穷尽，故 `A` 的面法向 ∪ `B` 的面法向 ∪ 边-边叉积是**完备**候选集。
+//!
+//! ### 复杂度：`E × 3`，不是 `E × E`
+//!
+//! 对 **`ConvexHull × Obb`**：凸包有 `E` 条**互异**边，但 OBB 只有 **3** 个互异
+//! 方向（3 组基轴，每组含 `±` 对棱共 `4` 条棱，方向只有 3 个）。因此边-边叉积
+//! 轴的数量是 **`E_A × 3`**，而非 `E_A × E_B`（`E_B = 12`）。总轴数
+//! `= F_A + 3 + E_A × 3`。这是 OBB 相对一般凸多面体的关键结构优势。
+//!
+//! 对 **`ConvexHull × ConvexHull`**：两个凸包各有 `E` 条互异边 ⇒ `E_A × E_B`。
+//!
+//! ### 并列最小轴的选择规则
+//!
+//! 平行体（平行盒、立方体 × 立方体等）的最小平移轴**有并列**：多个方向的
+//! `sep` 恰好相等。本实现的规则是：
+//!
+//! > **首个并列者胜（first-wins），按固定枚举顺序。** 采用 `sep > best + SAT_EPS`
+//! > 的严格大于比较（与既有 [`box_box_axis`] 同一判据），因此**严格更好**的轴才
+//! > 替换当前最优；相等（含 `SAT_EPS` 内）时保留**枚举顺序更早**的那根。
+//!
+//! 枚举顺序固定为：`A` 的面法向（`faces` 的 `indices` 字典序）→ `B` 的面法向 →
+//! 边-边叉积（边按 `(min_index, max_index)` 字典序，外层 `A` 边、内层 `B` 边）。
+//! 由于 [`crate::convex_hull`] 的 `faces` 已按 `indices` 字典序排序且边表字典序
+//! 去重，该顺序与输入点云的顶点编号一一对应 ⇒ 同输入恒定输出（逐位可复现）。
+//!
+//! **深度与法向都只依赖 `sep` 数值**：并列轴给出**相同的 `sep`**，故**深度不受
+//! 并列选择影响**（唯一确定）；只有**法向**在并列时依赖枚举顺序。这是本实现
+//! 最重要的不变式：`sat_symmetry_*` / `sat_tie_depth_is_invariant_to_axis_choice`
+//! 两个测试即钉住它。
+//!
+//! ### 退化 / 非有限输入契约
+//!
+//! | 输入 | 行为 |
+//! |---|---|
+//! | `hull.status != Full`（`TooFewPoints` / `Collinear` / `Coplanar` / `NonFiniteInput`） | 返回 `None`（调用方回退 GJK + EPA） |
+//! | hull 顶点 / 面法向含非有限值 | 返回 `None` |
+//! | OBB 中心 / 半尺寸含非有限值 | 返回 `None` |
+//! | OBB 基轴非单位（`\|axis\| ∉ [1-OBB_TOL, 1+OBB_TOL]`） | 返回 `None` |
+//! | OBB 基轴非正交（`\|axis_i · axis_j\| > OBB_TOL`, `i≠j`） | 返回 `None` |
+//! | **OBB 半尺寸为 0**（零体积：点 / 线 / 面） | **不返 `None`**，正常计算（见下） |
+//! | 两个 shape 实际分离 | 返回 [`SatResult::Separated`]，`distance` = 最大 `sep` |
+//!
+//! **零体积 OBB 不返 `None`**：半尺寸为 0 的 OBB 是退化的但**仍有定义**的
+//! 点集（点 / 线段 / 平面片）。此时投影半径公式 `Σ\|axis_i · L\| · half_i` 仍然
+//! 正确（该项贡献 0），SAT 语义完好。把它判为 `None` 会让"薄片 / 线条状碰撞体"
+//! 静默回退到 GJK+EPA，反而丢精度。**非正交 / 非单位基轴则必须返 `None`** —
+//! 那说明 `Obb` 违反了"正交单位基"的数据契约，投影半径公式不成立，静默给出
+//! 错误数字比返 `None` 更糟。
+//!
+//! ### 法向约定
+//!
+//! 与本模块其余入口一致：`normal_a_to_b` 是 **A 指向 B** 的单位法向，沿
+//! `+normal_a_to_b` 平移 **B** 即可分离。定向下标由 `t = c_B − c_A` 在轴上的
+//! 符号给出（复用 [`orient_axis`]）。
+//!
+//! ### 与 EPA 的关系（**重要**）
+//!
+//! SAT 与 EPA 在重叠时算的是**同一个量**（Minkowski 差的最短平移），测试
+//! `sat_hull_box_matches_epa_on_random_overlapping_configs` 实测两者一致。
+//! 但**本原语不修复静置穿透**：小凸包落在大盒里时，全局最小平移向量指向
+//! "把大盒推开"而不是"把凸包顶起来" —— 无论 SAT 还是 EPA，语义都是错的。
+//! 见 `sat_alone_does_not_fix_resting_penetration_is_still_open`。
 
 use gvpe_math::Vec3;
 
+use crate::hull::ConvexHull;
 use crate::shape::Shape;
 
 /// 近乎平行的面轴判定阈值（叉积长度）。
@@ -424,4 +515,253 @@ fn nearest_face(obb: &Obb, p: Vec3) -> (Vec3, f32) {
         }
     }
     (best_normal, best_dist)
+}
+
+// ============================================================================
+// v0.19：ConvexHull 面结构 SAT 专路径
+//
+// 完备性论证、并列选择规则、退化契约见本模块顶部文档。以下只放实现。
+// ============================================================================
+
+/// OBB 正交单位基的容差（单位长度偏差 + 非正交点积）。
+///
+/// 超出此容差说明 [`Obb`] 违反"正交单位基"契约，投影半径公式不成立 ⇒ 返 `None`。
+const OBB_TOL: f32 = 1e-3;
+
+/// 顶点 / 法向的有限性检查。
+fn hull_is_finite(hull: &ConvexHull) -> bool {
+    hull.vertices
+        .iter()
+        .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite())
+        && hull.faces.iter().all(|f| {
+            f.normal.x.is_finite()
+                && f.normal.y.is_finite()
+                && f.normal.z.is_finite()
+                && f.offset.is_finite()
+        })
+}
+
+/// [`Obb`] 的有限性 + 正交单位基契约检查（半尺寸允许为 0 ⇒ 零体积合法）。
+fn obb_is_valid(obb: &Obb) -> bool {
+    if !(obb.center.x.is_finite() && obb.center.y.is_finite() && obb.center.z.is_finite()) {
+        return false;
+    }
+    if obb.half.iter().any(|h| !h.is_finite()) {
+        return false;
+    }
+    for a in &obb.axes {
+        if !(a.x.is_finite() && a.y.is_finite() && a.z.is_finite()) {
+            return false;
+        }
+        let len = a.length();
+        if !len.is_finite() || (len - 1.0).abs() > OBB_TOL {
+            return false;
+        }
+    }
+    // 正交性：i ≠ j 时点积应接近 0。
+    for i in 0..3 {
+        for j in (i + 1)..3 {
+            if obb.axes[i].dot(obb.axes[j]).abs() > OBB_TOL {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 凸包顶点投影到单位轴 `l` 上的 `(min, max)`。
+///
+/// `f32` 累加在极端尺度下精度有限，但 SAT 的容差契约本就是 `f32` 级
+/// （`AXIS_EPS` / `SAT_EPS`），此处与既有 [`box_box_axis`] 同款精度。
+#[inline]
+fn hull_span(hull: &ConvexHull, l: Vec3) -> (f32, f32) {
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for &v in &hull.vertices {
+        let d = v.dot(l);
+        if d < lo {
+            lo = d;
+        }
+        if d > hi {
+            hi = d;
+        }
+    }
+    (lo, hi)
+}
+
+/// 两个投影区间在轴 `l` 上的分离量：`> 0` 分离，`<= 0` 重叠。
+#[inline]
+fn span_sep(a: (f32, f32), b: (f32, f32)) -> f32 {
+    // A 在 B 之前：B.lo - A.hi；A 在 B 之后：A.lo - B.hi。
+    (b.0 - a.1).max(a.0 - b.1)
+}
+
+/// 凸包的无向边表（`(min_idx, max_idx)` 字典序去重）。
+///
+/// 只用被面引用的顶点索引；返回的边可安全用于 `vertices[]` 索引。
+fn hull_edges(hull: &ConvexHull) -> Vec<[usize; 2]> {
+    let mut edges: Vec<[usize; 2]> = Vec::with_capacity(hull.faces.len() * 3);
+    for f in &hull.faces {
+        for k in 0..3 {
+            let (a, b) = (f.indices[k], f.indices[(k + 1) % 3]);
+            edges.push(if a < b { [a, b] } else { [b, a] });
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+}
+
+/// 凸包的面法向 + 无向边表（供两条 SAT 入口共用）。
+fn hull_axes_and_edges(hull: &ConvexHull) -> (Vec<Vec3>, Vec<[usize; 2]>) {
+    let normals: Vec<Vec3> = hull.faces.iter().map(|f| f.normal).collect();
+    (normals, hull_edges(hull))
+}
+
+/// 记录 SAT 搜索过程中最优轴的累加器（first-wins 并列规则）。
+///
+/// `consider` 采用与 [`box_box_axis`] **同一判据** `sep > best + SAT_EPS`：
+/// 严格更好才替换 ⇒ 并列时保留枚举顺序更早的轴。
+struct BestAxis {
+    best_sep: f32,
+    best_axis: Vec3,
+}
+
+impl BestAxis {
+    fn new() -> Self {
+        Self {
+            best_sep: f32::NEG_INFINITY,
+            best_axis: Vec3::X,
+        }
+    }
+
+    #[inline]
+    fn consider(&mut self, sep: f32, axis: Vec3) {
+        if sep > self.best_sep + SAT_EPS {
+            self.best_sep = sep;
+            self.best_axis = axis;
+        }
+    }
+
+    /// 收敛成 [`SatResult`]（方向按 `t = c_B − c_A` 符号定向）。
+    fn into_result(self, c_a: Vec3, c_b: Vec3) -> SatResult {
+        let normal = orient_axis(c_a, c_b, self.best_axis);
+        if self.best_sep > SAT_EPS {
+            SatResult::Separated {
+                distance: self.best_sep,
+                normal_a_to_b: normal,
+            }
+        } else {
+            SatResult::Overlapping {
+                penetration: -self.best_sep,
+                normal_a_to_b: normal,
+            }
+        }
+    }
+}
+
+/// `ConvexHull × Obb` SAT 专路径（A = 凸包，B = OBB）。
+///
+/// **要求** `hull.is_valid()`（`status == Full`）且 `obb` 满足正交单位基契约；
+/// 否则返回 `None`（调用方回退 GJK + EPA，与本模块其余入口一致）。
+/// **零体积 OBB（半尺寸 0）不返 `None`** —— 语义仍然正确，见模块文档。
+///
+/// 候选轴（共 `F + 3 + E × 3` 根，完备性论证见模块文档）：
+/// 1. 凸包的 `F` 个面法向；
+/// 2. OBB 的 3 根基轴；
+/// 3. 凸包 `E` 条边 × OBB 3 个互异方向的叉积（**`E × 3`**，不是 `E × 12`）。
+///
+/// 并列最小轴按"首个并列者胜 + 固定枚举顺序"选取；深度与并列无关。
+#[must_use]
+pub fn sat_convex_hull_box(hull: &ConvexHull, obb: &Obb) -> Option<SatResult> {
+    if !hull.is_valid() || hull.faces.is_empty() || !hull_is_finite(hull) || !obb_is_valid(obb) {
+        return None;
+    }
+    let (normals, edges) = hull_axes_and_edges(hull);
+    let mut best = BestAxis::new();
+
+    // 1. 凸包面法向
+    for &n in &normals {
+        best.consider(span_sep(hull_span(hull, n), obb_span(obb, n)), n);
+    }
+    // 2. OBB 基轴
+    for i in 0..3 {
+        let l = obb.axes[i];
+        best.consider(span_sep(hull_span(hull, l), obb_span(obb, l)), l);
+    }
+    // 3. 边-边叉积（凸包边 × OBB 3 个互异方向）
+    for e in &edges {
+        let dir = hull.vertices[e[1]] - hull.vertices[e[0]];
+        for j in 0..3 {
+            let c = dir.cross(obb.axes[j]);
+            let len_sq = c.length_squared();
+            if len_sq < AXIS_EPS * AXIS_EPS {
+                continue; // 近乎平行：该方向已被面法向轴覆盖
+            }
+            let l = c / len_sq.sqrt();
+            best.consider(span_sep(hull_span(hull, l), obb_span(obb, l)), l);
+        }
+    }
+    Some(best.into_result(hull.interior, obb.center))
+}
+
+/// OBB 在单位轴 `l` 上的投影区间 `(min, max)`。
+///
+/// 与 [`hull_span`] 对偶；用既有 [`project_radius`] 保证与 `sat_box_box`
+/// 的投影半径**逐位同式**。
+#[inline]
+fn obb_span(obb: &Obb, l: Vec3) -> (f32, f32) {
+    let c = obb.center.dot(l);
+    let r = project_radius(obb, l);
+    (c - r, c + r)
+}
+
+/// `ConvexHull × ConvexHull` SAT 专路径（A、B 均为面结构凸包）。
+///
+/// **要求**两个凸包都 `is_valid()` 且含有限值；否则返回 `None`。
+///
+/// 候选轴（共 `F_A + F_B + E_A × E_B` 根，完备性论证见模块文档）：
+/// 1. `A` 的面法向；
+/// 2. `B` 的面法向；
+/// 3. 边-边叉积 `E_A × E_B`（两个凸包各有 `E` 条互异边 ⇒ 与
+///    [`sat_convex_hull_box`] 的 `E × 3` 不同，这里是真正的 `E_A × E_B`）。
+///
+/// 并列最小轴按"首个并列者胜 + 固定枚举顺序"选取；深度与并列无关。
+#[must_use]
+pub fn sat_convex_hull_hull(a: &ConvexHull, b: &ConvexHull) -> Option<SatResult> {
+    if !a.is_valid()
+        || !b.is_valid()
+        || a.faces.is_empty()
+        || b.faces.is_empty()
+        || !hull_is_finite(a)
+        || !hull_is_finite(b)
+    {
+        return None;
+    }
+    let (a_normals, a_edges) = hull_axes_and_edges(a);
+    let (b_normals, b_edges) = hull_axes_and_edges(b);
+    let mut best = BestAxis::new();
+
+    // 1 + 2. A 与 B 的面法向
+    for &n in &a_normals {
+        best.consider(span_sep(hull_span(a, n), hull_span(b, n)), n);
+    }
+    for &n in &b_normals {
+        best.consider(span_sep(hull_span(a, n), hull_span(b, n)), n);
+    }
+    // 3. 边-边叉积
+    for ea in &a_edges {
+        let da = a.vertices[ea[1]] - a.vertices[ea[0]];
+        for eb in &b_edges {
+            let db = b.vertices[eb[1]] - b.vertices[eb[0]];
+            let c = da.cross(db);
+            let len_sq = c.length_squared();
+            if len_sq < AXIS_EPS * AXIS_EPS {
+                continue;
+            }
+            let l = c / len_sq.sqrt();
+            best.consider(span_sep(hull_span(a, l), hull_span(b, l)), l);
+        }
+    }
+    Some(best.into_result(a.interior, b.interior))
 }
