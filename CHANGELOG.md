@@ -116,6 +116,35 @@
   断言一字未动、换上的两条新前提更强(并新增第三个 body 证明短路有选择性),批准。
 
 
+**凸包面结构原语(v0.18,2026-10-07)
+
+`gvpe-collision` 新增独立 `hull` 模块:`convex_hull(&[Vec3]) -> ConvexHull` 从点云算出
+**真凸多面体** —— 顶点集 + 朝外三角面 + 半空间截距,附 `HullFace` / `HullStatus` /
+`HullDegeneracy`。全仓 794 -> **805** tests。
+
+- **动机**:v0.17 已实测**证伪**「`ConvexHull x Box` 穿地是 EPA 法向不可靠导致」——
+  该配置下 EPA 12 轮精确收敛(gap = 0),返回的正是该几何的全局最小平移向量,
+  语义对「静置」无用。要做真正的分离轴测试(SAT)**必须先有面结构**,这是前置件。
+- **零行为变化**:既有 `gjk` / `epa` / `sat_*` / `clip_box_box_manifold` /
+  `narrow_phase_manifold` / `bvh_*` / `broad_phase` 的签名与语义一字未改;
+  新原语**不被任何既有代码路径调用**,`Shape::ConvexHull` 的隐式 argmax 语义不变。
+  既有 API 的 41 行 `to_bits()` 转储改动前后**零差异**。
+- **验收判据全部闭式/暴力可验证**:每面半空间包含全部输入点、法向单位且朝外、
+  support 紧致性(支撑点必须落在面上)、体积对照解析值(正四面体 / 立方体 / 直棱柱)、
+  退化输入(< 4 点 / 全共线 / 全共面 / 重复点 / 非有限)不 panic 且各有显式标记、
+  同输入**逐位确定性**、1000 点冒烟。守护测试实证会咬(变异体被 4 条测试捕获)。
+- **`KNOWN_GAPS` #9 新增**:面结构**尚未被任何既有窄相路径消费**,`sat_*` 仍不接受
+  凸包,窄相派发在 `gvpe-runtime`。测试里有一条就叫
+  `hull_alone_does_not_fix_resting_penetration_is_still_open` —— **本原语不修复
+  静置穿地**,别把它当成问题已解决。
+
+### 流程
+
+- 一个子代理在跑完前被**中止**,留下未提交的工作区。架构师复核代码、补跑它未完成的
+  workspace 门禁(48 条 `Checking` 的全量 clippy + **805 passed / 0 failed**)后才提交。
+  **不替未验证的代码签名。**
+
+
 ### Added
 
 **关节行 warm-start(`gvpe-constraint`,v0.15 —— 关闭「关节未接 warm-start」残留)**

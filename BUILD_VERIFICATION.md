@@ -60,14 +60,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,794 tests)
+### 2.3 全部测试 (~3-5 min,805 tests)
 
 ```bash
-cargo test --workspace --all-features        # 794 passed
+cargo test --workspace --all-features        # 805 passed
 cargo test --workspace --no-default-features # 772 passed
 ```
 
-`--all-features` 组合实测 **794 passed**(2026-10-06,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
+`--all-features` 组合实测 **805 passed**(2026-10-07,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -128,7 +128,7 @@ cargo test --workspace --no-default-features # 772 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 794。
+测试数为 `--all-features` 下**实测**值(2026-10-07),合计 805。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -901,6 +901,7 @@ E: 工具链不可用时本轮没有可信替代,**没有拿旧结果充数**。
 故本批**刻意不做**,只把分配这一层拿掉。
 
 ### 2.20 EPA 播种缺陷 + 惰性行短路:两条车道的方法论记录(2026-10-06)
+> | v0.18 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包面结构原语**。`gvpe-collision` 新增独立 `hull` 模块:`convex_hull(&[Vec3])` 从点云算出真凸多面体(顶点 + 朝外三角面 + 半空间截距)+ `HullFace` / `HullStatus` / `HullDegeneracy`。这是 SAT 窄相的**前置件**:v0.17 已证伪「凸包穿地是 EPA 法向不可靠」(EPA 精确收敛,返回的是全局 MTV,语义对静置无用),要做真正的分离轴测试必须先有面。**既有 pub API 零改动,新原语不被任何既有路径调用**。测试 794 → **805**。**明确不声称修好穿地** —— 有一条测试就叫 `hull_alone_does_not_fix_resting_penetration_is_still_open`,`KNOWN_GAPS` #9 亦写明本原语不修复静置穿地。另记一次**子代理中止后的接管**:worker 在跑完前被取消,由架构师复核代码、补跑它没跑完的 workspace 门禁(48 条 `Checking` 全量 clippy + 805 passed)后提交 |
 
 **① EPA 的根因是「文档与代码不一致」,不是容差也不是迭代上限。** `epa.rs` 的模块
 文档写着「从 GJK 终止 simplex(保证包含原点)初始化多面体」,**代码从未这么做** —— 
