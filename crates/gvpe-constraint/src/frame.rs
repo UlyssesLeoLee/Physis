@@ -33,7 +33,7 @@ use gvpe_solver::{BodySlab, ConstraintRow};
 use crate::config::{BuildReport, ContactConfig, JointConfig};
 use crate::contact::{ContactAnchors, ContactConstraint};
 use crate::joint::{build_joint_row, BodyFrames, JointSpec};
-use crate::warm_start::WarmStartCache;
+use crate::warm_start::{apply_joint_warm_start, JointKey, JointWarmStartCache, WarmStartCache};
 
 /// 浮点全序比较（`NaN` 视为与一切相等，保证比较器是全序预序、可安全排序）。
 #[inline]
@@ -130,17 +130,50 @@ pub fn build_contact_rows_into(
     report
 }
 
-/// 批量构建关节行并追加到 `out`。
+/// 批量构建关节行并追加到 `out`（**冷启动**，不查任何 warm-start 缓存）。
 ///
 /// body 位姿从 [`BodySlab`] 查询；缺 body / 退化的关节被丢弃并计入
 /// `joints_skipped`。`out` 不清空。
 ///
 /// 报告中 `normal_rows` 恒为 `0`（关节行没有"法向行"概念），
 /// 行数全部计入 `rows`。
+///
+/// 等价于 [`build_joint_rows_into_with_warm`] 传 `None`。本函数签名**不**接受缓存：
+/// 它是 `lib.rs` 的 `KNOWN_GAPS` #10 描述的生产路径（`gvpe-runtime` 调用的就是它），
+/// 加参数会破坏既有调用方，故 warm-start 另开一个入口。
 pub fn build_joint_rows_into(
     specs: &[JointSpec],
     bodies: &BodySlab,
     cfg: &JointConfig,
+    out: &mut Vec<ConstraintRow>,
+) -> BuildReport {
+    build_joint_rows_into_with_warm(specs, bodies, cfg, None, out)
+}
+
+/// 批量构建关节行并追加到 `out`，带关节 warm-start 回填。
+///
+/// 与 [`build_joint_rows_into`] 的唯一差别：`warm` 命中时按
+/// [`apply_joint_warm_start`] 把上一帧的逐行冲量写进行初值；未命中（空缓存 /
+/// 键不在缓存 / 缓存行数与本关节行数不符）时该关节**冷启动**（`lambda = 0`）。
+/// body 位姿 / 退化丢弃 / 计数口径 / `out` 不清空，全部与冷启动路径一致。
+///
+/// # 尚未接入运行时求解路径
+///
+/// `gvpe-runtime` 目前调用的是冷启动的 [`build_joint_rows_into`]，**本函数还没有
+/// 生产消费者**；关节行在生产里仍然每个子步从零开始构建。本函数与
+/// [`crate::JointWarmStartCache`] 是"先把能力落地、把接线留给后续 PR"的产物，
+/// 详见 `lib.rs` 的 `KNOWN_GAPS` #10。
+///
+/// # 键的同一性前提
+///
+/// 键由 [`JointKey::of`] 从规格全内容派生。**调用方应先做
+/// [`canonicalize_joint_specs`]**：未经规范化的输入里若含两个内容完全相同的规格，
+/// 两者共用一个键、互相覆盖冲量（[`JointKey`] 文档"失败模式"第 1 条）。
+pub fn build_joint_rows_into_with_warm(
+    specs: &[JointSpec],
+    bodies: &BodySlab,
+    cfg: &JointConfig,
+    warm: Option<&JointWarmStartCache>,
     out: &mut Vec<ConstraintRow>,
 ) -> BuildReport {
     let mut report = BuildReport::default();
@@ -158,7 +191,12 @@ pub fn build_joint_rows_into(
             body_b.rotation,
         );
         match build_joint_row(spec, &frames, cfg) {
-            Some(joint_row) => {
+            Some(mut joint_row) => {
+                if let Some(cache) = warm {
+                    if let Some(lambdas) = cache.get(&JointKey::of(spec)) {
+                        apply_joint_warm_start(&mut joint_row, lambdas);
+                    }
+                }
                 report.stats.joints_built += 1;
                 report.rows += joint_row.rows().len() as u32;
                 out.extend_from_slice(joint_row.rows());
@@ -173,6 +211,9 @@ pub fn build_joint_rows_into(
 ///
 /// 行序即语义（见模块文档"确定性契约"），故本函数是本 crate 推荐的帧级入口。
 /// `out` 不清空。
+///
+/// `warm` **只喂给接触路径**：关节行是冷启动的（v0.14 起的既有行为，本函数签名不变）。
+/// 要给关节行也喂缓存，用 [`build_frame_rows_with_warm`]。
 pub fn build_frame_rows(
     manifolds: &[ContactManifold],
     joint_specs: &[JointSpec],
@@ -182,7 +223,85 @@ pub fn build_frame_rows(
     warm: Option<&WarmStartCache>,
     out: &mut Vec<ConstraintRow>,
 ) -> BuildReport {
-    let mut report = build_contact_rows_into(manifolds, bodies, contact_cfg, warm, out);
-    report.merge(build_joint_rows_into(joint_specs, bodies, joint_cfg, out));
+    build_frame_rows_with_warm(
+        manifolds,
+        joint_specs,
+        bodies,
+        contact_cfg,
+        joint_cfg,
+        FrameWarmStart::new(warm, None),
+        out,
+    )
+}
+
+/// 一帧两张 warm-start 缓存的借用视图（[`build_frame_rows_with_warm`] 的单一入参）。
+///
+/// 两张缓存的键空间不相交（[`crate::ContactKey`] vs [`JointKey`]），不共享条目、
+/// 不互相查找；本视图只是把它们并排放进一个参数，不引入任何耦合。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameWarmStart<'a> {
+    /// 接触法向行缓存（键 = `(body_a, body_b, 点序)`）。
+    pub contacts: Option<&'a WarmStartCache>,
+    /// 关节逐行冲量缓存（键 = 关节规格全内容）。
+    pub joints: Option<&'a JointWarmStartCache>,
+}
+
+impl<'a> FrameWarmStart<'a> {
+    /// 全冷启动视图（等价于旧 [`build_frame_rows`] 对关节行的口径）。
+    pub const NONE: Self = Self {
+        contacts: None,
+        joints: None,
+    };
+
+    /// 构造视图。
+    #[inline]
+    #[must_use]
+    pub const fn new(
+        contacts: Option<&'a WarmStartCache>,
+        joints: Option<&'a JointWarmStartCache>,
+    ) -> Self {
+        Self { contacts, joints }
+    }
+
+    /// 接触缓存（解引用形式，便于直接传给 `build_contact_rows_into`）。
+    #[inline]
+    #[must_use]
+    pub const fn contacts(&self) -> Option<&'a WarmStartCache> {
+        self.contacts
+    }
+
+    /// 关节缓存。
+    #[inline]
+    #[must_use]
+    pub const fn joints(&self) -> Option<&'a JointWarmStartCache> {
+        self.joints
+    }
+}
+
+/// 一帧的扁平行产出：接触行在前、关节行在后；两张 warm-start 缓存各自独立。
+///
+/// 等价于 [`build_frame_rows`] 额外多接一张关节缓存：接触路径用 `warm.contacts`，
+/// 关节路径用 `warm.joints`；`warm.joints = None` 时关节行冷启动，即
+/// [`build_frame_rows`] 的既有行为。
+///
+/// 同 [`build_joint_rows_into_with_warm`]：**尚未接入运行时求解路径**，
+/// `gvpe-runtime` 仍调用 [`build_frame_rows`]（见 `lib.rs` 的 `KNOWN_GAPS` #10）。
+pub fn build_frame_rows_with_warm(
+    manifolds: &[ContactManifold],
+    joint_specs: &[JointSpec],
+    bodies: &BodySlab,
+    contact_cfg: &ContactConfig,
+    joint_cfg: &JointConfig,
+    warm: FrameWarmStart<'_>,
+    out: &mut Vec<ConstraintRow>,
+) -> BuildReport {
+    let mut report = build_contact_rows_into(manifolds, bodies, contact_cfg, warm.contacts, out);
+    report.merge(build_joint_rows_into_with_warm(
+        joint_specs,
+        bodies,
+        joint_cfg,
+        warm.joints,
+        out,
+    ));
     report
 }
