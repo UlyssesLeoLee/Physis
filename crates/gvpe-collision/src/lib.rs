@@ -132,3 +132,5 @@ pub use shape::Shape;
 mod tests;
 #[cfg(test)]
 mod tests_v010;
+#[cfg(test)]
+mod tests_v017;

@@ -332,10 +332,12 @@ pub fn narrow_phase_manifold(
     if !a.is_finite() || !b.is_finite() {
         return None;
     }
-    match crate::gjk(a, b) {
+    let outcome = crate::narrow_phase::gjk_outcome(a, b);
+    match outcome.result {
         crate::GjkResult::Separated { .. } => None,
         crate::GjkResult::Intersect => {
-            let info = crate::epa(a, b)?;
+            // 复用同一份 GJK 结果（含终止单纯形）喂 EPA，避免重复跑 GJK。
+            let info = crate::epa::epa_with_outcome(a, b, &outcome)?;
             let point = ContactPoint {
                 position: a.support(info.normal_a_to_b),
                 normal: info.normal_a_to_b,
