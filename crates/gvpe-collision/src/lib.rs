@@ -133,6 +133,9 @@ pub use narrow_phase::{gjk, GjkResult};
 pub use sat::{
     as_box, closest_point_on_obb, sat_box_box, sat_plane_box, sat_sphere_box, Obb, Plane, SatResult,
 };
+// v0.19：ConvexHull 面结构 SAT 专路径（凸包 × OBB / 凸包 × 凸包）。
+// **独立新增行**，既有 `pub use sat::{...}` 一字未改。
+pub use sat::{sat_convex_hull_box, sat_convex_hull_hull};
 pub use shape::Shape;
 
 #[cfg(test)]
@@ -143,3 +146,5 @@ mod tests_v010;
 mod tests_v017;
 #[cfg(test)]
 mod tests_v018;
+#[cfg(test)]
+mod tests_v019;
