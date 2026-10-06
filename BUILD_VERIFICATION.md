@@ -60,14 +60,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,805 tests)
+### 2.3 全部测试 (~3-5 min,826 tests)
 
 ```bash
-cargo test --workspace --all-features        # 805 passed
+cargo test --workspace --all-features        # 826 passed
 cargo test --workspace --no-default-features # 772 passed
 ```
 
-`--all-features` 组合实测 **805 passed**(2026-10-07,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
+`--all-features` 组合实测 **826 passed**(2026-10-07,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -128,7 +128,7 @@ cargo test --workspace --no-default-features # 772 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-07),合计 805。
+测试数为 `--all-features` 下**实测**值(2026-10-07),合计 826。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -902,6 +902,7 @@ E: 工具链不可用时本轮没有可信替代,**没有拿旧结果充数**。
 
 ### 2.20 EPA 播种缺陷 + 惰性行短路:两条车道的方法论记录(2026-10-06)
 > | v0.18 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包面结构原语**。`gvpe-collision` 新增独立 `hull` 模块:`convex_hull(&[Vec3])` 从点云算出真凸多面体(顶点 + 朝外三角面 + 半空间截距)+ `HullFace` / `HullStatus` / `HullDegeneracy`。这是 SAT 窄相的**前置件**:v0.17 已证伪「凸包穿地是 EPA 法向不可靠」(EPA 精确收敛,返回的是全局 MTV,语义对静置无用),要做真正的分离轴测试必须先有面。**既有 pub API 零改动,新原语不被任何既有路径调用**。测试 794 → **805**。**明确不声称修好穿地** —— 有一条测试就叫 `hull_alone_does_not_fix_resting_penetration_is_still_open`,`KNOWN_GAPS` #9 亦写明本原语不修复静置穿地。另记一次**子代理中止后的接管**:worker 在跑完前被取消,由架构师复核代码、补跑它没跑完的 workspace 门禁(48 条 `Checking` 全量 clippy + 805 passed)后提交 |
+> | v0.19 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包 SAT 分离轴原语**。新增 `sat_convex_hull_box` / `sat_convex_hull_hull`,候选轴 = A 面法向 ∪ B 面法向 ∪ 边-边叉积(`E×3`,OBB 只有 3 条互异方向)。完备性有实测判决:24 配置下**候选集 max sep 从不低于稠密方向采样值**,稠密 argmax 与候选轴夹角 **≤ 0.83°**。纯新增(`sat.rs` +340/−0、`lib.rs` +5/−0),既有 API 的 **546 行 `to_bits()` 转储零差异**,826 passed / 0 failed。**两条必须记录的诚实结论**:①brief 说「SAT 与 EPA 应一致」——数学上同量,实测 median 吻合到 1.4e-7,但 **16.8% 样本偏离 >10%、最大 0.395、13.5% 法向反号**,故主 oracle 换成稠密方向精确支撑函数,EPA 降级为如实记录的分布;②**SAT 算对了,静置穿地仍然错** —— 小凸包落在大盒里实测 SAT 与 EPA 给出**同一个 10.5** 的全局 MTV,量级由大盒决定,与静置所需的小量级分离无关 |
 
 **① EPA 的根因是「文档与代码不一致」,不是容差也不是迭代上限。** `epa.rs` 的模块
 文档写着「从 GJK 终止 simplex(保证包含原点)初始化多面体」,**代码从未这么做** —— 

@@ -19,7 +19,7 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 | Item | Status (2026-10-06) |
 |---|---|
 | Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
-| Tests | **805** unit + integration tests across all crates (**30** test binaries = 15 lib unit + 15 integration,另 15 个 doc-test target) |
+| Tests | **826** unit + integration tests across all crates (**30** test binaries = 15 lib unit + 15 integration,另 15 个 doc-test target) |
 | Artifacts | `gvpe_ffi.dll` (cdylib, `LoadLibrary` / `DllImport`) + `gvpe_ffi.lib` (staticlib) + `libgvpe_ffi.rlib` — 实测见 `BUILD_VERIFICATION.md` §2.15 |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
@@ -232,7 +232,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ## Crates (15 active workspace members)
 
-测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-07,合计 805),
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-07,合计 826),
 非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
@@ -257,7 +257,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 > (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
 > 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace **805 tests**(`cargo test --workspace --all-features` 下 805 passed,实测 2026-10-06
+**测试统计**: workspace **826 tests**(`cargo test --workspace --all-features` 下 826 passed,实测 2026-10-06
 在 `--no-default-features` 组合下**本轮未跑** —— 见 `BUILD_VERIFICATION.md` §2.19 记录的 E: 工具链突发故障,旧值 772 待补,**不要**把两组合的差额当成回退。逐 crate 实测见上表
 最后一列,合计与 workspace 总数逐位一致。
 
