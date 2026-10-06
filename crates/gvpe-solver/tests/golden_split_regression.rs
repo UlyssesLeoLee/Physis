@@ -563,6 +563,26 @@ fn assert_vec3_is_exact_zero(v: Vec3, what: &str) {
     }
 }
 
+/// 负零：IEEE 754 规定 `-0.0 + 0.0 == +0.0`（这与 `==` 判等是两回事）。
+const NEG_ZERO: f32 = -0.0;
+/// 负零的位模式。
+const NEG_ZERO_BITS: u32 = 0x8000_0000;
+
+/// 断言一个 `Vec3` 三个分量都逐位为**负**零。
+///
+/// 与 [`assert_vec3_is_exact_zero`] 成对使用：两者合起来才能把
+/// 「这个 body 的速度被 `flush_scratch` 碰过 / 没碰过」区分开。
+fn assert_vec3_is_exact_negative_zero(v: Vec3, what: &str) {
+    for (axis, c) in [('x', v.x), ('y', v.y), ('z', v.z)] {
+        assert_eq!(
+            c.to_bits(),
+            NEG_ZERO_BITS,
+            "{what}.{axis} 必须逐位为 -0.0（一个 bit 都不许动），actual={c} bits={:#010x}",
+            c.to_bits()
+        );
+    }
+}
+
 // ───────── 测试 ─────────
 
 /// 黄金测试：逐位锁定 GS 行迭代 + `integrate` + `tick_sleep` 的完整数值轨迹。
@@ -724,4 +744,169 @@ fn empty_row_set_still_integrates_and_ticks_sleep() {
         body.frames_below_threshold, 1,
         "无行时 tick_sleep 仍必须 tick 一次"
     );
+}
+
+// ───────── 成员集收窄（`flush_scratch`）的黑盒对照锚点 ─────────
+//
+// `flush_scratch` 从「遍历整片 slab + 整片清零 scratch」收窄成「只碰行成员 +
+// 只清用掉的槽位」（`KNOWN_GAPS` #2 第 3 步）。收窄带来一处真实的位差：
+// **没有任何行引用**的动态清醒 body 不再执行 `lin_vel + ZERO * inv_mass`，
+// 而 IEEE 754 规定 `-0.0 + 0.0 == +0.0`，所以旧实现会把这种 body 的 `-0.0`
+// 速度分量翻成**正**零，收窄后则原样保留。
+//
+// 下面两个测试把这个位差在**公开 API 层面**钉死，并且回答「为什么 111 个黄金
+// 常量一个都不受影响」：
+//
+// 1. [`row_less_negative_zero_body_is_normalized_by_integrate`] —— 无行的清醒
+//    动态体在 `solve` 之后**仍然**是正零，因为 `Solver::integrate` 对每个清醒
+//    动态体还会再做一次逐位相同的加法，把 `flush` 少做的那次补回来。
+// 2. [`flush_scope_leaves_static_and_sleeping_member_velocity_bit_untouched`] ——
+//    静态体与睡眠体在 `flush` 与 `integrate` 两处都被跳过，因此它们的 `-0.0`
+//    **原样留下**（与 1 构成对照：同一个 `-0.0`，两种结局）。
+//
+// 另有一个更强的理由让 111 个常量抓不到这个位差：黄金场景的 4 个 body
+// （`GROUND` / `B1` / `B2` / `SLEEPER`）**全部**出现在 9 行里，场景里根本
+// 不存在无行 body。`Solver::flush_scratch` 的白盒位差锚点在
+// `src/solver.rs` 的 `flush_scope_tests` 模块内。
+
+/// 无行的清醒动态体：`-0.0` 速度在 `solve` 之后仍被归一化成**正**零。
+///
+/// 这就是「`flush_scratch` 收窄没有改变 `Solver::solve` 可观测输出」的
+/// 经验证据：`integrate` 里那次 `lin_vel + ZERO * inv_mass` 与 `flush` 里
+/// 被省掉的那次逐位相同，所以无论 `flush` 做不做，这次加法都会发生。
+#[test]
+fn row_less_negative_zero_body_is_normalized_by_integrate() {
+    let mut solver = Solver::new(SolverConfig {
+        iterations: SOLVER_ITERATIONS,
+        dt: SUBSTEP_DT,
+        bias_beta: BIAS_BETA,
+        // 阈值调到不可能入睡：下面要断言的 `-0.0` 归一化必须发生在
+        // `integrate` 而不是 `tick_sleep`（后者入睡时会把速度整体置零）。
+        sleep: SleepConfig {
+            lin_threshold: 1.0e6,
+            ang_threshold: 1.0e6,
+            frames_below_to_sleep: 1_000,
+        },
+        friction: FrictionConfig { mu: MU },
+    });
+    let mut bodies = BodySlab::new();
+    let (h_ground, _) = bodies.insert_static().unwrap();
+    let (h_member, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+    let (h_rowless, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+
+    {
+        let body = bodies.get_mut(h_rowless).unwrap();
+        body.lin_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+        body.ang_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+    }
+
+    // 行集只认 `GROUND` 与 `h_member`：`h_rowless` 不出现在任何一行里。
+    let mut island = Island::new();
+    let normal = Vec3::new(0.0, 1.0, 0.0);
+    let r = Vec3::new(0.0, -0.30, 0.0);
+    island.push(ConstraintRow::contact_normal(
+        h_ground,
+        h_member,
+        normal,
+        r,
+        r,
+        -BIAS_BETA * 0.5 / SUBSTEP_DT,
+    ));
+
+    solver.solve(&mut island, &mut bodies).unwrap();
+
+    // 前提：行真的被解了（有冲量），否则下面那条归一化没有意义。
+    assert!(
+        island.rows[0].lambda > 0.0,
+        "前提失效：穿透接触必须产生非零法向冲量"
+    );
+    assert!(
+        bodies.get(h_member).unwrap().lin_vel.y > 0.0,
+        "前提失效：行成员必须真的被顶起来"
+    );
+    // 前提：无行体仍然是清醒的（没被 tick_sleep 打断）。
+    assert_eq!(
+        bodies.get(h_rowless).unwrap().sleep,
+        SleepState::Active,
+        "前提失效：无行体在本测试里必须保持清醒"
+    );
+
+    // `-0.0` 被 `integrate` 的那次加法翻成了正零 —— 收窄没有改变可观测输出。
+    assert_vec3_is_exact_zero(bodies.get(h_rowless).unwrap().lin_vel, "rowless.lin_vel");
+    assert_vec3_is_exact_zero(bodies.get(h_rowless).unwrap().ang_vel, "rowless.ang_vel");
+}
+
+/// 静态体与睡眠体：即使带着 `-0.0` 速度并被行引用，`solve` 之后仍逐位不动。
+///
+/// 与上一个测试构成对照：同一个 `-0.0`，静态体 / 睡眠体在 `flush` 与
+/// `integrate` 两处都被跳过，因此**原样保留**；而清醒动态体无论是不是行成员
+/// 都会被 `integrate` 的加法归一化。两条合起来把「谁被哪一步碰过」钉死。
+///
+/// 判据用位模式而不是 `==`：`-0.0 == 0.0` 为真，容差比较完全看不出区别。
+#[test]
+fn flush_scope_leaves_static_and_sleeping_member_velocity_bit_untouched() {
+    let mut solver = Solver::new(SolverConfig {
+        iterations: SOLVER_ITERATIONS,
+        dt: SUBSTEP_DT,
+        bias_beta: BIAS_BETA,
+        sleep: SleepConfig {
+            lin_threshold: 1.0e6,
+            ang_threshold: 1.0e6,
+            frames_below_to_sleep: 1_000,
+        },
+        friction: FrictionConfig { mu: MU },
+    });
+    let mut bodies = BodySlab::new();
+    let (h_ground, _) = bodies.insert_static().unwrap();
+    let (h_sleeper, _) = bodies.insert_dynamic(2.0, [2.0; 3]).unwrap();
+
+    {
+        // 静态体：给一个 `-0.0` 初速。若 `flush_scratch` 误把它当普通成员施加
+        // 冲量，`dlin * inv_mass`（`inv_mass = 0.0`）= ±0.0，
+        // `-0.0 + 0.0` 就会翻成正零 —— 本测试立刻抓到。
+        let ground = bodies.get_mut(h_ground).unwrap();
+        ground.lin_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+        ground.ang_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+        // 睡眠体：同样带 `-0.0`，且它的 `inv_mass = 0.5` 非零，
+        // 所以一旦被误施加，速度变化是数量级的，位比较同样能抓到。
+        let sleeper = bodies.get_mut(h_sleeper).unwrap();
+        sleeper.lin_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+        sleeper.ang_vel = Vec3::new(NEG_ZERO, NEG_ZERO, NEG_ZERO);
+        sleeper.sleep = SleepState::Sleeping;
+    }
+
+    // 行集认这两个 body：冲量真的会落进它们的 scratch 槽位
+    // （静态体 `inv_mass = 0.0` 不代表 `solve_row` 不写它的槽位）。
+    let mut island = Island::new();
+    let normal = Vec3::new(0.0, 1.0, 0.0);
+    let r = Vec3::new(0.0, -0.30, 0.0);
+    island.push(ConstraintRow::contact_normal(
+        h_ground,
+        h_sleeper,
+        normal,
+        r,
+        r,
+        -BIAS_BETA * 0.5 / SUBSTEP_DT,
+    ));
+    for friction_row in build_friction_rows(h_ground, h_sleeper, normal, r, r) {
+        island.push(friction_row);
+    }
+
+    solver.solve(&mut island, &mut bodies).unwrap();
+
+    // 前提：行真的被解了（冲量确实进了 scratch），否则「没被施加」无从谈起。
+    assert!(
+        island.rows[0].lambda > 0.0,
+        "前提失效：穿透接触必须产生非零法向冲量"
+    );
+    assert_eq!(
+        bodies.get(h_sleeper).unwrap().sleep,
+        SleepState::Sleeping,
+        "前提失效：睡眠体必须仍是 Sleeping（没被 wake / 没重新入睡）"
+    );
+
+    assert_vec3_is_exact_negative_zero(bodies.get(h_ground).unwrap().lin_vel, "ground.lin_vel");
+    assert_vec3_is_exact_negative_zero(bodies.get(h_ground).unwrap().ang_vel, "ground.ang_vel");
+    assert_vec3_is_exact_negative_zero(bodies.get(h_sleeper).unwrap().lin_vel, "sleeper.lin_vel");
+    assert_vec3_is_exact_negative_zero(bodies.get(h_sleeper).unwrap().ang_vel, "sleeper.ang_vel");
 }
