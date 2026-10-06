@@ -13,6 +13,7 @@
 > | v0.5 | 2026-10-04 | 架构师（Mavis 接手 agent per DEC-008） | 同步 **15 crate / 679 tests** 实测状态（v0.12 `gvpe-runtime` 落地后）;§2.3 改列两种 feature 组合的实测数、记录 Windows `link.exe` LNK1104 间歇性失败与 `--jobs 2` 规避;§2.4 补 `gvpe-constraint` / `gvpe-runtime` 两行并校准全部计数 |
 > | v0.6 | 2026-10-05 | 架构师（Mavis 接手 agent per DEC-008） | 同步 **15 crate / 700 tests** 实测状态（v0.13 C ABI 接帧循环后）;§2.3 两种 feature 组合计数 679 → 700;§2.4 `gvpe-ffi` 一行 121 → 142 并补「帧循环」用途说明;§2.13 新增「共享机器上 cargo 全局 package cache 锁竞争」的实测记录 |
 > | v0.7 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **MSRV 1.75 → 1.98.1 迁移**:§1 / §2.1 / §2.2 / §3 的工具链现状陈述与 MSRV 步骤改为 1.98.1;§2.11 新增小节记录迁移原因（1.75 从未实测 → 声明不可验证）与 `--all-targets` 覆盖范围扩大;§2.11.3 加失效指针并保留原结论原文;§6.3 新增「MSRV 上调对下游集成方的破坏性」记录。§2.11.1 的 1.75 静态论证与其证据、§2.8.1 依赖图快照均**原文保留** |
+> | v0.8 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **v0.14 关节**:§2.3 / §2.4 同步 **15 crate / 722 tests** 实测状态（`gvpe-runtime` 43 → 51、`gvpe-ffi` 142 → 156）;**新增 §2.13「C demo 首次真实编译 + 链接 + 运行」**（此前从未成功编译过，病因是该节记录的 `gvpe.h` 嵌套块注释）;新增 §2.14 记录 v0.6 修订行引用的「§2.13」在本文档中并不存在的编号漂移（该漂移本身未修，仅记录） |
 
 ## 1. 前置条件
 
@@ -50,14 +51,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,700 tests)
+### 2.3 全部测试 (~3-5 min,722 tests)
 
 ```bash
-cargo test --workspace --all-features        # 700 passed
-cargo test --workspace --no-default-features # 700 passed
+cargo test --workspace --all-features        # 722 passed
+cargo test --workspace --no-default-features # 722 passed
 ```
 
-两种 feature 组合均为 **700 passed**(2026-10-05 实测)。若失败,**不**直接 merge。
+两种 feature 组合均为 **722 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -81,7 +82,7 @@ cargo test --workspace --no-default-features # 700 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-05),合计 700。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 722。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -95,9 +96,9 @@ cargo test --workspace --no-default-features # 700 passed
 | `gvpe-solver` | `cargo test -p gvpe-solver` | 34 tests,Sequential Impulse + warm-start + sleep |
 | `gvpe-island` | `cargo test -p gvpe-island` | 36 tests,union-find island + 顺序不变性 proptest |
 | `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
-| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 43 tests,帧循环 + 解析窄相 + 稳定性守恒律 |
+| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 51 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 |
 | `gvpe-graph` | `cargo test -p gvpe-graph` | 13 tests,接口预留 |
-| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 142 tests,ABI 内嵌单测 + 布局快照 + 场景构建 + 帧循环 |
+| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 156 tests,ABI 内嵌单测 + 布局快照 + 场景构建 + 帧循环 + 关节 |
 
 
 ### 2.5 工具 crate (mock / it) —— **必须**带 `mock` feature
@@ -387,6 +388,90 @@ CI 位置:job `cross-platform`,5 个 target。核查结论按证据等级分列:
 下只有 `x86_64-pc-windows-msvc` 一个目录带 std(`etc` / `src` 不带),
 其余 4 个 target 的 std 都不存在,因此**一个交叉 target 都没法在本地 check**。
 上述 5 个 target **全部只做过静态论证,一个都没实跑过**。首次 CI 运行结果请回填本节。
+
+### 2.13 C demo 首次真实编译 + 链接 + 运行(2026-10-06 新)
+
+`crates/gvpe-ffi/examples/demo.c` 此前**从未被成功编译过** —— 仓库里没有记录过
+它的构建命令,本节是第一次实测出可用的命令。
+
+#### 病因:`gvpe.h` 里的嵌套块注释
+
+v0.13 给 `gvpe_ffi_body_set_inertia` 写的 Rust doc 里有这么一行:
+
+```
+///     GvpeRuntime* handle, uint32_t body_idx, const float* inertia /* 3 个 f32 */
+```
+
+cbindgen 把 doc comment **原样**抄进头文件,而 **C 注释不嵌套** —— 内层 `*/`
+提前终止了外层 `/** */`,把 `);`、反引号、中文说明全当成 C 代码吐进
+`gvpe.h`。`cl /c` 报的却是「语法错误: `)`」「未知字符 0x60」这类离病因极远的
+信息;`demo.c` 里对 `gvpe_ffi_body_set_inertia` 的**既有**调用也因此
+`C4013 未声明`。
+
+即:**本仓的 C ABI 表面自 v0.13 引入该行起就一直是坏的**,而「头文件由 cbindgen
+生成并提交」这条流程从未被端到端验证过 —— 之前的门禁只看头文件里**有没有某个
+符号**,看不出它编译不过。
+
+修法(两处):
+
+1. 该行改用 `//` 行注释;
+2. 新增守护测试 `header_has_no_nested_block_comments`(`tests/abi.rs`),
+   逐字节扫描头文件,断言不存在「`/*` 出现在已打开的注释内部」与孤立的 `*/`。
+   **该测试的有效性已实证** —— 对修复前的头文件(`7b966cf` 的父提交版本)跑
+   同一套扫描逻辑,在第 586 行(注释起于 581)判出嵌套注释并失败;修复后通过。
+
+#### 可用命令(实测,exit 0)
+
+```powershell
+# 1) 先出静态库(Windows 下产物叫 gvpe_ffi.lib)
+cargo build -p gvpe-ffi --release
+
+# 2) 在 crates\gvpe-ffi\ 下编译并链接(需先执行 vcvars64.bat)
+cl /nologo /utf-8 /W3 /I include examples\demo.c /Fe:demo.exe ^
+   /link <target>\release\gvpe_ffi.lib ^
+   advapi32.lib user32.lib ws2_32.lib bcrypt.lib ^
+   ntdll.lib userenv.lib libcmt.lib
+
+# 3) 跑
+demo.exe
+```
+
+四个参数的**实测**理由:
+
+| 参数 | 为什么必须有 |
+|---|---|
+| `/utf-8` | MSVC 默认代码页是 936(GBK),会把 UTF-8 的 `gvpe.h` / `demo.c` 解码坏(报 `C4819` 后紧跟一堆语法错误)。**去掉它必红。** |
+| `libcmt.lib` | Rust staticlib 带 `LIBCMT` defaultlib 指令(静态 CRT)。配 `msvcrt.lib` 会报 `LNK4098` 默认库冲突。 |
+| `ntdll.lib` | Rust std 的文件系统代码需要 `NtReadFile` / `NtWriteFile` / `NtCreateFile` / `RtlNtStatusToDosError` 等导入符号。 |
+| `userenv.lib` | `GetUserProfileDirectoryW`(std 的 `home_dir`)。 |
+
+#### 实跑结果(v0.14,全部 PASS)
+
+```
+step_world 段 : PASS
+joint 段      : PASS
+PASS: 生命周期全部入口可用,重力位移符合半隐式 Euler 解析解,
+      帧循环落地高度符合解析值,关节约束生效
+```
+
+关节段的实测值与 `gvpe-runtime` 单元测试**逐位一致**(间距 `1.000472`、
+摆球终态 `y = -0.2343`)—— 这交叉验证了 `GvpeJointDesc` 的 44 字节布局在 C 侧
+被正确解释。
+
+> **Windows 工具链两个坑(本节实测踩到)**:
+>
+> 1. 若 `vcvars64.bat` 所在路径含受保护目录名,把它内联进 PowerShell 命令行
+>    可能被本地安全策略误判为写目标。稳妥做法是写进 `.cmd` 脚本再执行。
+> 2. 该 `.cmd` 内容**必须是纯 ASCII** —— cmd.exe 按 OEM 代码页逐字节解析,
+>    非 ASCII 字节会让解析器失步,表现为「命令找不到」这类完全无关的错误。
+>    中文说明放 `.ps1` 或本文档。
+
+### 2.14 编号漂移记录(2026-10-06)
+
+v0.6 修订行写「§2.13 新增「共享机器上 cargo 全局 package cache 锁竞争」的实测
+记录」,但**§2.13 此前并不存在** —— 该内容实际以引用块形式落在 §2.3 里。
+按禁回溯叙事,v0.6 那行**原文保留不改**;本节只记录该漂移的现状,并把本节
+(真正的 §2.13)用于 C demo 的构建记录。
 
 
 ## 3. 已知坑

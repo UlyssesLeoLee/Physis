@@ -25,6 +25,7 @@
 | v0.1 | 2026-08-21 | — | — | 初版：13 个 crate 错误码登记表（gvpe-runtime 0x000A + gvpe-ffi 0x000B 等） |
 | **v0.2** | **2026-09-19** | **Mavis 接手 agent per DEC-008** | **架构师（Mavis 接手 agent per DEC-008）** | **修订：(1) §2.10 重写 `gvpe-ffi` 段，对齐实际 7 变体 + 错误码 1~7（实测 `crates/gvpe-ffi/src/lib.rs:76-127`）；(2) §2.14 新增"mock feature 错误码注入"段（4 钩子 + 4 错误码路径）；(3) §0/§10 元数据 + 修订历史 + 审批栏** |
 | **v0.3** | **2026-10-05** | **Mavis 接手 agent per DEC-008** | **架构师（Mavis 接手 agent per DEC-008）** | **修订：(1) §2.10 错误码空间 1~7 → **1~10**，补 `InvalidArgument(8)` / `ShapeUnsupported(9)` / `StepFailed(10)` 三行（实测 `crates/gvpe-ffi/src/lib.rs` 的 `FfiError::code()`）；(2) §2.12 登记 v0.13 `gvpe_ffi_step_world` 落地后 `RuntimeError` 5 变体 → 4 个 C 端码的实际映射表，并说明本表 `0x000A_00xx` 的 `u32` 码空间在 C ABI 上未被使用；(3) §2.10 错误码分配规则补"只可追加不可重编号"+ 锁定它的守护测试名** |
+| **v0.4** | **2026-10-06** | **Mavis 接手 agent per DEC-008** | **架构师（Mavis 接手 agent per DEC-008）** | **追加（v0.4 之前的修订行原文一律保留，未做任何改写）**：§2.12 追加 v0.14 关节变体（`InvalidJoint` / `JointBodyNotFound` / `JointNotFound`）到 C 端码的映射表。三者全部归入既有的码 `8`（参数被拒），**不新开码** —— 码空间仍为 `1..=10`，`tests/scene.rs` 的 `error_code_constants_match_ffi_error_codes` 无需改动。原「5 个变体 → 4 个码」的结论**在追加后仍成立**（8 个变体 → 仍只有 4~5 个码被使用） |
 
 ## 1. 错误模型总览
 
@@ -208,6 +209,22 @@
 > 「**求解器内部失败**」（新增 `10`）两类，逐变体开码会让 C 端多出语义重叠
 > 的分支而无实际处理差异。本表 `0x000A_00xx` 的 `u32` 码空间在 C ABI 上
 > **未被使用** —— C 端只见 `FfiError::code()` 派生的 `i32`。
+>
+> **v0.14 追加（关节接入，2026-10-06）**：`RuntimeError` 新增 3 个关节相关变体，
+> 三者**全部归入既有的码 `8`（参数被拒）**，不新开码 —— 与上面声明的两类划分
+> 一致，且**当前 C ABI 虽已有 `gvpe_ffi_add_joint` / `remove_joint` /
+> `joint_count` 三个入口，但这些分支只能由 Rust 侧调用触发**，开新码会登记
+> 一批 C 端实际走不到的语义重叠分支。上表原文保留，下表为追加：
+>
+> | `RuntimeError` 变体（v0.14 新增） | → `FfiError` | C 端错误码 | 丢失的信息 |
+> |---|---|---|---|
+> | `InvalidJoint(&'static str)` | `InvalidArgument { field: "joint", value: NaN }` | 8（复用） | 变体内 `&'static str` 原因文本（与 `InvalidShape` 同一先例）。`value` 用 `NaN` 占位：规格错误没有单一标量可展示，`0.0` 会读成「取值为零」 |
+> | `JointBodyNotFound { index, generation }` | `InvalidArgument { field: "joint_body", .. }` | 8（复用） | `generation`（代际是 Rust 侧防「静默错绑」机制，C 端无从构造该状态） |
+> | `JointNotFound { id, count }` | `InvalidArgument { field: "joint_id", .. }` | 8（复用） | `count` |
+>
+> 即变体数 **5 → 8**，码空间**不变**（仍为 `1..=10`），故
+> `tests/scene.rs` 的 `error_code_constants_match_ffi_error_codes`
+> （锁定「常量 ↔ `code()`」与码值 `1..=10`）**无需改动**。
 
 
 ### 2.13 `gvpe-compiler`（crate 标识 0x000D）

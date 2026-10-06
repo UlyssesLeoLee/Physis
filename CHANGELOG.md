@@ -21,6 +21,25 @@
 
 ### Added
 
+**关节(v0.14)**
+
+- `gvpe_runtime::World` 新增 `add_joint` / `remove_joint` / `joint_count` /
+  `joint` / `joints`。`JointSpec` 的三种变体(球窝 / 距离 / 固定)正式接入
+  帧循环:关节行**追加在接触行之后**(与 `build_frame_rows` 行序一致),
+  并作为 union-find 的边参与物理岛构建 → 刚性相连的两体必落进同一岛。
+  `gvpe-runtime` 的 `KNOWN_GAPS` #1 由「开放」改为「已关闭」(`9fd19d8`)。
+- **3 个 `extern "C"` 关节入口**(C ABI 表面 15 → 18):
+  `gvpe_ffi_add_joint` / `gvpe_ffi_remove_joint` / `gvpe_ffi_joint_count`,
+  以及新 POD `GvpeJointDesc`(44 字节 / 4 对齐 / 无 padding)与
+  `GVPE_JOINT_POINT`(0) / `GVPE_JOINT_DISTANCE`(1) / `GVPE_JOINT_FIXED`(2)
+  三个 `#define` 常量(`7b966cf`)。
+- `gvpe-runtime` 补 `pub use gvpe_constraint::{compare_joint_specs, JointSpec}`
+  再导出。**这同时修掉一个既有 API 缺口**:`JointSpec` 早就是
+  `World::add_joint` 的公开签名参数,在此之前下游 crate 根本没法命名该类型。
+  `gvpe-ffi` 得以**不**引入 `gvpe-constraint` 依赖(该 crate 刻意只依赖
+  `gvpe-runtime`,以免把 `gvpe-solver` 拉进公开类型图)。
+- `StepStats` 新增 `joint_rows` / `joints_skipped` 两个诊断计数。
+
 **C ABI 表面(`gvpe-ffi`)**
 
 - 5 个 `extern "C"` 生命周期入口:`gvpe_ffi_runtime_create` /
@@ -198,6 +217,33 @@
   `gvpe-mock` 逐 crate 收敛到 0(`9003b13`、`e122ea4`、`d8a6edc`、`d0aceb6`、
   `abe7409`)。
 
+- **岛统计在删体后失真(v0.14)**。`World::build_islands` 把
+  `body.slot_index` 当稠密索引用,但两者**不同域**:前者来自只增不减的分配
+  游标(`BodySlab::slot_high_water`),删体后会**大于**稠密体数;而 `Islands`
+  的 `body_count` 参数是稠密数,`normalize_edges` 会把 `端点 >= body_count`
+  的边**静默丢弃**。探针实测:加 3 球 → 删中间那个 → step,两个重叠的球报
+  `islands=2, largest=1`(窄相明明产出了 1 个接触流形)。修法:新增
+  `dense_of_slot: Vec<u32>` 映射,所有边端点一律转成稠密索引(`9fd19d8`)。
+- **`gvpe.h` 里的嵌套块注释(v0.14)**。`body_set_inertia` 的 Rust doc 写了
+  `const float* inertia /* 3 个 f32 */`;cbindgen 把 doc comment **原样**抄进
+  头文件,而 **C 注释不嵌套** —— 内层 `*/` 提前终止了外层 `/** */`,把 `);`、
+  反引号、中文说明全当成 C 代码吐进 `gvpe.h`,`cl /c` 直接报语法错误。
+  **即本仓的 C ABI 表面自 v0.13 引入该行起就从未被成功编译过**
+  (`examples/demo.c` 对 `gvpe_ffi_body_set_inertia` 的既有调用也因此编不过)。
+  修法:该行改用 `//` 行注释;并新增守护测试
+  `header_has_no_nested_block_comments`(逐字节扫描头文件,断言不存在
+  「`/*` 出现在已打开的注释内部」与孤立的 `*/`)。该测试的有效性已实证 ——
+  对修复前的头文件跑同一套扫描逻辑会在第 586 行判出并失败(`7b966cf`)。
+- **`RuntimeInner` 的两处关节索引陷阱(v0.14)**。① 关节必须活过 `World`
+  重建:`ensure_world` 在 body 集合变化时**从零重建** `gvpe_runtime::World`,
+  而 `World` 的关节活在自己的存储里 —— `add_body` / `remove_body` /
+  `body_set_inertia` 任一被调用,全部关节就会**静默消失**且 C 端拿不到任何
+  报错。故关节表放在 `RuntimeInner` 作唯一真值,重建后逐个重施。
+  ② `remove_body` 是**保序压缩**(更高索引整体前移),关节里的 `body_a` /
+  `body_b` 若不跟着重映射,原本连 body 0 与 body 2 的关节会在删掉 body 1
+  之后**静默地**改成连 body 0 与 body 1 —— 不报错、不掉帧,只在画面上表现为
+  「绳子接到了旁边那个物体上」(`7b966cf`)。
+
 ### Changed
 
 - MSRV 门禁改为只依赖 `cargo +1.75.0` 显式指定 toolchain,不再用
@@ -254,6 +300,13 @@
   护栏只保证**不发散**,不保证**不穿透**。
 - **关节(joint)未接入帧循环**。`gvpe_constraint::JointSpec` /
   `build_joint_rows_into` 已就绪,但 `gvpe-runtime` 恒传空切片。
+  —— **状态更新(2026-10-06):上一条原文保留,此项已关闭。** `World::add_joint`
+  等 5 个方法已落地,关节行进入约束行并作为 union-find 边参与岛构建,
+  C ABI 侧亦有 `gvpe_ffi_add_joint` / `remove_joint` / `joint_count`
+  三个入口(`9fd19d8`、`7b966cf`)。**残留**:关节的 warm-start 未接
+  (`build_joint_rows_into` 本身无 warm 参数);`GvpeWorldStepStats` 未加
+  独立关节字段(关节行已计入既有的 `constraint_rows`,加字段属 ABI 变更,
+  留待单独的批次)。
 - **岛级并行未启用**。`gvpe-runtime` 已产出 `Islands::batches()`(按岛号
   升序、顺序稳定),但求解按行序串行 —— 串行是确定性的前提之一。
 - **MSRV 门禁不覆盖测试目标**。`cargo check` 不编译 `#[cfg(test)]` / `tests/`

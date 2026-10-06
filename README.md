@@ -19,7 +19,7 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 | Item | Status (2026-10-06) |
 |---|---|
 | Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
-| Tests | **700** unit + integration tests across all crates (**26** test binaries = 15 lib unit + 11 integration,另 15 个 doc-test target) |
+| Tests | **722** unit + integration tests across all crates (**27** test binaries = 15 lib unit + 12 integration,另 15 个 doc-test target) |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
 | Branches | `main` (releases) + `dev` (integration). Feature branches short-lived. |
@@ -54,9 +54,9 @@ cargo test  --workspace --no-default-features
 # 4. 跑你想看的某个 crate(测试数为 --all-features 实测值)
 cargo test -p gvpe-math       # 62 tests
 cargo test -p gvpe-solver     # 34 tests
-cargo test -p gvpe-runtime    # 43 tests,帧循环 + 解析窄相 + 守恒律
+cargo test -p gvpe-runtime    # 51 tests,帧循环 + 解析窄相 + 守恒律 + 关节
 cargo test -p gvpe-constraint # 71 tests,流形/关节 → 约束行 + warm-start
-cargo test -p gvpe-ffi        # 142 tests,C ABI + 布局快照 + 场景构建 + 帧循环
+cargo test -p gvpe-ffi        # 156 tests,C ABI + 布局快照 + 场景构建 + 帧循环 + 关节
 cargo test -p gvpe-collision  # 84 tests,BVH / SAT / 多点接触
 cargo test -p gvpe-island     # 36 tests,union-find + 顺序不变性
 cargo test -p gvpe-mock --features gvpe-ffi/mock   # FFI 错误码矩阵
@@ -173,10 +173,16 @@ v0.13 没有改 `step` 的语义 —— 它的解析解契约已被 `gvpe-it` �
 `iterations` 不设"自动"值,因为接触刚度是场景相关的(堆叠层数、接触数量、
 求解顺序都影响所需迭代数),由引擎侧按自己的资产调更可控。
 
-**当前 C 端做不到的事**(逐条有依据):
+**C 端做不到的事**(逐条有依据):
 
-- ❌ **关节 / 铰链** —— `gvpe-runtime` 的 `KNOWN_GAPS` #1:Joint 路径的
-  `ConstraintRow` 翻译层在 `gvpe-constraint` 里已就绪,但帧循环尚未消费它。
+- ✅ **关节 / 铰链 —— v0.14 起已支持**。`gvpe_ffi_add_joint` /
+  `gvpe_ffi_remove_joint` / `gvpe_ffi_joint_count` 三个入口 + `GvpeJointDesc`
+  POD;支持球窝(`GVPE_JOINT_POINT`)/ 距离(`GVPE_JOINT_DISTANCE`)/
+  固定(`GVPE_JOINT_FIXED`)三种。锚点是 **body 局部系**坐标,随物体自转。
+  关节 id 单调递增、**绝不复用**,可长期挂在游戏对象上。
+  关节行**追加在接触行之后**,并作为 union-find 的边参与物理岛构建 →
+  刚性相连的两体必落进同一岛。**残留**:关节的 warm-start 未接;
+  `GvpeWorldStepStats` 没有独立的关节行数字段(关节行已计入 `constraint_rows`)。
 - ❌ **`cdylib`** —— `gvpe-ffi` 的 `crate-type` 是
   `["staticlib", "rlib"]`,**不含** `cdylib`,所以没有可直接 `dlopen` / Unity
   `DllImport` 的动态库,只有可链接的静态库。
@@ -185,7 +191,8 @@ v0.13 没有改 `step` 的语义 —— 它的解析解契约已被 `gvpe-it` �
   把它映射成零体积球:参与积分不参与碰撞。)
 
 > 一句话:**Rust 侧的核心物理是真实现、可直接调用;C 侧自 v0.13 起同样能跑
-> 完整帧循环(碰撞响应 / 摩擦 / 堆叠 / 入睡),且解析解对拍入口 `step` 保持不变。**
+> 完整帧循环(碰撞响应 / 摩擦 / 堆叠 / 入睡),自 v0.14 起还能挂关节,
+> 且解析解对拍入口 `step` 保持不变。**
 
 
 ---
@@ -217,7 +224,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ## Crates (15 active workspace members)
 
-测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-05,合计 700),
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-06,合计 722),
 非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
@@ -232,8 +239,8 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 | `gvpe-solver` | **v0.3** 主体 + **v0.12 修 3 缺陷** | Sequential Impulse + warm-start + sleep | `Solver::solve` / `BodySlab` / `Solver::set_dt` | 34 |
 | `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
 | `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
-| `gvpe-runtime` | **v0.12 新增** | 帧循环:宽相→窄相→约束行→求解→写回 | `World::step` / `BodyDesc` / `ShapeSpec` / `StepStats` | 43 |
-| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** | C ABI 表面 | **15** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交) | 142 |
+| `gvpe-runtime` | **v0.12 新增** + **v0.14 接入关节** | 帧循环:宽相→窄相→约束行(含关节)→求解→写回 | `World::step` / `World::add_joint` / `BodyDesc` / `ShapeSpec` / `StepStats` | 51 |
+| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** + **v0.14 关节入口** | C ABI 表面 | **18** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交) | 156 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
 | `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
 | `gvpe-it` | **v0.8** 工具 crate + **v0.10 第 2 阶段** | 跨 crate 集成测试 | `run_it_tests.ps1` | 55 |
@@ -242,8 +249,9 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 > (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
 > 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace **700 tests**(`cargo test --workspace --all-features`
-与 `--no-default-features` 两种 feature 组合均为 700 passed)。
+**测试统计**: workspace **722 tests**(`cargo test --workspace --all-features`
+与 `--no-default-features` 两种 feature 组合均为 722 passed)。逐 crate 实测见上表
+最后一列,合计与 workspace 总数逐位一致。
 
 
 ---
@@ -326,6 +334,7 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 | **M4.5** | v0.11 FFI 场景构建 + C 头文件 + `gvpe-constraint` + MSRV/发布流程 | ✅ 落地(v0.11 批,636 tests) |
 | **M4.6** | v0.12 `gvpe-runtime` 帧循环(碰撞响应闭环)+ 3 个求解器缺陷修复 | ✅ 落地(679 tests) |
 | **M4.7** | v0.13 C ABI 接帧循环(`gvpe_ffi_step_world`)+ 修默认惯量失稳缺陷 | ✅ 落地(700 tests) |
+| **M4.8** | v0.14 关节接入帧循环(关闭 `KNOWN_GAPS` #1)+ 关节 C ABI 入口 + 修岛统计失真 / 头文件嵌套注释两处真缺陷 | ✅ 落地(722 tests) |
 | **M5** | Graph / Vector / Compiler / 3DGS / AI | ⏸ 接口预留,Post-MVP |
 
 **尚未达到商业产品标准的已知项**(逐条均有依据,见 `docs/v0.10_development_plan.md`):
@@ -336,8 +345,7 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
   `proptest 1.11.0` 的测试目标),详见 `BUILD_VERIFICATION.md` §2.11.4;
 - 无 CCD,大 `dt` 下可穿透(护栏只保证不发散,不保证不穿透);
 - `ConvexHull` 参与的接触仍走 GJK + EPA,该路径**实测法向不可靠**;
-- 关节(joint)未接入帧循环(`gvpe-constraint` 的翻译层已就绪,帧循环未消费);
-  岛级并行未启用;
+- 岛级并行未启用(求解器吃的是单个大 `Island`,岛划分目前只用于统计);
 - 惯量仅对角(`inv_inertia_diag`),无完整惯量张量;
 - 无 `cdylib` 产物(只有 `staticlib` / `rlib`),Unity / Unreal 侧需自行封装;
 - 从未发布过任何版本(仓库无 tag)。
