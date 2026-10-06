@@ -859,6 +859,7 @@ fn flush_scope_leaves_static_and_sleeping_member_velocity_bit_untouched() {
     let mut bodies = BodySlab::new();
     let (h_ground, _) = bodies.insert_static().unwrap();
     let (h_sleeper, _) = bodies.insert_dynamic(2.0, [2.0; 3]).unwrap();
+    let (h_active, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
 
     {
         // 静态体：给一个 `-0.0` 初速。若 `flush_scratch` 误把它当普通成员施加
@@ -875,8 +876,10 @@ fn flush_scope_leaves_static_and_sleeping_member_velocity_bit_untouched() {
         sleeper.sleep = SleepState::Sleeping;
     }
 
-    // 行集认这两个 body：冲量真的会落进它们的 scratch 槽位
-    // （静态体 `inv_mass = 0.0` 不代表 `solve_row` 不写它的槽位）。
+    // 行集认这三个 body。第 1 组（`GROUND ↔ h_sleeper`）**两端都不活跃**；
+    // 第 2 组（`GROUND ↔ h_active`）有一端活跃。
+    //
+    // （静态体 `inv_mass = 0.0` 不代表 `solve_row` 不写它的槽位。）
     let mut island = Island::new();
     let normal = Vec3::new(0.0, 1.0, 0.0);
     let r = Vec3::new(0.0, -0.30, 0.0);
@@ -891,13 +894,43 @@ fn flush_scope_leaves_static_and_sleeping_member_velocity_bit_untouched() {
     for friction_row in build_friction_rows(h_ground, h_sleeper, normal, r, r) {
         island.push(friction_row);
     }
+    island.push(ConstraintRow::contact_normal(
+        h_ground,
+        h_active,
+        normal,
+        r,
+        r,
+        -BIAS_BETA * 0.5 / SUBSTEP_DT,
+    ));
+    for friction_row in build_friction_rows(h_ground, h_active, normal, r, r) {
+        island.push(friction_row);
+    }
 
     solver.solve(&mut island, &mut bodies).unwrap();
 
-    // 前提：行真的被解了（冲量确实进了 scratch），否则「没被施加」无从谈起。
+    // 前提（惰性行短路，2026-10-06）：原先这里断言 `rows[0].lambda > 0`，用来
+    // 证明「行真的被解了、冲量真的进了 scratch」。短路之后 `GROUND ↔ h_sleeper`
+    // 这一行**两端都不活跃**（静态 + Sleeping）⇒ 它合法地**不被求解** ⇒
+    // `lambda` 恒为 0，那条前提失效。本测试的**主体**（静态体 / 睡眠体的速度
+    // 一个 bit 都不动）一条都没有动。
+    //
+    // 防「空跑」改用**两条更强**的判据：
+    //
+    // 1. 这一行确实被判成惰性（`lambda` 逐位为 0）—— 机制被钉住；
+    // 2. 同一行集里「一端活跃」的那一组**确实**被解（`lambda > 0`）—— 证明
+    //    求解器真的在跑、且短路是**有选择**的，不会把正常行一起吞掉。
+    assert_eq!(
+        island.rows[0].lambda.to_bits(),
+        0.0f32.to_bits(),
+        "前提失效：GROUND ↔ h_sleeper 两端都不活跃（静态 + Sleeping），\
+         该行必须被惰性短路、不求解，lambda 应逐位恒为 0（实测 {}）",
+        island.rows[0].lambda
+    );
     assert!(
-        island.rows[0].lambda > 0.0,
-        "前提失效：穿透接触必须产生非零法向冲量"
+        island.rows[3].lambda > 0.0,
+        "前提失效：同一行集里「一端活跃」的 GROUND ↔ h_active 必须仍然被求解，\
+         lambda 实测 {} —— 若它也变成 0，惰性短路判据过宽，把正常行一起吞掉了",
+        island.rows[3].lambda
     );
     assert_eq!(
         bodies.get(h_sleeper).unwrap().sleep,
