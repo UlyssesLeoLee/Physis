@@ -10,6 +10,6 @@ publish = false
 description = "Physis Rust 侧可运行示例（非发布包）"
 
 [dependencies]
-gvpe-math = { path = "../../crates/gvpe-math" }
-gvpe-collision = { path = "../../crates/gvpe-collision" }
-gvpe-dynamics = { path = "../../crates/gvpe-dynamics" }
+gvpe-math = { path = "../../crates/gvpe-math", version = "0.1.0" }
+gvpe-collision = { path = "../../crates/gvpe-collision", version = "0.1.0" }
+gvpe-dynamics = { path = "../../crates/gvpe-dynamics", version = "0.1.0" }

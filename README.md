@@ -339,8 +339,14 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
 
 **尚未达到商业产品标准的已知项**(逐条均有依据,见 `docs/v0.10_development_plan.md`):
 
-- 跨平台 5 个 target / `cargo deny check` 两项门禁**从未实测**(本机无交叉 target、
-  未装 cargo-deny),须以 CI 结果为准;MSRV 门禁已于 2026-10-06 在 1.98.1 上本地
+- ~~跨平台 5 个 target / `cargo deny check` 两项门禁从未实测~~ —— **状态更新(2026-10-06):
+  两项均已首次本地实跑**。`cargo deny check`(0.20.2)exit 0,四项
+  `advisories / bans / licenses / sources` 全 ok;跨平台 5 个 target 的
+  `cargo check --workspace --all-features --all-targets` 全部 exit 0、零告警。
+  **边界**:跨平台本地只到 `check`(不链接),覆盖面**小于** CI 在原生 OS 上的
+  `cargo build` + `cargo test`,首次 CI 结果仍待回填。详见
+  `BUILD_VERIFICATION.md` §2.8.3 / §2.12;
+- MSRV 门禁已于 2026-10-06 在 1.98.1 上本地
   实测通过(`cargo check --workspace --all-features --all-targets` exit 0,含
   `proptest 1.11.0` 的测试目标),详见 `BUILD_VERIFICATION.md` §2.11.4;
 - 无 CCD,大 `dt` 下可穿透(护栏只保证不发散,不保证不穿透);

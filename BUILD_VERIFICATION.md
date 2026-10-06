@@ -14,6 +14,7 @@
 > | v0.6 | 2026-10-05 | 架构师（Mavis 接手 agent per DEC-008） | 同步 **15 crate / 700 tests** 实测状态（v0.13 C ABI 接帧循环后）;§2.3 两种 feature 组合计数 679 → 700;§2.4 `gvpe-ffi` 一行 121 → 142 并补「帧循环」用途说明;§2.13 新增「共享机器上 cargo 全局 package cache 锁竞争」的实测记录 |
 > | v0.7 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **MSRV 1.75 → 1.98.1 迁移**:§1 / §2.1 / §2.2 / §3 的工具链现状陈述与 MSRV 步骤改为 1.98.1;§2.11 新增小节记录迁移原因（1.75 从未实测 → 声明不可验证）与 `--all-targets` 覆盖范围扩大;§2.11.3 加失效指针并保留原结论原文;§6.3 新增「MSRV 上调对下游集成方的破坏性」记录。§2.11.1 的 1.75 静态论证与其证据、§2.8.1 依赖图快照均**原文保留** |
 > | v0.8 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **v0.14 关节**:§2.3 / §2.4 同步 **15 crate / 722 tests** 实测状态（`gvpe-runtime` 43 → 51、`gvpe-ffi` 142 → 156）;**新增 §2.13「C demo 首次真实编译 + 链接 + 运行」**（此前从未成功编译过，病因是该节记录的 `gvpe.h` 嵌套块注释）;新增 §2.14 记录 v0.6 修订行引用的「§2.13」在本文档中并不存在的编号漂移（该漂移本身未修，仅记录） |
+> | v0.9 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **两项从未实测的门禁首次实跑**:新增 **§2.8.3 `cargo deny check` 首次实测**（首次执行 exit=2、`bans` FAILED，根因 `[bans] wildcards = "deny"` 与 9 处缺 `version` 的 path 依赖相撞;补齐后 exit 0 四项全 ok，并记录 §2.8.1 两处静态推断与实测的出入）;**§2.12 由「5 个 target 全部只做过静态论证」改写为实测表**（5 个 target `cargo check` 全 exit 0 零告警，同时记录「只 check 不 link、覆盖面小于 CI」的边界与「本机两份 1.98.1 toolchain 须经 shim」的坑）;§2.3 补 `LNK1104` 的 2026-10-06 复现实证（exit=101 → 加 `--jobs 2` → 722 passed）。§2.8.1 的依赖图快照与其静态论证**原文保留** |
 
 ## 1. 前置条件
 
@@ -64,6 +65,13 @@ cargo test --workspace --no-default-features # 722 passed
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
 > `LNK1104: 无法打开文件 ....exe`(退出码 1104)。这不是磁盘满、也不是代码
 > 问题 —— 表现为同一命令重跑一次就过,加 `--jobs 2` 可稳定规避。
+>
+> 2026-10-06 复现实证(补充上文,上文结论经实测成立):改动 3 个源文件后触发全量
+> 重链接,`cargo test --workspace --no-default-features` **exit=101**,5 处
+> `LNK1104` 全部指向 `D:\DevCache\physis-dev\debug\deps\*.exe`;
+> 同一条命令加 `--jobs 2` 后 **exit=0 / 722 passed / 0 处 LNK1104**。
+> 注意 101 是**链接失败**,此时日志里一条 `test result:` 都没有 —— 若只看
+> 「测试数=0」会误判成「没有测试」,实际是「一个测试二进制都没链接出来」。
 
 > **`cargo` 停在 `Blocking waiting for file lock on package cache`**(2026-10-05
 > 实测,新):本机被多个 agent session 共用,各跑各的仓库(`ada-billing` /
@@ -157,6 +165,11 @@ cargo deny check
 
 #### 2.8.1 本地跑这道门禁要注意什么
 
+> **证据等级已于 2026-10-06 升级：门禁已首次本地实跑，结论见新增的 §2.8.3。**
+> 下文「按 cargo-deny 文档推断的预期结果」是当时的静态论证，**原文保留**。
+> §2.8.3 记录了首次执行**失败**（`bans` FAILED）与修复过程 —— 静态推断
+> 在 `bans` 一项上是错的，以 §2.8.3 为准。
+
 > ⚠️ **本节结论的证据等级**:`deny.toml` 的配置项语义来自 cargo-deny 官方文档
 > (https://embarkstudios.github.io/cargo-deny/);「本仓依赖图的实际形态」来自本地
 > `cargo metadata --all-features` 的实测输出(68 个 crate)。但 **`cargo deny check`
@@ -206,6 +219,64 @@ cargo deny check
 建议(**尚未实施,属独立决策**):提交 `Cargo.lock`。纯库 workspace 通常不提交,
 但本仓有两道依赖强相关的门禁(MSRV + cargo-deny),可复现性收益大于惯例成本。
 若决定不提交,则应接受这两道门禁"随时可能因上游变红",并在 issue 中登记。
+
+#### 2.8.3 `cargo deny check` 首次实测(2026-10-06)
+
+**首次执行即失败(exit=2),修复后通过(exit=0)。** 工具版本 `cargo-deny 0.20.2`
+(`cargo deny --version` 实测)。
+
+**首次执行的四项判定:**
+
+```
+advisories ok
+bans        FAILED      <-- 唯一失败项
+licenses    ok
+sources     ok
+```
+
+**病因。** `deny.toml:39` 设了 `wildcards = "deny"`。cargo-deny 判定"通配依赖"
+的依据是依赖声明里**有没有 `version` 字段** —— 只有 `path` 而没有 `version` 的
+依赖会被归入 `PathOnly` 一类，而 `wildcards = "deny"` 直接拒绝这一类。
+
+本仓的 path 依赖**自身不一致**：`crates/gvpe-it/Cargo.toml` 写对了（样板），
+而 `gvpe-runtime` / `gvpe-ffi` / `gvpe-constraint` 漏了，共 **9 处**。
+
+**修复。** 给 9 处补 `version = "0.1.0"`（样板取自 `crates/gvpe-it/Cargo.toml`）：
+
+| 文件 | 处数 | 依赖 |
+|---|---|---|
+| `crates/gvpe-runtime/Cargo.toml` | 3 | `gvpe-collision` / `gvpe-constraint` / `gvpe-island` |
+| `crates/gvpe-ffi/Cargo.toml` | 2 | `gvpe-collision` / `gvpe-runtime` |
+| `crates/gvpe-constraint/Cargo.toml` | 1 | `gvpe-collision` |
+| `examples/rust/Cargo.toml` | 3 | `gvpe-math` / `gvpe-collision` / `gvpe-dynamics` |
+
+**重跑结果(exit=0,四项全 ok):**
+
+```
+advisories ok, bans ok, licenses ok, sources ok
+```
+
+**剩余告警(非致命,exit 仍为 0):**
+
+| 类别 | 条数 | 内容 | 处置 |
+|---|---|---|---|
+| `license-not-encountered` | 7 | `0BSD`(`deny.toml:28`)/ `BSD-3-Clause`(`:22`)/ `BSL-1.0`(`:30`)/ `CC0-1.0`(`:27`)/ `ISC`(`:23`)/ `MPL-2.0`(`:29`)/ `Unicode-DFS-2016`(`:24`) 在当前依赖图中未被任何 crate 使用 | **尚未拍板**。两个方向:设 `unused-allowed-license = "allow"` 静音,或删掉实际用不到的 allow 条目 |
+| `duplicate` | 1 | `syn` 有 2 个版本(2.0.119 走 `thiserror`;3.0.6 走 `bytemuck`) | 配置预期内(`multiple-versions = "warn"`) |
+
+**§2.8.1 的静态推断与实测的两处出入(以本节为准):**
+
+1. §2.8.1 推断 `bans`「通过 + 6 条多版本告警」—— **错**。首次执行 `bans`
+   直接 FAILED，根因是 `wildcards = "deny"` 与 9 处缺 `version` 的 path 依赖相撞。
+2. §2.8.1 推断多版本 crate 有 6 组；`Cargo.lock` 实测**仍是 6 组**
+   （`getrandom` 0.2.17/0.3.4/0.4.3、`rand` 0.8.8/0.9.5、`rand_chacha` 0.3.1/0.9.0、
+   `rand_core` 0.6.4/0.9.5、`r-efi` 5.3.0/6.0.0、`syn` 2.0.119/3.0.6），
+   但 cargo-deny **只报出 `syn` 一条 `duplicate`**。其余 5 组为何未被报出，
+   **本节未查清**（`deny.toml` 的 `skip` / `skip-tree` 均为空数组，已排除配置原因）。
+   这是一个已知的未解释现象，不影响门禁结论（`multiple-versions = "warn"`）。
+
+> ⚠️ **覆盖边界。** `advisories` 能否通过取决于 RustSec advisory-db 的**当前内容**，
+> 而本仓不提交 `Cargo.lock`（见 §2.8.2），依赖每次重新解析。所以上表是
+> **2026-10-06 当天的快照，不是可复现的不变量**。这是 §2.8.2 那条建议的实际代价。
 
 
 ### 2.9 cargo tree (AC-02 验证)
@@ -383,11 +454,46 @@ CI 位置:job `cross-platform`,5 个 target。核查结论按证据等级分列:
 `crates/gvpe-math/src/quat.rs` 用的是 `#[repr(C, align(16))]`,是**编译期硬保证**,
 不依赖目标平台的 `f32x4` 自然对齐 —— 因此该断言在 5 个 target 上都成立。
 
-**仍未验证**:本机**没有安装任何交叉编译 target** —— 实测
-`C:\Users\leo19\.rustup\toolchains\1.98.1-x86_64-pc-windows-msvc\lib\rustlib\`
-下只有 `x86_64-pc-windows-msvc` 一个目录带 std(`etc` / `src` 不带),
-其余 4 个 target 的 std 都不存在,因此**一个交叉 target 都没法在本地 check**。
-上述 5 个 target **全部只做过静态论证,一个都没实跑过**。首次 CI 运行结果请回填本节。
+**跨平台编译已本地实测(2026-10-06)**。此前本节记录「本机没有安装任何交叉编译
+target,5 个 target 全部只做过静态论证」—— 该状态已改变,实测结果如下。
+原始断言**已被下述实测取代**。
+
+命令(`cargo check`,不链接):
+
+```bash
+cargo check --workspace --all-features --all-targets --target <target>
+```
+
+| Target | exit | errors | warnings | 耗时 |
+|---|---|---|---|---|
+| `x86_64-pc-windows-msvc` | 0 | 0 | 0 | 5s |
+| `x86_64-unknown-linux-gnu` | 0 | 0 | 0 | 18s |
+| `aarch64-unknown-linux-gnu` | 0 | 0 | 0 | 10s |
+| `x86_64-apple-darwin` | 0 | 0 | 0 | 9s |
+| `aarch64-apple-darwin` | 0 | 0 | 0 | 12s |
+
+环境:`rustc 1.98.1 (48a229cea 2026-09-01)`,HEAD `0959501`,
+`RUSTUP_HOME=E:\DevCache\rustup`。
+
+> ⚠️ **本节结论的覆盖面严格小于 CI —— 这不是可以本地消除的差距。**
+> 本机只有 Windows 且**没有交叉链接器**,所以只跑到 `cargo check`(类型检查,
+> **不产出可执行文件**)。CI 是在各 target 的**原生 OS** 上跑
+> `cargo build` + `cargo test --target`,**都要链接**,还要执行测试二进制。
+> 因此本地这 5 个 exit=0 **不能**推出「CI 的 cross-platform job 会绿」。
+> 首次 CI 运行结果仍需回填本节。
+>
+> 具体地,`cargo check` 覆盖不到的包括:链接期符号解析、`staticlib` 在各
+> libc / 平台 SDK 下的实际产出、以及测试二进制在该平台上的运行结果。
+
+> ⚠️ **踩过的坑:本机有两份 1.98.1 toolchain。**
+> `C:\Users\leo19\.rustup\toolchains\1.98.1-x86_64-pc-windows-msvc`(此前所有
+> 构建走的旁路)与 `E:\DevCache\rustup\toolchains\1.98.1-x86_64-pc-windows-msvc`
+> (`RUSTUP_HOME` 指向的那份,带全部 5 个交叉 target 的 std)内容不同。
+> 第一次把 5 个 target 的 std 装进 E: 那份之后,构建**仍然**走 C: 那份的直连
+> 旁路,结果是 4 个非 host target 各报 15–16 个 `E0463: can't find crate for std/core`。
+> **必须经 rustup shim(`E:\DevCache\cargo\bin` 在 PATH 首位)调用**,让
+> `rust-toolchain.toml` 生效并选中 E: 那份;绕过 shim 直连 `bin\rustc.exe`
+> 会静默用错 toolchain。
 
 ### 2.13 C demo 首次真实编译 + 链接 + 运行(2026-10-06 新)
 

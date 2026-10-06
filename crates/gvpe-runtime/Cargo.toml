@@ -20,9 +20,9 @@ gvpe-core = { workspace = true }
 gvpe-math = { workspace = true }
 # 注: gvpe-collision / gvpe-constraint / gvpe-island 未列入根
 # `[workspace.dependencies]`，这里用 path 直连（与 workspace member 同源）。
-gvpe-collision = { path = "../gvpe-collision" }
-gvpe-constraint = { path = "../gvpe-constraint" }
-gvpe-island = { path = "../gvpe-island" }
+gvpe-collision = { path = "../gvpe-collision", version = "0.1.0" }
+gvpe-constraint = { path = "../gvpe-constraint", version = "0.1.0" }
+gvpe-island = { path = "../gvpe-island", version = "0.1.0" }
 gvpe-solver = { workspace = true }
 thiserror = { workspace = true }
 

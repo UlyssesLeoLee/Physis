@@ -24,7 +24,7 @@ gvpe-math = { workspace = true }
 gvpe-solver = { workspace = true }
 # 注: gvpe-collision 未进入 `[workspace.dependencies]`（gvpe-ffi 同样按 path 直引），
 # 本 crate 走同一条路径依赖，AC-02 禁止依赖 graph / vector / compiler / inference / 3dgs
-gvpe-collision = { path = "../gvpe-collision" }
+gvpe-collision = { path = "../gvpe-collision", version = "0.1.0" }
 
 [features]
 default = []

@@ -243,9 +243,31 @@
   `body_b` 若不跟着重映射,原本连 body 0 与 body 2 的关节会在删掉 body 1
   之后**静默地**改成连 body 0 与 body 1 —— 不报错、不掉帧,只在画面上表现为
   「绳子接到了旁边那个物体上」(`7b966cf`)。
+- **9 处 path 依赖缺 `version`,`cargo deny check` 恒为红(2026-10-06)**。
+  `deny.toml:39` 设了 `wildcards = "deny"`,而 cargo-deny 判定「通配依赖」的依据是
+  依赖声明里**有没有 `version` 字段** —— 只有 `path` 而没有 `version` 的依赖会被
+  归入 `PathOnly` 一类并被直接拒绝。本仓 17 条 path 依赖里有 **9 条缺 `version`**,
+  且**仓库自身不一致**:`crates/gvpe-it/Cargo.toml` 写对了(样板),而
+  `gvpe-runtime`(3 处)/ `gvpe-ffi`(2 处)/ `gvpe-constraint`(1 处)/
+  `examples/rust`(3 处)漏了。补齐 `version = "0.1.0"` 后
+  `cargo deny check`(0.20.2)**exit 0**,四项
+  `advisories / bans / licenses / sources` 全 ok。详见
+  `BUILD_VERIFICATION.md` §2.8.3。
 
 ### Changed
 
+- **`cargo deny check` 首次本地实跑(2026-10-06)**。此前从未执行过,首次执行
+  **失败**(exit=2),修复后 exit 0。残留 7 条 `license-not-encountered`
+  告警(`0BSD` / `BSD-3-Clause` / `BSL-1.0` / `CC0-1.0` / `ISC` / `MPL-2.0` /
+  `Unicode-DFS-2016` 在当前依赖图中未被使用)与 1 条 `syn` 多版本告警,
+  是否静音**尚未拍板**。
+- **跨平台 5 个 target 首次本地编译通过(2026-10-06)**。补装 3 个交叉 target 的
+  std 后,`cargo check --workspace --all-features --all-targets` 在
+  `x86_64-pc-windows-msvc` / `x86_64-unknown-linux-gnu` /
+  `aarch64-unknown-linux-gnu` / `x86_64-apple-darwin` / `aarch64-apple-darwin`
+  上**全部 exit 0、零告警**。**边界**:本机无交叉链接器,只到 `check`(不产出
+  可执行文件),覆盖面**小于** CI 在各原生 OS 上的 `cargo build` + `cargo test`,
+  首次 CI 结果仍待回填。详见 `BUILD_VERIFICATION.md` §2.12。
 - MSRV 门禁改为只依赖 `cargo +1.75.0` 显式指定 toolchain,不再用
   `rustup override set`(override 若在步骤中途失败会残留在 runner 上),
   并补上此前缺失的**默认 feature 组合**检查。
@@ -322,8 +344,21 @@
   每次重新解析依赖,结果随上游漂移(`BUILD_VERIFICATION.md` §2.8.2)。
 - **`cargo deny` 从未本地执行过**。`deny.toml` 的静态审查结论与预期告警见
   `BUILD_VERIFICATION.md` §2.8.1。
+  —— **状态更新(2026-10-06):上一条原文保留,此项已关闭。** `cargo-deny 0.20.2`
+  首次实跑**失败**(exit=2,`bans` FAILED),根因是 `[bans] wildcards = "deny"`
+  与 **9 处缺 `version` 字段的 path 依赖**(`gvpe-runtime` 3 处、`gvpe-ffi` 2 处、
+  `gvpe-constraint` 1 处、`examples/rust` 3 处 —— 仓库自身不一致,`gvpe-it` 写对了)
+  相撞;补齐后重跑 **exit 0,四项全 ok**。残留 7 条 `license-not-encountered`
+  告警,是否静音尚未拍板。详见 `BUILD_VERIFICATION.md` §2.8.3。
 - **跨平台 5 个 target 从未本地编译过**。本机只装了 host target 的 std,
   逐 target 核查见 `BUILD_VERIFICATION.md` §2.12。
+  —— **状态更新(2026-10-06):上一条原文保留,此项已关闭。** 补装 3 个交叉
+  target 的 std 后,5 个 target 的
+  `cargo check --workspace --all-features --all-targets` **全部 exit 0、零告警**。
+  **边界**:本机无交叉链接器,只到 `check`(不链接),覆盖面**小于** CI 在原生 OS
+  上的 `cargo build` + `cargo test`,首次 CI 结果仍待回填。另记录一个坑:本机
+  存在**两份 1.98.1 toolchain**,必须经 rustup shim 调用才能选中带交叉 std 的
+  那份,直连 `bin\rustc.exe` 会得到 4 个 target 各 15–16 个 `E0463`。
 - **版本号体系未收敛**。15 个 crate 的包版本恒为 `0.1.0`,而文档 / 路线图
   使用 v0.3–v0.12;两者并存且不互相映射(`BUILD_VERIFICATION.md` §6)。
 
