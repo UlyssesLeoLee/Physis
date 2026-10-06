@@ -46,6 +46,8 @@
 //! | 36 | `step_advanced_infinite_dt` | API | dt=Inf → 8 |
 //! | 37 | `step_advanced_negative_dt` | API | dt<0 → 8 |
 //! | 38 | `step_advanced_empty_runtime_ok` | API | 空 runtime + 合法 params → 0 |
+//! | 39 | `abi_snapshot_gvpe_world_step_stats_offsets_after_joint_fields` | ABI | v0.15 追加关节字段后的 11 字段逐字节偏移 |
+//! | 40 | `abi_snapshot_gvpe_world_step_stats_round_trips_44_bytes` | ABI | 44 字节 Pod 往返 + Zeroable |
 
 use std::ptr;
 
@@ -54,7 +56,7 @@ use gvpe_ffi::{
     gvpe_ffi_body_count, gvpe_ffi_body_get_transform, gvpe_ffi_body_set_transform,
     gvpe_ffi_collision_query, gvpe_ffi_runtime_create, gvpe_ffi_runtime_destroy, gvpe_ffi_step,
     gvpe_ffi_step_advanced, FfiError, GvpeCollisionResult, GvpeQuery, GvpeStepParams,
-    GvpeTransform, GVPE_STEP_FLAG_APPLY_GRAVITY,
+    GvpeTransform, GvpeWorldStepStats, GVPE_STEP_FLAG_APPLY_GRAVITY,
 };
 
 // ============================================================================
@@ -940,4 +942,171 @@ fn header_has_no_nested_block_comments() {
         open_at.is_empty(),
         "gvpe.h 末尾仍有未关闭的注释,起始行: {open_at:?}"
     );
+}
+
+// ============================================================================
+// v0.15 ABI 破坏批次：`GvpeWorldStepStats` 追加 `joint_rows` / `joints_skipped`
+// ============================================================================
+//
+// `9 × u32` = 36 B → `11 × u32` = 44 B。授权依据见 `src/lib.rs` 里
+// `GvpeWorldStepStats` 的结构体文档（`publish = false` + 仓库零 tag +
+// 无外部消费者），cbindgen 的产物见 `include/gvpe.h`。
+//
+// 下面两个测试的分工是刻意的：
+// - 布局测试锁**逐字段偏移**。只看总字节数是不够的：把两个字段重排成
+//   `(joints_skipped, joint_rows)` 而总数仍是 44,总大小断言照样绿。
+// - 往返测试锁**逐字节可回读**。C 端用自己的 buffer 填好再传回来时，
+//   Rust 侧读到的必须逐位相同。
+
+/// `GvpeWorldStepStats` 布局快照：11 个 `u32` = 44 字节，逐字段偏移全锁。
+#[test]
+fn abi_snapshot_gvpe_world_step_stats_offsets_after_joint_fields() {
+    use std::mem::{align_of, size_of};
+    assert_eq!(size_of::<GvpeWorldStepStats>(), 44, "11 × u32 = 44 字节");
+    assert_eq!(
+        align_of::<GvpeWorldStepStats>(),
+        4,
+        "全 u32 字段 → 4 字节对齐,无 padding"
+    );
+
+    // 每个字段取一个可区分的魔数：偏移串位时逐槽比对能直接指出错的是哪一个,
+    // 而不是只报"字节不等"。
+    let s = GvpeWorldStepStats {
+        substeps: 0x0101_0101,
+        broad_phase_pairs: 0x0202_0202,
+        contact_manifolds: 0x0303_0303,
+        constraint_rows: 0x0404_0404,
+        island_count: 0x0505_0505,
+        largest_island: 0x0606_0606,
+        guard_rollbacks: 0x0707_0707,
+        speed_clamps: 0x0808_0808,
+        warm_start_hits: 0x0909_0909,
+        joint_rows: 0x0A0A_0A0A,
+        joints_skipped: 0x0B0B_0B0B,
+    };
+    let base = ptr::addr_of!(s).cast::<u8>();
+    // SAFETY: 各字段指针均由 `addr_of!` 指向 `s` 的字段，与 base 同属一次分配。
+    let off = |q: *const u8| unsafe { q.offset_from(base) } as usize;
+
+    // 前 9 个偏移必须与 v0.13 时代**逐字节相同** —— 追加字段不得挪动旧字段,
+    // 否则已按旧布局读过这 9 个值的 C 端会静默读到别的数。
+    assert_eq!(off(ptr::addr_of!(s.substeps).cast::<u8>()), 0, "substeps");
+    assert_eq!(
+        off(ptr::addr_of!(s.broad_phase_pairs).cast::<u8>()),
+        4,
+        "broad_phase_pairs"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.contact_manifolds).cast::<u8>()),
+        8,
+        "contact_manifolds"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.constraint_rows).cast::<u8>()),
+        12,
+        "constraint_rows"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.island_count).cast::<u8>()),
+        16,
+        "island_count"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.largest_island).cast::<u8>()),
+        20,
+        "largest_island"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.guard_rollbacks).cast::<u8>()),
+        24,
+        "guard_rollbacks"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.speed_clamps).cast::<u8>()),
+        28,
+        "speed_clamps"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.warm_start_hits).cast::<u8>()),
+        32,
+        "warm_start_hits"
+    );
+    // v0.15 追加的两个字段接在尾部。
+    assert_eq!(
+        off(ptr::addr_of!(s.joint_rows).cast::<u8>()),
+        36,
+        "joint_rows"
+    );
+    assert_eq!(
+        off(ptr::addr_of!(s.joints_skipped).cast::<u8>()),
+        40,
+        "joints_skipped"
+    );
+
+    // 偏移表全对还不够,还要确认**字节真的落在那个槽上**（11 个槽、无空洞）。
+    let bytes: &[u8] = bytemuck::bytes_of(&s);
+    assert_eq!(bytes.len(), 44, "整段字节应恰好 44");
+    for (i, word) in [
+        0x0101_0101_u32,
+        0x0202_0202,
+        0x0303_0303,
+        0x0404_0404,
+        0x0505_0505,
+        0x0606_0606,
+        0x0707_0707,
+        0x0808_0808,
+        0x0909_0909,
+        0x0A0A_0A0A,
+        0x0B0B_0B0B,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let start = i * 4;
+        assert_eq!(
+            &bytes[start..start + 4],
+            &word.to_ne_bytes(),
+            "第 {i} 个 4 字节槽（偏移 {start}）应装 {word:#010x}, got {bytes:?}",
+        );
+    }
+}
+
+/// `GvpeWorldStepStats` 必须能逐字节往返（44 字节,C 端自填 buffer 的前提）。
+#[test]
+fn abi_snapshot_gvpe_world_step_stats_round_trips_44_bytes() {
+    use bytemuck::{Pod, Zeroable};
+    fn assert_pod<T: Pod + Zeroable>() {}
+    assert_pod::<GvpeWorldStepStats>();
+
+    let s = GvpeWorldStepStats {
+        substeps: 4,
+        broad_phase_pairs: 17,
+        contact_manifolds: 6,
+        constraint_rows: 24,
+        island_count: 1,
+        largest_island: 2,
+        guard_rollbacks: 0,
+        speed_clamps: 0,
+        warm_start_hits: 0,
+        joint_rows: 24,
+        joints_skipped: 3,
+    };
+    // 逐字节往返:用 `from_bytes`（走 `Zeroable`）而非 `Pod::read_from` ——
+    // workspace 钉的是 bytemuck 1.14,该版本没有 `read_from`,与
+    // `tests/joint.rs` / `tests/step_world.rs` 的既有做法一致。
+    let bytes: &[u8] = bytemuck::bytes_of(&s);
+    assert_eq!(bytes.len(), 44, "往返的缓冲区必须是 44 字节");
+    let round: GvpeWorldStepStats = *bytemuck::from_bytes(bytes);
+    assert_eq!(round, s, "逐字节往返应保持原值（含两个新关节字段）");
+    assert_eq!(round.joint_rows, 24);
+    assert_eq!(round.joints_skipped, 3);
+
+    // `Zeroable` 契约:全零字节 = `default()`（C 端 `= {0}` 初始化的前提）。
+    let zeroed = GvpeWorldStepStats::zeroed();
+    assert_eq!(
+        zeroed,
+        GvpeWorldStepStats::default(),
+        "全零字节应等于 default()"
+    );
+    assert!(bytemuck::bytes_of(&zeroed).iter().all(|&b| b == 0));
 }

@@ -254,14 +254,18 @@ fn abi_snapshot_gvpe_world_step_params_layout() {
     assert_eq!(round, p, "逐字节往返应保持原值");
 }
 
-/// `GvpeWorldStepStats` 布局：`9 × u32` = 36 字节。
+/// `GvpeWorldStepStats` 布局：`11 × u32` = 44 字节。
+///
+/// v0.15 起追加了 `joint_rows` / `joints_skipped`（见 `lib.rs` 的 ABI 破坏批次
+/// 说明）；前 9 个字段的偏移逐字节不变，故本测试的既有断言全部保留，
+/// 只在尾部补两条新偏移。
 #[test]
 fn abi_snapshot_gvpe_world_step_stats_layout() {
     use std::mem::{align_of, size_of};
     assert_eq!(
         size_of::<GvpeWorldStepStats>(),
-        36,
-        "GvpeWorldStepStats = 9 × u32 = 36 字节"
+        44,
+        "GvpeWorldStepStats = 11 × u32 = 44 字节"
     );
     assert_eq!(
         align_of::<GvpeWorldStepStats>(),
@@ -279,6 +283,8 @@ fn abi_snapshot_gvpe_world_step_stats_layout() {
         guard_rollbacks: 7,
         speed_clamps: 8,
         warm_start_hits: 9,
+        joint_rows: 10,
+        joints_skipped: 11,
     };
     let base = ptr::addr_of!(s).cast::<u8>();
     // SAFETY: 各字段指针均由 `addr_of!` 指向 `s` 的字段，与 base 同属一次分配。
@@ -292,6 +298,8 @@ fn abi_snapshot_gvpe_world_step_stats_layout() {
     assert_eq!(off(ptr::addr_of!(s.guard_rollbacks).cast::<u8>()), 24);
     assert_eq!(off(ptr::addr_of!(s.speed_clamps).cast::<u8>()), 28);
     assert_eq!(off(ptr::addr_of!(s.warm_start_hits).cast::<u8>()), 32);
+    assert_eq!(off(ptr::addr_of!(s.joint_rows).cast::<u8>()), 36);
+    assert_eq!(off(ptr::addr_of!(s.joints_skipped).cast::<u8>()), 40);
 
     // `Zeroable` 契约：全零字节 = `default()`。
     assert_eq!(

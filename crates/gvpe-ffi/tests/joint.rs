@@ -14,6 +14,7 @@
 //! | C | **关节活过 World 重建** —— `set_inertia` / `add_body` / `remove_body` 都会置 `world_dirty` |
 //! | D | **`remove_body` 的关节索引重映射** —— 保序压缩后关节若不跟着改，会静默绑到别的 body 上 |
 //! | E | 端到端物理：距离关节钉住静止长度、点关节合岛、`remove_joint` 后约束消失 |
+//! | F | **v0.15 关节诊断字段** —— 纯关节场景的 `joint_rows` / `joints_skipped` 走 C ABI，并与 Rust 侧同场景的 `StepStats` 对拍 |
 //!
 //! ## 断言的来源
 //!
@@ -29,6 +30,8 @@
 use std::ptr;
 
 use bytemuck::Zeroable;
+use gvpe_math::Vec3;
+use gvpe_runtime::{BodyDesc, JointSpec, World, WorldConfig};
 
 use gvpe_ffi::{
     gvpe_ffi_add_body, gvpe_ffi_add_joint, gvpe_ffi_body_count, gvpe_ffi_body_get_transform,
@@ -609,6 +612,130 @@ fn fixed_joint_is_accepted_and_unites_islands() {
     assert_eq!(stats.largest_island, 2);
     // 固定关节 = 6 行 / 子步 × 4 子步 = 24。
     assert_eq!(stats.constraint_rows, 24, "固定关节 4 子步 × 6 行 = 24");
+
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+// ============================================================================
+// F. 关节诊断字段（v0.15：GvpeWorldStepStats 的 joint_rows / joints_skipped）
+// ============================================================================
+//
+// 这两个字段是 C 端**唯一**能看到关节行数的入口（`9fd19d8` 之前关节行只
+// 被折进 `constraint_rows`，C 端无法区分"这 24 行里有几行是关节产的"）。
+//
+// 断言的来源不是"看起来合理"，而是与 **Rust 侧同一场景**的
+// `gvpe_runtime::StepStats` 逐字段对拍：两侧用同样的 2 体 + 点关节 +
+// 4 子步跑一帧，FFI 侧读回的数必须与 `World::step` 直接返回的数相同。
+// 这样断言同时证明两件事 —— 字段**没有接错线**，且值本身是对的。
+
+/// 半径可配的球描述（与 [`sphere_desc`] 同形，只是半径不是写死的 `0.5`）。
+///
+/// 存在的理由：要与 Rust 侧场景**完全同参**（`gvpe-runtime` 的对拍基线用
+/// 半径 `0.2`），否则"同一个场景"这句话就不成立。
+const fn sphere_of_radius(x: f32, y: f32, radius: f32, mass: f32) -> GvpeBodyDesc {
+    GvpeBodyDesc {
+        shape_kind: GVPE_SHAPE_SPHERE,
+        shape_params: [radius, 0.0, 0.0, 0.0],
+        translation: [x, y, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        mass,
+        linear_damping: 0.0,
+    }
+}
+
+/// 纯关节场景（零接触）：C ABI 与 Rust 侧的关节行数必须一致。
+///
+/// 场景：`(0, 5, 0)` / `(0, 7, 0)` 两个半径 `0.2` 的球 + 一个点关节
+/// （锚点各在体心上下 `0.5`），`substeps = 4`、`iterations = 12`、`dt = 1/60`。
+/// 两体相距 2 m、无支撑面 → `contact_manifolds == 0`，故所有约束行都来自关节。
+#[test]
+fn joint_only_scene_reports_joint_rows_through_c_abi() {
+    // --- C ABI 侧 ---
+    let handle = gvpe_ffi_runtime_create();
+    let a = add(handle, &sphere_of_radius(0.0, 5.0, 0.2, 1.0));
+    let b = add(handle, &sphere_of_radius(0.0, 7.0, 0.2, 1.0));
+    assert_eq!(gvpe_ffi_add_joint(handle, ptr::from_ref(&point(a, b))), 0);
+    let ffi = step(handle);
+
+    // --- Rust 侧同一场景 ---
+    let mut w = World::new(WorldConfig {
+        substeps: CFG.substeps,
+        iterations: CFG.iterations,
+        ..WorldConfig::default()
+    });
+    let ra = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 5.0, 0.0), 0.2, 1.0))
+        .expect("Rust 侧加 body 应成功");
+    let rb = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 7.0, 0.0), 0.2, 1.0))
+        .expect("Rust 侧加 body 应成功");
+    w.add_joint(JointSpec::Point {
+        body_a: w.handle(ra).expect("handle 应有效"),
+        body_b: w.handle(rb).expect("handle 应有效"),
+        anchor_a: Vec3::new(0.0, 0.5, 0.0),
+        anchor_b: Vec3::new(0.0, -0.5, 0.0),
+        compliance: 0.0,
+    })
+    .expect("Rust 侧加关节应成功");
+    let rust = w.step(CFG.dt).expect("Rust 侧步进应成功");
+
+    // 逐字段对拍：C ABI 只是转发，多/少/错一个字段都会在这里露出来。
+    assert_eq!(
+        ffi.joint_rows, rust.joint_rows,
+        "joint_rows 必须与 Rust 侧 StepStats 一致"
+    );
+    assert_eq!(
+        ffi.joints_skipped, rust.joints_skipped,
+        "joints_skipped 必须与 Rust 侧 StepStats 一致"
+    );
+    assert_eq!(ffi.constraint_rows, rust.constraint_rows);
+
+    // 理论值（点关节 = 3 条点行 / 子步）：4 子步 × 3 = 12。
+    assert_eq!(rust.joint_rows, 12, "4 子步 × 3 点行 = 12 行");
+    assert_eq!(ffi.joint_rows, 12, "C ABI 侧同样应报 12 行关节");
+    assert_eq!(ffi.joints_skipped, 0, "非退化关节不应被丢弃");
+    assert_eq!(ffi.contact_manifolds, 0, "本场景刻意零接触");
+
+    // 零接触下 `constraint_rows` **全部**是关节行 —— 这是 `joint_rows ⊆
+    // constraint_rows`（两个数重叠、不可相加）的最直接证据：两者相等而不是
+    // 互斥。若哪天 FFI 把 `joint_rows` 误接成"接触行"，本断言会立刻失败。
+    assert_eq!(
+        ffi.constraint_rows, ffi.joint_rows,
+        "纯关节场景下 constraint_rows 应与 joint_rows 相等（重叠,非相加）"
+    );
+    assert_eq!(ffi.constraint_rows, 12);
+
+    gvpe_ffi_runtime_destroy(handle);
+}
+
+/// `joint_rows` 跟的是"关节展开成几行"，不是某个常数。
+///
+/// 固定关节 = 6 行 / 子步（3 点行 + 3 角行），点关节 = 3 行 / 子步。
+/// 同一帧、同样 4 子步，只换关节种类，数字就该从 12 变成 24。
+#[test]
+fn joint_rows_tracks_joint_kind_row_expansion() {
+    let handle = gvpe_ffi_runtime_create();
+    let a = add(handle, &sphere_of_radius(0.0, 5.0, 0.2, 1.0));
+    let b = add(handle, &sphere_of_radius(0.0, 7.0, 0.2, 1.0));
+    let fixed = GvpeJointDesc {
+        kind: GVPE_JOINT_FIXED,
+        body_a: a,
+        body_b: b,
+        anchor_a: [0.0, 0.5, 0.0],
+        anchor_b: [0.0, -0.5, 0.0],
+        rest_length: 0.0,
+        compliance: 0.0,
+    };
+    assert_eq!(gvpe_ffi_add_joint(handle, ptr::from_ref(&fixed)), 0);
+    let stats = step(handle);
+    assert_eq!(
+        stats.joint_rows, 24,
+        "固定关节 4 子步 × 6 行 = 24（点关节同参数下是 12）"
+    );
+    assert_eq!(stats.joints_skipped, 0);
+    assert_eq!(stats.contact_manifolds, 0);
+    // 仍是零接触 → 24 行全部是关节行。
+    assert_eq!(stats.constraint_rows, 24);
 
     gvpe_ffi_runtime_destroy(handle);
 }
