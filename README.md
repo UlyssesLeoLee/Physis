@@ -16,10 +16,10 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 
 ## At a glance
 
-| Item | Status (2026-10-03) |
+| Item | Status (2026-10-06) |
 |---|---|
-| Crates | **13 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `solver` / `scheduler` / `ffi` / `graph` / `mock` / `it` / `island`); 6 reserved (`gvpe-vector` / `compiler` / `inference` / `3dgs` / `constraint` / `runtime`) |
-| Tests | **509** unit + integration tests across all crates (35 test binaries) |
+| Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
+| Tests | **700** unit + integration tests across all crates (**26** test binaries = 15 lib unit + 11 integration,另 15 个 doc-test target) |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
 | Branches | `main` (releases) + `dev` (integration). Feature branches short-lived. |
