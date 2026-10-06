@@ -313,6 +313,12 @@
   告警(`0BSD` / `BSD-3-Clause` / `BSL-1.0` / `CC0-1.0` / `ISC` / `MPL-2.0` /
   `Unicode-DFS-2016` 在当前依赖图中未被使用)与 1 条 `syn` 多版本告警,
   是否静音**尚未拍板**。
+  —— **状态更新(2026-10-06):上一条原文保留,「尚未拍板」已定案。** `deny.toml`
+  设 `unused-allowed-license = "allow"` 静音,但**保留** allow 列表里的 7 条
+  不删 —— allow 列表是**声明的合规政策**,未用到的条目是对未来依赖的预留
+  (`MPL-2.0` 注释着「cbindgen - 评估中」,而 cbindgen 是构建期工具、不在运行时
+  依赖图里,必然命不中)。删条目会把一次政策变更变成紧急事故。实测报告
+  130 行 → 96 行,`license-not-encountered` 计 0,只剩预期内的 `syn` 那一条。
 - **跨平台 5 个 target 首次本地编译通过(2026-10-06)**。补装 3 个交叉 target 的
   std 后,`cargo check --workspace --all-features --all-targets` 在
   `x86_64-pc-windows-msvc` / `x86_64-unknown-linux-gnu` /
@@ -411,6 +417,8 @@
   `gvpe-constraint` 1 处、`examples/rust` 3 处 —— 仓库自身不一致,`gvpe-it` 写对了)
   相撞;补齐后重跑 **exit 0,四项全 ok**。残留 7 条 `license-not-encountered`
   告警,是否静音尚未拍板。详见 `BUILD_VERIFICATION.md` §2.8.3。
+  —— **状态更新(2026-10-06):「尚未拍板」同日定案**,`unused-allowed-license`
+  设为 `allow` 静音,allow 列表 7 条**保留不删**(理由见本节 `Changed` 段)。
 - **跨平台 5 个 target 从未本地编译过**。本机只装了 host target 的 std,
   逐 target 核查见 `BUILD_VERIFICATION.md` §2.12。
   —— **状态更新(2026-10-06):上一条原文保留,此项已关闭。** 补装 3 个交叉

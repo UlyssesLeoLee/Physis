@@ -182,11 +182,16 @@ jobs:
           cargo test --workspace --no-default-features
 
       - name: cargo deny check
-        # cargo-deny 未在本地实测(见 BUILD_VERIFICATION.md §2.8)。
-        # 预期:licenses / bans / sources 通过;`multiple-versions = "warn"` 与
-        # `unused-allowed-license` 默认 warn 只出告警(实测图里有 6 个 crate 存在
-        # 多版本、allow 列表有 7 个未被用到),不会让本步失败。
-        # 真正会让本步失败的是 advisories(yanked = "deny")或 bans 命中拒绝清单。
+        # 已于 2026-10-06 在本地实跑(cargo-deny 0.20.2,见 BUILD_VERIFICATION.md
+        # §2.8.3):首次执行 exit=2、`bans` FAILED,修掉 9 处缺 `version` 的 path
+        # 依赖后 exit 0、四项全 ok。
+        # 当前预期:licenses / bans / sources / advisories 全 ok。唯一残留告警是
+        # `syn` 的 duplicate —— 配置预期内(`multiple-versions = "warn"`,且
+        # syn v2 走 thiserror、v3 走 bytemuck,无法合并)。
+        # `unused-allowed-license` 已显式设为 "allow"(allow 列表是声明的合规
+        # 政策,未用到的条目是对未来依赖的预留,故不删条目,详见 deny.toml 注释)。
+        # 真正会让本步失败的是 advisories(yanked = "deny")、bans 命中拒绝清单、
+        # 或任何缺 `version` 的 path 依赖(会再次触发 bans FAILED)。
         # 本仓未提交 Cargo.lock(.gitignore 第 11 行),故解析结果随时间漂移 ——
         # 依赖侧引入高 MSRV / 被 yank 的版本时本步可能突然变红。
         run: |

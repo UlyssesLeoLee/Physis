@@ -132,8 +132,12 @@ cargo deny check
 ```
 
 - [ ] `cargo deny check` exit 0
-- [ ] 已知**告警**(不阻塞,见 `BUILD_VERIFICATION.md` §2.8.1):
-      6 条多版本 + 7 条 `unused-allowed-license`
+- [ ] 已知**告警**(不阻塞,2026-10-06 实测只剩 1 条):
+      `syn` 的 `duplicate`(配置预期内,`multiple-versions = "warn"`)。
+      此前记录的「6 条多版本 + 7 条 `unused-allowed-license`」已过时 ——
+      后者已由 `unused-allowed-license = "allow"` 静音(allow 列表是声明的
+      合规政策,不删条目),前者与实测不符,原因见
+      `BUILD_VERIFICATION.md` §2.8.3。
 - [ ] `cargo tree` 验证 `AC-02` 仍成立(仿真空间 crate 不依赖
       Graph / Vector / Compiler / Inference / 3DGS)—— 判定命令见
       `.github/workflows/ci.yml` 的 "cargo tree artifact" 步骤,

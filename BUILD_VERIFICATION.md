@@ -292,8 +292,20 @@ advisories ok, bans ok, licenses ok, sources ok
 
 | 类别 | 条数 | 内容 | 处置 |
 |---|---|---|---|
-| `license-not-encountered` | 7 | `0BSD`(`deny.toml:28`)/ `BSD-3-Clause`(`:22`)/ `BSL-1.0`(`:30`)/ `CC0-1.0`(`:27`)/ `ISC`(`:23`)/ `MPL-2.0`(`:29`)/ `Unicode-DFS-2016`(`:24`) 在当前依赖图中未被任何 crate 使用 | **尚未拍板**。两个方向:设 `unused-allowed-license = "allow"` 静音,或删掉实际用不到的 allow 条目 |
+| `license-not-encountered` | 7 | `0BSD`(`deny.toml:28`)/ `BSD-3-Clause`(`:22`)/ `BSL-1.0`(`:30`)/ `CC0-1.0`(`:27`)/ `ISC`(`:23`)/ `MPL-2.0`(`:29`)/ `Unicode-DFS-2016`(`:24`) 在当前依赖图中未被任何 crate 使用 | **已于同日定案(见下行)** |
 | `duplicate` | 1 | `syn` 有 2 个版本(2.0.119 走 `thiserror`;3.0.6 走 `bytemuck`) | 配置预期内(`multiple-versions = "warn"`) |
+
+**`license-not-encountered` 的处置(2026-10-06 定案)**:在 `deny.toml` 的
+`[licenses]` 段设 `unused-allowed-license = "allow"`,**保留** allow 列表里的
+7 条不动。理由:allow 列表是本仓**声明的合规政策**,未用到的条目是对未来依赖的
+**预留** —— `MPL-2.0` 就明确注释着「cbindgen - 评估中」(cbindgen 是构建期工具,
+不在运行时依赖图里,所以必然命不中)。删掉它们会把一次**政策变更**变成**紧急
+事故**:哪天新依赖需要 `MPL-2.0`,门禁直接红,逼着人在赶工期时临时放行。
+反过来,哪天想收紧政策,正确做法是**把这一行改回 `warn`** 再逐条审,而不是靠
+删条目。
+
+实测结果:报告从 130 行降到 96 行,`license-not-encountered` 计 0,
+**唯一**剩下的告警是配置预期内的 `syn` 那一条。
 
 **§2.8.1 的静态推断与实测的两处出入(以本节为准):**
 

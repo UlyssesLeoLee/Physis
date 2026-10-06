@@ -33,6 +33,19 @@ confidence-threshold = 0.8
 # 严格策略: 不在 allow 列表的 license (含 copyleft GPL/AGPL/LGPL/SSPL/BUSL) 隐式 deny
 # 0.20.x 移除字段: unlicensed / copyleft / default / allow-osi-fsf-free → 统一靠 allow 白名单 + exceptions per-crate
 exceptions = []
+# v0.15: allow 列表里有 7 条当前依赖图用不到的 license（0BSD / BSD-3-Clause /
+# BSL-1.0 / CC0-1.0 / ISC / MPL-2.0 / Unicode-DFS-2016），默认的 `warn` 会每次
+# 报 7 条 `license-not-encountered`。
+#
+# 这里选 `allow`（静音）而**不是**删掉这些条目。理由：allow 列表是本仓**声明的
+# 合规政策**，未用到的条目是对未来依赖的**预留** —— `MPL-2.0` 就明确注释着
+# 「cbindgen - 评估中」（cbindgen 是构建期工具，不在运行时依赖图里，所以必然
+# 命不中）。删掉它们会把一次**政策变更**变成**紧急事故**：哪天新依赖需要
+# MPL-2.0，门禁直接红，逼着人在赶工期时临时放行。
+#
+# 反过来说，哪天想收紧政策，正确做法是**改这一行**（改回 `warn`）然后逐条审，
+# 而不是靠删条目。
+unused-allowed-license = "allow"
 
 [bans]
 multiple-versions = "warn"
