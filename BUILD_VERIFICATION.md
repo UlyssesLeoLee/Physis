@@ -19,7 +19,8 @@
 > | v0.11 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **§2.3 记录一个曾经骗过 `--no-default-features` 门禁的特性并集陷阱并已修复**:`tests/abi.rs` 的 helper 标 `#[cfg(any(test, feature = "mock"))]`,但集成测试 crate 里库侧的 `cfg(test)` 恒为 false,该分支永远不成立,导致 `cargo test -p gvpe-ffi --no-default-features` **编译失败**(exit 101)而 `--workspace` 靠特性并集**碰巧**编过 —— 即该门禁此前并未真正验证 `gvpe-ffi` 能独立编译。修法:helper + 9 个依赖它的测试统一改 `#[cfg(feature = "mock")]`(测试数不减,并集打开 `mock` 的两道门禁照常运行)。同时记录守护用的结构性不变量复扫,以及首版扫描器的假阳性(把 helper 自己的 `fn` 签名行当成使用点)与修正 |
 > | v0.12 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **727 → 735**(`gvpe-runtime` 51 → 59,新增按岛行分区 8 条测试):§2.3 / §2.4、README 的 At-a-glance / per-crate 表 / 统计段。另加两处**诚实的边界陈述**:①§2.15 的 `1.000851` 与 §2.13 的 `1.000472` 不是同一次实验、不可互相校验;②`crates/gvpe-runtime/src/lib.rs` 的 `KNOWN_GAPS` #2 行补上「第一步已落地但仍开放」,并写明**不能**逐岛调 `Solver::solve`(其 `integrate` / `tick_sleep` / `flush_scratch` 遍历整个 `BodySlab`,逐岛调会重复积分并抹掉其他岛的累积冲量) |
 > | v0.13 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.16:把 `cargo doc` 首次加进门禁并记录 26 条既有 rustdoc 告警**。此前五道门禁(`fmt` / `clippy` / `test` / `deny` / 交叉 `check`)**没有一条会碰 rustdoc** —— `rustdoc::broken_intra_doc_links` 与 `private_intra_doc_links` 是 rustdoc 的 lint,`cargo clippy` 根本不跑 rustdoc,所以「clippy 零告警」不代表文档链接是好的。实测 `cargo doc --workspace --no-deps` exit 0 但 6 个 crate 共 26 条告警(`gvpe-solver` 8 / `gvpe-ffi` 8 / `gvpe-graph` 6 / `gvpe-constraint` 6 / `gvpe-math` 3 / `gvpe-runtime` 3,其中 `gvpe-runtime` 那 3 条是本批按岛分区新引入的)。**明确不做选择性修补** —— 只修自己新引入的 3 条会显得比实际干净却留下 26 条既有的,全量清理属独立批次;是否把 rustdoc 纳入门禁**未拍板** |
-> | v0.14 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **735 → 760**(`gvpe-solver` 34 → 40、`gvpe-constraint` 71 → 90,新增 solver 逐位黄金回归 + 关节 warm-start 各一批);test binary 27 → **28**(新增 `crates/gvpe-solver/tests/golden_split_regression.rs`,已用 `cargo test --no-run --message-format=json` 实测可执行测试目标 12 → **13**,非推断)。新增 §2.17 记录本批两处**刻意偏离**与一条**指令纠错**:①接触路径的 `is_finite() && > 0.0` 守卫**未**照搬到关节 —— 已核实 `joint.rs:567/606/631` 三处为 `lower = NEG_INFINITY, upper = INFINITY`,接触法向是「只推不拉」而关节行**双边**,照搬会静默丢掉所有拉向冲量;②`solve_rows` 故意保持私有,不抢跑扩大公开 API |
+> | v0.14 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **735 → 760**（`gvpe-solver` 34 → 40、`gvpe-constraint` 71 → 90,新增 solver 逐位黄金回归 + 关节 warm-start 各一批）;test binary 27 → **28**(新增 `crates/gvpe-solver/tests/golden_split_regression.rs`,已用 `cargo test --no-run --message-format=json` 实测可执行测试目标 12 → **13**,非推断)。新增 §2.17 记录本批两处**刻意偏离**与一条**指令纠错**:①接触路径的 `is_finite() && > 0.0` 守卫**未**照搬到关节 —— 已核实 `joint.rs:567/606/631` 三处为 `lower = NEG_INFINITY, upper = INFINITY`,接触法向是「只推不拉」而关节行**双边**,照搬会静默丢掉所有拉向冲量;②`solve_rows` 故意保持私有,不抢跑扩大公开 API |
+> | v0.15 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **岛级并行第四步:按岛 fan-out 接入帧循环**。`World::substep` 里那唯一一次 `Solver::solve(&mut island_rows, &mut bodies)` 换成「`resize_scratch` 一次 → 按岛号升序逐桶 `solve_rows` → `integrate_and_sleep` 一次」。测试计数按实测同步 **760 → 766 → 772**(`gvpe-runtime` 59 → **65**、`gvpe-solver` 46 不变);test binary 28 → **29**(新增 `crates/gvpe-runtime/tests/golden_island_fanout.rs`)。新增 §2.18 记录:①**逐位等价有明确边界而非无条件定理** —— `sync_friction_bounds` 的 3 行一组判据不检查三行同属一个接触,接触永不误判但**关节行会**,fan-out 消除了该跨桶误配;②**本批零加速**(fan-out 串行,`gvpe-scheduler::pool()` 返回具体 `SequentialPool`,自述不创建 OS 线程),`KNOWN_GAPS` #2 **仍开放**;③`partition_fallbacks` 计数器是「不静默回退」的载体,批准 worker 的越界改动。`KNOWN_GAPS` #4 原称「其余缓冲均跨帧复用」,本批使其**不再成立**(每子步 1 次 `slot_to_dense` 分配),已一并修正并写明**刻意不缓存**的理由 |
 
 ## 1. 前置条件
 
@@ -57,14 +58,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,760 tests)
+### 2.3 全部测试 (~3-5 min,772 tests)
 
 ```bash
-cargo test --workspace --all-features        # 760 passed
-cargo test --workspace --no-default-features # 760 passed
+cargo test --workspace --all-features        # 772 passed
+cargo test --workspace --no-default-features # 772 passed
 ```
 
-两种 feature 组合均为 **760 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
+两种 feature 组合均为 **772 passed**(2026-10-06 实测,`--jobs 2`,0 处 LNK1104)。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -125,7 +126,7 @@ cargo test --workspace --no-default-features # 760 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 760。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 772。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -136,10 +137,10 @@ cargo test --workspace --no-default-features # 760 passed
 | `gvpe-collision` | `cargo test -p gvpe-collision` | 84 tests,SAP + BVH broad + GJK/EPA + SAT + 多点接触 |
 | `gvpe-dynamics` | `cargo test -p gvpe-dynamics` | 19 tests,刚体动力学 |
 | `gvpe-constraint` | `cargo test -p gvpe-constraint` | 90 tests,流形/关节 → `ConstraintRow` + warm-start(接触 + 关节) |
-| `gvpe-solver` | `cargo test -p gvpe-solver` | 40 tests,Sequential Impulse + warm-start + sleep + **逐位黄金回归** |
+| `gvpe-solver` | `cargo test -p gvpe-solver` | 46 tests,Sequential Impulse + warm-start + sleep + **逐位黄金回归(111 常量)** |
 | `gvpe-island` | `cargo test -p gvpe-island` | 36 tests,union-find island + 顺序不变性 proptest |
 | `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
-| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 59 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 + 按岛行分区 |
+| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 65 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 + **按岛 fan-out(含 123 常量逐位 golden)** |
 | `gvpe-graph` | `cargo test -p gvpe-graph` | 13 tests,接口预留 |
 | `gvpe-ffi` | `cargo test -p gvpe-ffi` | 161 tests,ABI 内嵌单测 + 布局快照 + 场景构建 + 帧循环 + 关节 + `cdylib` 守护 |
 
@@ -772,6 +773,75 @@ cargo doc --workspace --no-deps     exit 0（告警不是错误）
 `reason == compiler-artifact && executable != null && kind contains test`,
 得到可执行测试目标 **13** 个(新增 `golden_split_regression`),加 15 个 lib
 unit = 28。
+
+### 2.18 岛级并行第四步:按岛 fan-out 的边界记录(2026-10-06)
+
+`World::substep` 里那唯一一次 `Solver::solve(&mut island_rows, &mut bodies)`
+(整份扁平行序、一次调用)换成:
+
+```text
+resize_scratch 一次(按 slot_high_water,覆盖整片 BodySlab)
+for 每个桶(岛号升序,含无行的空岛):solve_rows(该桶的行, &mut bodies)
+integrate + tick_sleep 一次,在最后
+```
+
+**① 「逐位等价」有明确边界,不是无条件定理。** 等价建立在两条前提上:岛之间
+不共享 body(岛由「接触边 ∪ 关节边」求出,每行两端点来自同一对接触 / 同一个
+关节)、以及 `sync_friction_bounds` 的 3 行一组识别不跨桶。**第 2 条有一条真实
+例外**:`sync_friction_bounds` 的判据只是「`bias != 0` 后跟两个 `bias == 0`」,
+**不检查那三行属于同一个接触**。
+
+| 行类型 | 会不会误判 | 原因 |
+|---|---|---|
+| 接触法向行 | **永不** | 后面紧跟的必然是本组的 `t1` / `t2` |
+| 关节行(距离 / 点) | **会** | 带 `bias = -bias_beta * 误差 / dt`,整表扫描可能与**另一个岛**的两行零 `bias` 配成一组,给它们刷上 `±μ·\|λ_joint\|` 的摩擦界 |
+
+fan-out 之后这种跨桶误识**不再发生**(桶内看不到别岛的行)。所以在「多个关节
+岛 + 至少一个带非零误差的关节」这类帧里,按岛 fan-out 与旧的整表扫描**可能有
+位差**,方向是把一个原本错误的摩擦界去掉了。本仓所有测试场景(含 123 常量
+golden,实测 480/480 帧 `order_preserved()` 为真)**都不落在这一类**,故实测无一
+bit 变化。记在这里是为了让"逐位等价"有**适用边界**,而不是被当成定理。
+
+**② 本批零加速。** fan-out 是**串行**的 —— `gvpe-scheduler` 的 `pool()` 返回
+具体 `SequentialPool`,其文档自述"不创建任何 OS 线程"。这一批买到的是**保正确性
+的分解 + 将来上线程的接缝**。`KNOWN_GAPS` #2 **仍开放**,剩下的是把 `solve_rows`
+放到多个 OS 线程上按岛并发。
+
+**③ `partition_fallbacks` 是「不静默回退」的载体,批准 worker 的越界改动。**
+`RowPartitionError` 在本管线不可达(五个变体逐条给证,见 `solve_partitioned`
+文档);但万一发生则**不继续按岛解**(此时"哪行属于哪个岛"已不可信,按岛求解就是
+把可能错位的映射喂给求解器 —— 本仓被咬过两次的静默错误),而是退回整份行序
+(位级正确)并 `partition_fallbacks += 1`。**正常帧该计数器恒为 0**,故它是响亮
+的。不用 `panic`/`expect`:`World::step` 是 C ABI 可达入口,跨 FFI 边界 panic 直接
+abort 进程;且 `RuntimeError` 的变体集合被 `gvpe-ffi` 的穷尽 `match` 钉住。
+
+worker 声明的文件集不含 `crates/gvpe-runtime/src/config.rs` 却改了它(加
+`StepStats::partition_fallbacks`,+21 行)并主动标记待裁决 —— **批准**,因为它是
+上述原则的载体:没有这个公开计数器,退回就是静默的。未覆盖:C ABI 侧尚未映射。
+
+**④ `KNOWN_GAPS` #4 原本声称「其余缓冲均跨帧复用」,本批使其不再成立。**
+`World::slot_to_dense` 现算 `slot_index → 稠密索引` 映射并返回新 `Vec`,故
+`solve_partitioned` **每子步有 1 次分配**。**刻意不缓存**:它与 `dense_of_slot`
+同源同构,区别是"现算 vs 读缓存" —— 增删体后不步进就调用分区 API 时缓存会是旧的,
+而稠密索引已整体左移,读旧缓存 = 本仓被咬过两次的**静默重映射的索引**。为省一次
+小分配去换掉这条安全性不值,故保留现算并**登记进 #4** 而不是让它静默。
+
+**⑤ §2.17 ②「`solve_rows` 故意保持私有」的立场在下一批被重新审视。** 当时的
+理由是"扩大公开 API 是引入岛作用域调用方的那一批的决定,不抢跑" —— 本批**正是**
+那一批:`gvpe-runtime` 成了岛作用域调用方,故 `resize_scratch` / `solve_rows` 改
+`pub`,并新增 `pub fn integrate_and_sleep`(`integrate` / `tick_sleep` 保持私有,
+捆成一个 `pub` 是为了让"只能整体调一次"在类型上更明显)。原 §2.17 的记录
+**原文保留**:它记录的是当时的决定及其理由,而非一个永久结论。
+
+**⑥ 未直接观测生产访问顺序。** `fan_out_traversal_visits_every_bucket_once_in_
+ascending_island_order` 断言的是**迭代器实际吐出的访问序列**(各岛互不相干,
+重排序 bug 在末态里藏得住,只比末态不够)。与生产循环的等同是**结构性**论证:
+`solve_partitioned` 里唯一的 `for` 直接 `for .. in bucket_rows_iter_mut()`,中间无
+重排、无按下标跳跃、无 `skip`/`filter`,全仓只有这一个消费点遍历桶顺序。直接观测
+需加 `#[cfg(test)]` 访问日志(测试专用状态进生产码),判断为更差。
+
+**未做**:`order_preserved() == false` 的帧未做逐位钉定 —— 交错簇帧只能通过 ① 的
+关节误配产生差异,已文档化但未构造测试场景。
 
 ## 3. 已知坑
 

@@ -130,6 +130,72 @@
 > 先写」),那是后续批次。doc 里写明「不要因为它返回了正确的分区就以为岛级
 > 并行已经生效」—— 本仓有过「看起来接上了其实没接」的先例。
 
+**按岛 fan-out 接入帧循环(`gvpe-runtime` / `gvpe-solver`,v0.15 —— `KNOWN_GAPS` #2 第四步)**
+
+上面那条 ⚠️ 说的是**分区已就绪但求解路径一字未改**。本批把求解路径接上:子系统
+里那唯一一次 `Solver::solve(&mut island_rows, &mut bodies)`(整份扁平行序、一次
+调用)换成「`resize_scratch` 一次 → 按岛号升序逐桶 `solve_rows` → `integrate_and_sleep`
+一次」。上一条 ⚠️ 里点名的三个错误做法(`integrate` / `tick_sleep` / `flush_scratch`
+遍历整个 `BodySlab`)本批逐一避开:前两段合成一个**只能整体调一次**的
+`integrate_and_sleep`,`flush_scratch` 已在上一批按行集成员收窄。
+
+- **本批零加速。** fan-out 是**串行**的 —— `gvpe-scheduler` 的 `pool()` 返回具体
+  `SequentialPool`,其文档自述"不创建任何 OS 线程",本仓至今没有创建过任何线程。
+  买到的是**保正确性的分解 + 将来上线程的接缝**。
+- 新增 `RowPartition::bucket_rows_iter_mut()`:逐桶交出**定长** `&mut [ConstraintRow]`,
+  **刻意不**交 `&mut [RowBucket]` —— `RowBucket` 的 `island` / `source` 是 `pub` 的,
+  交出桶数组就能改 `source`(P2 失效)、改 `island`(P3 失效)、`push`/`pop`(P1 失效),
+  而那三条正是 `RowPartition` 存在的全部理由。
+- `RowPartition` 改为**就地重建**(`rebuild_into`):求解路径每子步都要分区,每次新建
+  意味着**每子步 × 每岛**两次 `Vec` 分配;岛数不变时只清桶内容、刷新岛号,容量留下。
+- `World::island_rows: Island`(整份扁平行序的求解缓冲)**被移除**:桶里本来就是
+  `rows` 的副本,求解改写副本而 `self.rows` 逐位不变,故
+  `WarmStartCache::capture_from(&self.keys, &self.rows)` 读到的仍是未被求解改写的
+  那一份 —— **warm-start 行为不变**,却不必再每子步拷一次整表。
+- `gvpe-solver` 恰好扩 3 项:`resize_scratch` / `solve_rows` 私有改 `pub`,新增
+  `pub fn integrate_and_sleep`(`integrate` / `tick_sleep` **保持私有**,捆成一个
+  `pub` 是为了让"只能整体调一次"在类型上更明显)。`Solver::solve` 签名与语义
+  **均未变**,且它自己也走这个入口,故三段结构只有**一处**实现。
+  `Solver` 全部字段私有,未加字段。
+- **逐位等价有明确边界,不是无条件定理。** `sync_friction_bounds` 的 3 行一组判据
+  只是「`bias != 0` 后跟两个 `bias == 0`」,**不检查那三行属于同一个接触**:
+  接触法向行后面紧跟的必然是本组的 `t1` / `t2`,所以**接触永不误判**;但**关节行
+  会** —— 距离 / 点关节的行带 `bias = -bias_beta * 误差 / dt`,整表扫描可能把它后跟
+  **另一个岛**的两行零 `bias` 认成一组。fan-out 之后这种跨桶误识**不再发生**。
+  故在「多个关节岛 + 至少一个带非零误差的关节」这类帧里,按岛 fan-out 与旧的整表
+  扫描**可能有位差**,方向是把一个原本错误的摩擦界去掉了。本仓所有测试场景
+  (含 123 常量 golden,实测 480/480 帧 `order_preserved()` 为真)**都不在这一类**,
+  故实测无一 bit 变化。**没有**把它写成"永远逐位相同"。
+- **证据**:新 `crates/gvpe-runtime/tests/golden_island_fanout.rs` —— **123 个
+  `to_bits()`**,4 岛(堆叠+入睡 / 滑行+摩擦 / 距离关节 / 孤球**空桶**),480 帧 ×
+  4 子步,**未改一个常量**;9 条前置断言先跑(岛数 `>= 3` 且 `== 4`、每帧
+  `order_preserved`、每帧存在空桶、整场零退回、真的入睡、堆叠真的位移、关节真的
+  被拉短、摩擦真的减速+自旋、孤球真的自由落体 > 100 m),任何一条不成立就直接失败。
+  **独立的零变化证据**:`gvpe-solver` 的 111 个黄金常量是**本批之前**录的,本批
+  `git diff` 未触碰该文件,它在 fan-out 下**仍然逐位通过**。
+- **不静默回退**:`RowPartitionError` 在本管线不可达(五个变体逐条给证),但万一
+  发生则**不继续按岛解**(此时"哪行属于哪个岛"已不可信),而是退回整份行序(位级
+  正确)并把 `StepStats::partition_fallbacks` **加一**;正常帧该计数器**恒为 0**。
+  不用 `panic` / `expect`:`World::step` 是 C ABI 可达入口,跨 FFI 边界 panic 直接
+  abort 进程,且 `RuntimeError` 变体集合被 `gvpe-ffi` 的穷尽 `match` 钉住。
+  测试三件事一起验:计数精确 / 不炸 / 结果与对照组**逐位相同**。
+- 测试 `gvpe-runtime` 59 → **65**、`gvpe-solver` 46 不变、workspace 766 → **772**,
+  0 删除 0 削弱;test binary 28 → **29**(新增 `golden_island_fanout.rs`,已用
+  `cargo test --no-run --message-format=json` 实测可执行测试目标 13 → **14**,非推断)。
+- `KNOWN_GAPS` #4 原称"其余缓冲均跨帧复用",本批使其**不再成立**(每子步 1 次
+  `slot_to_dense` 分配)。**刻意不缓存**:它与 `dense_of_slot` 同源同构,区别是
+  "现算 vs 读缓存" —— 增删体后不步进就调用分区 API 时缓存会是旧的,而稠密索引已
+  整体左移,读旧缓存 = 本仓被咬过两次的**静默重映射的索引**。保留现算并登记进 #4。
+
+> ⚠️ **`KNOWN_GAPS` #2 仍然开放 —— 缺的是线程,不是分解。** 见上,fan-out 是串行的。
+> 剩下的一步是把 `Solver::solve_rows` 放到多个 OS 线程上按岛并发(需
+> `gvpe-scheduler` 改造),届时「各岛不共享 body」是前提,而这正是本仓已钉住的前提。
+>
+> 另:`order_preserved() == false` 的**交错簇帧未做逐位钉定**(只能通过上面的关节
+> 误配产生差异,已文档化但未构造测试场景);生产访问顺序**未直接观测** ——
+> 顺序测试钉的是迭代器,与 `solve_partitioned` 循环的等同靠"唯一调用点 + 无重排"
+> 的结构性论证(直接观测需加 `#[cfg(test)]` 访问日志,测试专用状态进生产码)。
+
 **关节行统计上 C ABI(v0.15)—— 显式授权的 ABI 破坏批次**
 
 - `GvpeWorldStepStats` 尾部**追加** `joint_rows` / `joints_skipped`,
