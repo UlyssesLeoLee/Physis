@@ -870,3 +870,322 @@ fn convex_hull_geometry_is_accepted() {
     let (p, _) = w.transform(idx).unwrap();
     assert!(p.y < 5.0 && p.y.is_finite(), "凸包应正常下落，实际 {}", p.y);
 }
+
+// ───────────────────────── 关节（v0.14） ─────────────────────────
+//
+// 断言来源：`probe_joint_behavior` / `probe_point_joint_and_islands` 逐帧打印后的
+// 实测值（rustc 1.98.1，substeps=4 / iterations=12）：
+//
+// | 场景 | 实测 | 理论 | 本节容差 |
+// |---|---|---|---|
+// 距离关节 200 帧后 `|p_b - p_a|` | `1.000472`（全程 `1.0000`–`1.0014`） | `1.0` | `2e-3` |
+// 距离关节：静态锚点位移 | `0.000000000` | `0` | **精确 0** |
+// 零接触点关节的岛 | `islands=1, largest=2` | 同岛 | 精确相等 |
+// 点关节行数 | `12`（4 子步 × 3 点行） | `substeps × 3` | 精确相等 |
+
+use gvpe_constraint::JointSpec;
+
+/// 便捷构造：距离关节规格。
+fn distance_joint(world: &World, a: u32, b: u32, rest: f32) -> JointSpec {
+    JointSpec::Distance {
+        body_a: world.handle(a).expect("body a 句柄"),
+        body_b: world.handle(b).expect("body b 句柄"),
+        anchor_a: Vec3::ZERO,
+        anchor_b: Vec3::ZERO,
+        rest_length: rest,
+        compliance: 0.0,
+    }
+}
+
+#[test]
+fn distance_joint_holds_rest_length_and_leaves_static_anchor_untouched() {
+    let mut w = World::new(WorldConfig {
+        substeps: 4,
+        iterations: 12,
+        ..WorldConfig::default()
+    });
+    let anchor = w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.2, 0.0)).unwrap();
+    let bob = w
+        .add_body(BodyDesc::sphere(Vec3::new(1.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    w.add_joint(distance_joint(&w, anchor, bob, 1.0)).unwrap();
+
+    for _ in 0..200 {
+        w.step(1.0 / 60.0).unwrap();
+    }
+    let (pa, _) = w.transform(anchor).unwrap();
+    let (pb, _) = w.transform(bob).unwrap();
+    let dist = (pb - pa).length();
+    assert!(
+        (dist - 1.0).abs() < 2.0e-3,
+        "距离关节应把间距钉在静止长度 1.0（实测 {dist}）"
+    );
+    // 静态体被约束拉动的量必须是**精确 0**：它 `inv_mass == 0`，任何非零
+    // 位移都说明关节行错误地作用到了静态体上。
+    assert_bit_eq((pa - Vec3::ZERO).length(), 0.0, "静态锚点不应被关节拉动");
+    // 摆锤不该停在原点 —— 断言它真的被重力带着走，而不是"什么都没发生"。
+    assert!(pb.y < -0.1, "摆锤应荡到锚点下方（实测 y = {}）", pb.y);
+}
+
+#[test]
+fn jointed_bodies_without_any_contact_still_share_one_island() {
+    // 这是关节接入**物理岛**的核心断言：两个相距 2 m、零接触的体，靠关节
+    // 连成一体。若关节边没进 union-find，它们会被算成两个独立岛。
+    let mut w = World::new(WorldConfig {
+        substeps: 4,
+        iterations: 12,
+        ..WorldConfig::default()
+    });
+    let a = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 5.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let b = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 7.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    w.add_joint(JointSpec::Point {
+        body_a: w.handle(a).unwrap(),
+        body_b: w.handle(b).unwrap(),
+        anchor_a: Vec3::new(0.0, 0.5, 0.0),
+        anchor_b: Vec3::new(0.0, -0.5, 0.0),
+        compliance: 0.0,
+    })
+    .unwrap();
+
+    let s = w.step(1.0 / 60.0).unwrap();
+    assert_eq!(s.contact_manifolds, 0, "本场景刻意零接触");
+    assert_eq!(s.island_count, 1, "关节相连的两体必须同岛");
+    assert_eq!(s.largest_island, 2, "最大岛应含 2 个体");
+    // 球窝关节 = 3 条点行 / 子步。
+    assert_eq!(s.joint_rows, 12, "4 子步 × 3 点行 = 12 行");
+    assert_eq!(s.joints_skipped, 0, "非退化关节不应被丢弃");
+}
+
+#[test]
+fn chain_of_joints_unions_all_bodies_into_one_island() {
+    // 3 体 2 关节串成链：检验 union-find 的**传递性**（不是只看单条边）。
+    let mut w = World::new(WorldConfig {
+        substeps: 2,
+        ..WorldConfig::default()
+    });
+    let ids: Vec<u32> = [0.0_f32, 6.0, 12.0]
+        .iter()
+        .map(|y| {
+            w.add_body(BodyDesc::sphere(Vec3::new(0.0, *y, 0.0), 0.2, 1.0))
+                .unwrap()
+        })
+        .collect();
+    w.add_joint(distance_joint(&w, ids[0], ids[1], 6.0))
+        .unwrap();
+    w.add_joint(distance_joint(&w, ids[1], ids[2], 6.0))
+        .unwrap();
+    let s = w.step(1.0 / 60.0).unwrap();
+    assert_eq!(s.island_count, 1, "3 体链应合成 1 个岛");
+    assert_eq!(s.largest_island, 3, "最大岛应含 3 个体");
+}
+
+#[test]
+fn island_stats_survive_slot_reuse_after_remove_body() {
+    // 回归测试：曾经**真的错**过。`BodySlab::slot_index` 来自只增不减的分配
+    // 游标，删体后会大于稠密体数；而 `Islands` 的 `body_count` 是稠密数，
+    // `normalize_edges` 会把 `端点 >= body_count` 的边静默丢弃。修之前这里
+    // 报 `islands=2, largest=1`（两个重叠的球被算成两个独立岛）。
+    let mut w = World::new(WorldConfig {
+        substeps: 1,
+        gravity: Vec3::ZERO,
+        ..WorldConfig::default()
+    });
+    let a = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 0.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    // 远处占一个槽位后立刻删掉，制造 `slot_index = 2` 存活 / `body_count = 2`
+    // 的错位。
+    let mid = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 50.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    let b = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.9, 0.0, 0.0), 0.5, 1.0))
+        .unwrap();
+    w.remove_body(mid).unwrap();
+    assert_eq!(w.body_count(), 2);
+
+    let s = w.step(1.0 / 60.0).unwrap();
+    assert_eq!(s.contact_manifolds, 1, "两球重叠必须产出接触流形");
+    assert_eq!(s.island_count, 1, "重叠的两球必须同岛");
+    assert_eq!(s.largest_island, 2, "最大岛应含 2 个体");
+    let _ = (a, b);
+}
+
+#[test]
+fn joint_row_order_is_independent_of_add_order() {
+    // 确定性契约（DEC-006）：行序即语义，故「加关节的先后」不得影响结果。
+    // 两次构造的 `World` 逐位比对。
+    let build = |reverse: bool| {
+        let mut w = World::new(WorldConfig {
+            substeps: 4,
+            iterations: 12,
+            ..WorldConfig::default()
+        });
+        let base = w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.2, 0.0)).unwrap();
+        let p1 = w
+            .add_body(BodyDesc::sphere(Vec3::new(1.0, 0.0, 0.0), 0.2, 1.0))
+            .unwrap();
+        let p2 = w
+            .add_body(BodyDesc::sphere(Vec3::new(-1.0, 0.0, 0.0), 0.2, 1.0))
+            .unwrap();
+        let a = distance_joint(&w, base, p1, 1.0);
+        let b = distance_joint(&w, base, p2, 1.0);
+        if reverse {
+            w.add_joint(b).unwrap();
+            w.add_joint(a).unwrap();
+        } else {
+            w.add_joint(a).unwrap();
+            w.add_joint(b).unwrap();
+        }
+        for _ in 0..120 {
+            w.step(1.0 / 60.0).unwrap();
+        }
+        // 逐位比对位姿与速度：位级相同而非"近似相同"是这条契约的判据。
+        [p1, p2].map(|i| {
+            let (pos, rot) = w.transform(i).unwrap();
+            let (lin, ang) = w.velocity(i).unwrap();
+            (i, pos, rot, lin, ang)
+        })
+    };
+    let forward = build(false);
+    let backward = build(true);
+    for (a, b) in forward.iter().zip(backward.iter()) {
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1, b.1, "body {} 的位置必须逐位一致", a.0);
+        assert_eq!(a.2, b.2, "body {} 的旋转必须逐位一致", a.0);
+        assert_eq!(a.3, b.3, "body {} 的线速度必须逐位一致", a.0);
+        assert_eq!(a.4, b.4, "body {} 的角速度必须逐位一致", a.0);
+    }
+}
+
+#[test]
+fn add_joint_rejects_self_loop_dead_handle_and_non_finite_anchor() {
+    let mut w = World::new(WorldConfig::default());
+    let body_a = w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.2, 1.0)).unwrap();
+    let body_b = w
+        .add_body(BodyDesc::sphere(Vec3::new(1.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let ha = w.handle(body_a).unwrap();
+    let hb = w.handle(body_b).unwrap();
+    assert_ne!(ha, hb, "两个不同 body 的句柄必须不同");
+
+    // 自环
+    assert!(matches!(
+        w.add_joint(distance_joint(&w, body_a, body_a, 1.0)),
+        Err(RuntimeError::InvalidJoint(_))
+    ));
+    // 已被删掉的 body 的**旧句柄**（槽位仍存在、代际已变）
+    let dead = w.handle(body_b).unwrap();
+    w.remove_body(body_b).unwrap();
+    let fresh = w
+        .add_body(BodyDesc::sphere(Vec3::new(2.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let fresh_h = w.handle(fresh).unwrap();
+    assert_ne!(
+        (dead.index, dead.generation),
+        (fresh_h.index, fresh_h.generation),
+        "槽位复用后代的际必须不同，否则句柄校验形同虚设"
+    );
+    assert!(matches!(
+        w.add_joint(JointSpec::Distance {
+            body_a: ha,
+            body_b: dead,
+            anchor_a: Vec3::ZERO,
+            anchor_b: Vec3::ZERO,
+            rest_length: 1.0,
+            compliance: 0.0,
+        }),
+        Err(RuntimeError::JointBodyNotFound { .. })
+    ));
+    // 非有限锚点
+    assert!(matches!(
+        w.add_joint(JointSpec::Point {
+            body_a: ha,
+            body_b: fresh_h,
+            anchor_a: Vec3::new(f32::NAN, 0.0, 0.0),
+            anchor_b: Vec3::ZERO,
+            compliance: 0.0,
+        }),
+        Err(RuntimeError::InvalidJoint(_))
+    ));
+    // 非有限静止长度
+    assert!(matches!(
+        w.add_joint(JointSpec::Distance {
+            body_a: ha,
+            body_b: fresh_h,
+            anchor_a: Vec3::ZERO,
+            anchor_b: Vec3::ZERO,
+            rest_length: f32::INFINITY,
+            compliance: 0.0,
+        }),
+        Err(RuntimeError::InvalidJoint(_))
+    ));
+    assert_eq!(w.joint_count(), 0, "被拒绝的关节一律不得入列");
+}
+
+#[test]
+fn duplicate_joint_is_rejected_and_removal_does_not_reuse_ids() {
+    let mut w = World::new(WorldConfig::default());
+    let body_a = w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.2, 1.0)).unwrap();
+    let body_b = w
+        .add_body(BodyDesc::sphere(Vec3::new(1.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let first = w
+        .add_joint(distance_joint(&w, body_a, body_b, 1.0))
+        .unwrap();
+    assert!(
+        matches!(
+            w.add_joint(distance_joint(&w, body_a, body_b, 1.0)),
+            Err(RuntimeError::InvalidJoint(_))
+        ),
+        "内容完全相同的重复关节应被拒绝（否则同一约束被施加两次刚度）"
+    );
+    assert_eq!(w.joint_count(), 1);
+
+    w.remove_joint(first).unwrap();
+    assert_eq!(w.joint_count(), 0);
+    assert!(matches!(
+        w.remove_joint(first),
+        Err(RuntimeError::JointNotFound { .. })
+    ));
+    // id 绝不复用：新建的关节拿到的必须是新 id，不能是刚删掉的那个。
+    let second = w
+        .add_joint(distance_joint(&w, body_a, body_b, 2.0))
+        .unwrap();
+    assert_ne!(second, first, "关节 id 绝不复用");
+    assert!(w.joint(second).is_some());
+    assert!(w.joint(first).is_none());
+}
+
+#[test]
+fn removing_a_body_invalidates_the_joints_that_referenced_it() {
+    let mut w = World::new(WorldConfig {
+        substeps: 2,
+        ..WorldConfig::default()
+    });
+    let body_a = w.add_body(BodyDesc::sphere(Vec3::ZERO, 0.2, 1.0)).unwrap();
+    let body_b = w
+        .add_body(BodyDesc::sphere(Vec3::new(1.0, 0.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let body_c = w
+        .add_body(BodyDesc::sphere(Vec3::new(0.0, 1.0, 0.0), 0.2, 1.0))
+        .unwrap();
+    let ab = w
+        .add_joint(distance_joint(&w, body_a, body_b, 1.0))
+        .unwrap();
+    w.add_joint(distance_joint(&w, body_a, body_c, 1.0))
+        .unwrap();
+    assert_eq!(w.joint_count(), 2);
+
+    w.remove_body(body_b).unwrap();
+    assert_eq!(w.joint_count(), 1, "删体必须连带作废引用它的关节");
+    assert!(w.joint(ab).is_none());
+    // 剩下的关节仍要正常工作。
+    let stats = w.step(1.0 / 60.0).unwrap();
+    assert_eq!(stats.joints_skipped, 0, "不应有死句柄残留到求解阶段");
+    assert_eq!(w.joint_count(), 1);
+}

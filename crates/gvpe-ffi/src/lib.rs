@@ -259,7 +259,15 @@ impl From<FfiError> for i32 {
 /// | `InvalidTimeStep { dt }` | `InvalidArgument { field: "dt", .. }` | 8 | 无 |
 /// | `InvalidShape(_)` | `ShapeUnsupported` | 9 | 变体内的 `&'static str` 说明文本 |
 /// | `BodyCountOverflow { .. }` | `InvalidArgument { field: "body_count", .. }` | 8 | `max` 上界 |
+/// | `InvalidJoint(_)` | `InvalidArgument { field: "joint", .. }` | 8 | 变体内的 `&'static str` 原因文本（与 `InvalidShape` 同一先例） |
+/// | `JointBodyNotFound { index, generation }` | `InvalidArgument { field: "joint_body", .. }` | 8 | `generation`（代际是 Rust 侧防错绑机制，C 端无从构造该状态） |
+/// | `JointNotFound { id, count }` | `InvalidArgument { field: "joint_id", .. }` | 8 | `count` |
 /// | `StepFailed(SolverError)` | `StepFailed(String)` | 10 | 无（`Display` 文本整体带过） |
+///
+/// 三个关节变体一律归入「参数被拒」（码 8）而非各自开码：与本函数开头
+/// 声明的两类划分一致，且**当前 C ABI 尚无关节入口**（`gvpe-ffi` 本批未新增
+/// 关节函数），这些分支只能由 Rust 侧调用触发。开新码会登记一个 C 端永远
+/// 走不到的分支。
 #[must_use]
 fn map_runtime_error(e: gvpe_runtime::RuntimeError) -> FfiError {
     match e {
@@ -276,6 +284,20 @@ fn map_runtime_error(e: gvpe_runtime::RuntimeError) -> FfiError {
             // usize → f32 仅用于错误信息展示;body 数超过 2^24 后 f32 精度下降,
             // 但该量级本身已远超可表示内存,展示精度不影响定位。
             value: count as f32,
+        },
+        // 关节规格错误**没有单一标量可展示**（自环 / 锚点非有限 / 重复），
+        // 用 `NaN` 占位而不是 `0.0`——后者会读成"取值为零"，是一个假陈述。
+        gvpe_runtime::RuntimeError::InvalidJoint(_) => FfiError::InvalidArgument {
+            field: "joint",
+            value: f32::NAN,
+        },
+        gvpe_runtime::RuntimeError::JointBodyNotFound { index, .. } => FfiError::InvalidArgument {
+            field: "joint_body",
+            value: index as f32,
+        },
+        gvpe_runtime::RuntimeError::JointNotFound { id, .. } => FfiError::InvalidArgument {
+            field: "joint_id",
+            value: id as f32,
         },
         gvpe_runtime::RuntimeError::StepFailed(solver) => FfiError::StepFailed(solver.to_string()),
     }

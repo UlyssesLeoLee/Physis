@@ -41,7 +41,7 @@
 //!
 //! | # | 缺口 | 状态 | 说明 |
 //! |---|---|---|---|
-//! | 1 | 关节（joint）未接入帧循环 | **开放** | `gvpe_constraint::JointSpec` / `build_joint_rows_into` 已就绪，但本 crate 恒传空切片。`World::build_rows` 是接入点（现为私有方法，见 [`World::step`] 管线第 7 步） |
+//! | 1 | 关节（joint）接入帧循环 | **已关闭**（2026-10-06） | [`World::add_joint`] / [`World::remove_joint`] 收 `gvpe_constraint::JointSpec`（球窝 / 距离 / 固定）。关节在管线第 7 步产出约束行、**追加在接触行之后**（与 `build_frame_rows` 行序一致），并在第 5 步作为 union-find 边参与岛构建 → 刚性相连的两体必落进同一岛。关节 id 单调递增、绝不复用（`remove_body` 连带作废引用它的关节）。**未覆盖**：C ABI 侧尚无关节入口（`gvpe-ffi` 本批未动） |
 //! | 2 | 岛级并行未启用 | **开放** | `build_islands` 已产出 `Islands::batches()`（按岛号升序、顺序稳定），但求解按行序串行。串行是**确定性的前提**之一；接 `gvpe-scheduler` 时须保证岛内行序不变、岛间顺序固定 |
 //! | 3 | CCD / speculative contacts | **开放** | 无连续碰撞检测，大 `dt` 下可穿透。护栏只保证「不发散」，不保证「不穿透」 |
 //! | 4 | 宽相每子步重建 BVH | **开放** | `gvpe_collision::build_bvh` 无复用入口（`Bvh` 私有节点池不暴露 `clear`），故 `bvh_broad_phase` 每子步有 1 次分配；其余缓冲（`aabbs` / `shapes` / `pairs` / `rows` / `manifolds`）均跨帧复用 |

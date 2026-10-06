@@ -53,6 +53,34 @@ pub enum RuntimeError {
         max: u32,
     },
 
+    /// 关节规格不合法（自环 / 锚点非有限 / 静止长度非有限 / 与既有关节重复）。
+    ///
+    /// 与 [`RuntimeError::InvalidShape`] 同源：都是「调用方改一下参数即可修正」
+    /// 的入参类错误，不需要独立 FFI 错误码。
+    #[error("关节规格不合法：{0}")]
+    InvalidJoint(&'static str),
+
+    /// 关节引用的 body 句柄在本世界中不存在（未添加，或已被 `remove_body` 释放）。
+    ///
+    /// 句柄带 generation，故「槽位被复用」不会被误判成有效引用 ——
+    /// 拿旧句柄来建关节会落到本变体，而不是静默绑到新 body 上。
+    #[error("关节引用的 body 句柄 {index}:{generation} 在本世界中不存在")]
+    JointBodyNotFound {
+        /// 句柄 index。
+        index: u32,
+        /// 句柄 generation。
+        generation: u32,
+    },
+
+    /// 关节 id 不存在或已失效（`remove_joint` 专用）。
+    #[error("关节 id {id} 不存在或已失效（joint_count = {count}）")]
+    JointNotFound {
+        /// 请求的关节 id。
+        id: u32,
+        /// 当前活跃关节数。
+        count: usize,
+    },
+
     /// 步进内部失败（聚合自下层求解器）。
     ///
     /// 对应 `55_error_code_catalog.md` §2.9 的 `RuntimeError::StepFailed`

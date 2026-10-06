@@ -100,4 +100,13 @@ pub struct StepStats {
     pub speed_clamps: u32,
     /// warm-start 命中缓存的接触点数（末次子步）。
     pub warm_start_hits: u32,
+    /// 关节产出的约束行数（跨子步累加；已含在 [`Self::constraint_rows`] 里）。
+    pub joint_rows: u32,
+    /// 被丢弃的关节数（跨子步累加）。
+    ///
+    /// 正常帧应为 `0`。非 `0` 说明有关节在构建期被判为退化
+    /// （锚点随位姿发散、距离关节两端重合等）；由于
+    /// [`World::add_joint`](crate::World::add_joint) 已在入口拦下自环 /
+    /// 死句柄 / 非有限锚点，这里的非零值对应的是**运行中才出现**的退化。
+    pub joints_skipped: u32,
 }

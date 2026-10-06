@@ -8,33 +8,43 @@
 //!     2. 宽相                     （AABB BVH → 候选对）
 //!     3. 窄相                     （候选对 → ContactManifold）
 //!     4. 流形规范化               （全序排序 + 去重，消除输入顺序依赖）
-//!     5. 物理岛构建               （union-find，产出连通分量）
+//!     5. 物理岛构建               （union-find，接触边 **+ 关节边** → 连通分量）
 //!     6. 外力累积                 （重力写进 accumulated_force）
-//!     7. 约束行构建               （流形 → ConstraintRow，带 warm-start）
+//!     7. 约束行构建               （流形 + 关节 → ConstraintRow，带 warm-start）
 //!     8. 求解 + 积分              （gvpe_solver::Solver，SI 迭代）
 //!     9. 护栏                     （限速 + 发散守卫）
 //!    10. warm-start 快照          （本帧法向冲量写回缓存）
 //! ```
 //!
+//! ## 关节
+//!
+//! [`World::add_joint`] 收 [`gvpe_constraint::JointSpec`]（球窝 / 距离 / 固定），
+//! 关节在第 7 步产出约束行、**追加在接触行之后**（与
+//! `gvpe_constraint::build_frame_rows` 规定的行序一致），并在第 5 步作为
+//! union-find 的边参与岛构建 —— 即**刚性相连的两个 body 必落进同一岛**。
+//!
 //! ## 确定性
 //!
 //! 步进结果**逐位可复现**：第 4 步的流形规范化把同一组接触的不同输入排列
-//! 收敛到同一行序，而求解器按行序做 Gauss–Seidel 扫描（行序即语义，见
-//! `gvpe_constraint::frame` 的模块文档）；第 2 步的宽相产出经 AABB 索引成对
-//! 比较，与插入顺序无关。`tests::determinism::*` 用两次独立构造的等价
-//! `World` 逐位比对位姿与速度来守这条契约。
+//! 收敛到同一行序；关节侧由 [`World::add_joint`] 保证 `joint_order` 恒按
+//! `compare_joint_specs` 全序有序（插入即二分定位，删除保序），两者合起来
+//! 使「接触行 → 关节行」的行序与调用方的 `add_joint` 顺序无关。求解器按
+//! 行序做 Gauss–Seidel 扫描（行序即语义，见 `gvpe_constraint::frame` 的模块
+//! 文档）；第 2 步的宽相产出经 AABB 索引成对比较，与插入顺序无关。
+//! `tests::determinism::*` 用两次独立构造的等价 `World` 逐位比对位姿与速度
+//! 来守这条契约。
 //!
 //! ## 不做什么
 //!
-//! - 不做关节（`gvpe_constraint::JointSpec` 已就绪，接入点是
-//!   [`World::build_frame_rows`] 的 `joint_specs` 参数，当前恒为空切片）；
 //! - 不并行（`gvpe_island::Islands` 已产出按岛分组的批次，`gvpe-scheduler`
-//!   可据此 fan-out；当前按岛号升序串行求解以保证确定性）；
+//!   可据此 fan-out；当前求解器吃的是**单个大 `Island`**（含全部行），
+//!   岛划分目前只用于 `StepStats` 统计）；
 //! - 不做连续碰撞检测（CCD）与穿透后回溯（speculative contacts）。
 
 use gvpe_collision::{ContactManifold, Shape};
 use gvpe_constraint::{
-    canonicalize_manifolds, ContactAnchors, ContactConfig, ContactConstraint, WarmStartCache,
+    build_joint_rows_into, canonicalize_manifolds, compare_joint_specs, ContactAnchors,
+    ContactConfig, ContactConstraint, JointConfig, JointSpec, WarmStartCache,
 };
 use gvpe_core::BodyHandle;
 use gvpe_island::{ContactPair, Islands};
@@ -168,6 +178,27 @@ pub struct World {
     keys: Vec<gvpe_constraint::ContactKey>,
     /// 跨帧的 warm-start 缓存。
     warm: WarmStartCache,
+    /// 关节存储：`关节 id → 规格`。槽位为 `None` 表示该 id 已失效。
+    ///
+    /// **id 单调递增、绝不复用**（见 [`World::add_joint`]）：`BodySlab` 用
+    /// generation 让过期的 body 句柄查不到东西，关节 id 复用同一套思路 ——
+    /// 调用方持有一个已被 `remove_joint` 掉的 id 时，再次 `remove_joint`
+    /// 得到「未找到」错误，而**不会静默作用到另一个关节上**。
+    joints: Vec<Option<JointSpec>>,
+    /// 下一个关节 id（只增不减，`wrapping_add`）。
+    next_joint_id: u32,
+    /// 活跃关节 id，按 [`compare_joint_specs`] 全序升序（确定性契约）。
+    joint_order: Vec<u32>,
+    /// 本子步的活跃关节规格（与 `joint_order` 同序；每子步重建、复用缓冲）。
+    joint_live: Vec<JointSpec>,
+    /// `BodySlab::slot_index` → 稠密索引；`u32::MAX` = 该槽位无活跃体。
+    ///
+    /// **必须映射的原因**：`slot_index` 来自只增不减的分配游标
+    /// （[`BodySlab::slot_high_water`]），删体后会**大于**稠密体数；而
+    /// `Islands` 的 `body_count` 参数是稠密数，`normalize_edges` 会把
+    /// `端点 >= body_count` 的边**静默丢弃**。把 `slot_index` 直接当稠密
+    /// 索引用，会让「加体 → 删体 → step」之后的接触边整条消失。
+    dense_of_slot: Vec<u32>,
     /// 求解器（`dt` 每子步改写，见 `gvpe_solver::Solver::set_dt`）。
     solver: Solver,
     /// 喂给求解器的行集合（`Solver::solve` 原地改写 `row.lambda`）。
@@ -212,6 +243,11 @@ impl World {
             rows: Vec::new(),
             keys: Vec::new(),
             warm: WarmStartCache::new(),
+            joints: Vec::new(),
+            next_joint_id: 0,
+            joint_order: Vec::new(),
+            joint_live: Vec::new(),
+            dense_of_slot: Vec::new(),
             solver: Solver::new(SolverConfig {
                 iterations: cfg.iterations,
                 bias_beta: cfg.bias_beta,
@@ -435,7 +471,156 @@ impl World {
         // 下一子步的 `sync_shapes` 会整体重建，此处不需同步删。
         self.manifolds
             .retain(|m| m.body_a != handle && m.body_b != handle);
+        // 关节同样按 `BodyHandle` 引用 body，删体后必须一并清理。
+        // 不清理**不会**导致静默错绑（generation 校验会挡住，`build_joint_rows_into`
+        // 把它计入 `joints_skipped`），但会让 `joint_count` 虚高、且每子步为
+        // 死句柄做一次无用查找 —— 故在此就地作废。
+        //
+        // 注意：这里只能把槽位置 `None`，**不能** `retain` 压缩 `joints` ——
+        // id 就是下标，压缩会让所有更大的 id 静默错位。
+        for slot in &mut self.joints {
+            if let Some(spec) = *slot {
+                if spec.body_a() == handle || spec.body_b() == handle {
+                    *slot = None;
+                }
+            }
+        }
+        self.joint_order
+            .retain(|&id| self.joints.get(id as usize).and_then(|s| *s).is_some());
         Ok(())
+    }
+
+    /// 添加关节，返回其 id。
+    ///
+    /// `spec` 的 `body_a` / `body_b` 取自 [`World::handle`]（稠密索引 →
+    /// [`BodyHandle`]），`anchor_a` / `anchor_b` 是**body 局部系**坐标，
+    /// 构建时按 body 旋转转到世界系。
+    ///
+    /// ## id 契约
+    ///
+    /// 返回的 id **单调递增、绝不复用**。这与 `BodySlab` 的 generation 是
+    /// 同一套防「静默错绑」的设计：调用方可以把 id 长期持有，过期后再次
+    /// [`World::remove_joint`] 得到 [`RuntimeError::JointNotFound`]，
+    /// 而不会作用到后来创建的另一个关节上。
+    ///
+    /// ## 拒绝条件
+    ///
+    /// 下列情形返回 [`RuntimeError`]，**不**接受后再静默丢弃：
+    ///
+    /// - `body_a == body_b`（自环；`build_joint_row` 也会拒绝，提前拦下
+    ///   是为了让调用方在 `add_joint` 处就拿到错误）；
+    /// - 任一句柄在本世界中查不到（[`RuntimeError::JointBodyNotFound`]）；
+    /// - 锚点非有限；
+    /// - 距离关节的 `rest_length` 非有限（负值**允许**，按 `0.0` 处理 ——
+    ///   这与 `build_joint_row` 的既有净化规则一致）；
+    /// - 与一个既有活跃关节在 `compare_joint_specs` 下完全相等
+    ///   （内容相同的重复关节只会让同一约束被施加两次刚度）。
+    ///
+    /// # Errors
+    ///
+    /// 见上；另见 [`RuntimeError::BodyCountOverflow`] 之外的入参类变体。
+    pub fn add_joint(&mut self, spec: JointSpec) -> Result<u32, RuntimeError> {
+        if spec.body_a() == spec.body_b() {
+            return Err(RuntimeError::InvalidJoint("关节两端不能是同一个 body"));
+        }
+        for handle in [spec.body_a(), spec.body_b()] {
+            if self.bodies.get(handle).is_none() {
+                return Err(RuntimeError::JointBodyNotFound {
+                    index: handle.index,
+                    generation: handle.generation,
+                });
+            }
+        }
+        if !position_is_finite(spec.anchor_a()) || !position_is_finite(spec.anchor_b()) {
+            return Err(RuntimeError::InvalidJoint("关节锚点必须逐分量有限"));
+        }
+        if let JointSpec::Distance { rest_length, .. } = spec {
+            if !rest_length.is_finite() {
+                return Err(RuntimeError::InvalidJoint("距离关节的静止长度必须有限"));
+            }
+        }
+        // `joint_order` 恒按 `compare_joint_specs` 全序升序，二分定位同时
+        // 完成「插入点」与「是否已存在」的判定（比较相等即内容相同）。
+        let pos = self.joint_order.partition_point(|&id| {
+            self.joints[id as usize]
+                .is_some_and(|s| compare_joint_specs(&s, &spec) == core::cmp::Ordering::Less)
+        });
+        if let Some(&existing) = self.joint_order.get(pos) {
+            if let Some(existing_spec) = self.joints[existing as usize] {
+                if compare_joint_specs(&existing_spec, &spec) == core::cmp::Ordering::Equal {
+                    return Err(RuntimeError::InvalidJoint("与既有活跃关节完全重复"));
+                }
+            }
+        }
+        let id = self.next_joint_id;
+        self.next_joint_id = self.next_joint_id.wrapping_add(1);
+        if self.joints.len() <= id as usize {
+            self.joints.resize(id as usize + 1, None);
+        }
+        self.joints[id as usize] = Some(spec);
+        self.joint_order.insert(pos, id);
+        Ok(id)
+    }
+
+    /// 移除关节（按 [`World::add_joint`] 返回的 id）。
+    ///
+    /// 重复移除同一个 id 返回 [`RuntimeError::JointNotFound`]（id 不复用，
+    /// 故不存在「误删到别的关节」的可能）。删体导致的**连带作废**不走这里 ——
+    /// 那由 [`World::remove_body`] 直接清掉，`remove_joint` 只接受活跃 id。
+    ///
+    /// # Errors
+    ///
+    /// `id` 越界或该槽位已失效时返回 [`RuntimeError::JointNotFound`]。
+    pub fn remove_joint(&mut self, id: u32) -> Result<(), RuntimeError> {
+        let count = self.joint_order.len();
+        let Some(slot) = self.joints.get_mut(id as usize) else {
+            return Err(RuntimeError::JointNotFound { id, count });
+        };
+        if slot.is_none() {
+            return Err(RuntimeError::JointNotFound { id, count });
+        }
+        *slot = None;
+        self.joint_order.retain(|&existing| existing != id);
+        Ok(())
+    }
+
+    /// 活跃关节数。
+    #[inline]
+    #[must_use]
+    pub const fn joint_count(&self) -> usize {
+        self.joint_order.len()
+    }
+
+    /// 按 id 取关节规格（`None` = 不存在或已失效）。
+    #[inline]
+    #[must_use]
+    pub fn joint(&self, id: u32) -> Option<JointSpec> {
+        self.joints.get(id as usize).copied().flatten()
+    }
+
+    /// 按 `compare_joint_specs` 全序升序遍历活跃关节（行序即语义）。
+    ///
+    /// 迭代顺序**与 `add_joint` 的调用顺序无关** —— 这条确定性契约由
+    /// `joint_order` 在插入时即保序维持。
+    pub fn joints(&self) -> impl Iterator<Item = (u32, JointSpec)> + '_ {
+        self.joint_order.iter().filter_map(|&id| {
+            self.joints
+                .get(id as usize)
+                .copied()
+                .flatten()
+                .map(|s| (id, s))
+        })
+    }
+
+    /// `slot_index` → 稠密索引；该槽位无活跃体时返回 `None`。
+    ///
+    /// 依赖 [`World::dense_of_slot`] 由当前子步的 `build_islands` 填好。
+    #[inline]
+    fn dense_of_slot(&self, slot_index: u32) -> Option<u32> {
+        match self.dense_of_slot.get(slot_index as usize) {
+            Some(&dense) if dense != u32::MAX => Some(dense),
+            _ => None,
+        }
     }
 
     /// 改写稠密索引处的位姿（teleport）。
@@ -621,8 +806,27 @@ impl World {
     }
 
     /// 物理岛构建（union-find 连通分量）。
+    ///
+    /// 边集 = **接触边 ∪ 关节边**。关节边不可省：刚性相连的两个 body 若
+    /// 落进不同岛，未来的岛级并行（`KNOWN_GAPS` #2）会让同一个约束在两个
+    /// 独立求解器里各求一次，互相看不见对方的解。
     fn build_islands(&mut self, stats: &mut StepStats) {
-        let mut pairs: Vec<ContactPair> = Vec::with_capacity(self.manifolds.len());
+        // 槽位高水位只增不减，故 `dense_of_slot` 必须按它开长度、而不是按
+        // `body_count`；值填的是**稠密索引**，`rebuild` 的 `body_count`
+        // 参数才是稠密数 —— 两者必须同域。
+        let high_water = self.bodies.slot_high_water();
+        self.dense_of_slot.clear();
+        self.dense_of_slot.resize(high_water, u32::MAX);
+        for (dense, handle) in self.order.iter().copied().enumerate() {
+            if let Some(body) = self.bodies.get(handle) {
+                if (body.slot_index as usize) < high_water {
+                    self.dense_of_slot[body.slot_index as usize] = dense as u32;
+                }
+            }
+        }
+
+        let mut pairs: Vec<ContactPair> =
+            Vec::with_capacity(self.manifolds.len() + self.joint_order.len());
         for manifold in &self.manifolds {
             let (Some(ba), Some(bb)) = (
                 self.bodies.get(manifold.body_a),
@@ -630,10 +834,31 @@ impl World {
             ) else {
                 continue;
             };
-            pairs.push(ContactPair {
-                a: ba.slot_index,
-                b: bb.slot_index,
-            });
+            // 端点一律转成稠密索引：直接用 `slot_index` 会在删体后越界，
+            // 被 `normalize_edges` 当成"越界边"静默丢弃（实测：两球重叠却
+            // 报 2 个岛）。
+            let (Some(a), Some(b)) = (
+                self.dense_of_slot(ba.slot_index),
+                self.dense_of_slot(bb.slot_index),
+            ) else {
+                continue;
+            };
+            pairs.push(ContactPair { a, b });
+        }
+        for (_, spec) in self.joints() {
+            let (Some(ba), Some(bb)) = (
+                self.bodies.get(spec.body_a()),
+                self.bodies.get(spec.body_b()),
+            ) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (
+                self.dense_of_slot(ba.slot_index),
+                self.dense_of_slot(bb.slot_index),
+            ) else {
+                continue;
+            };
+            pairs.push(ContactPair { a, b });
         }
         self.islands.rebuild(self.body_count(), &pairs);
         stats.island_count = self.islands.count() as u32;
@@ -689,6 +914,26 @@ impl World {
             self.keys.extend_from_slice(constraint.keys());
             self.rows.extend_from_slice(constraint.rows());
         }
+        // 关节行**追加在接触行之后** —— 与 `gvpe_constraint::build_frame_rows`
+        // 规定的行序一致，求解器按行序做 Gauss–Seidel 扫描（行序即语义）。
+        // 接触侧仍是上面的手写循环而非 `build_frame_rows` 调用，是为了保住
+        // `warm_start_hits` 的逐接触记账（`BuildReport` 不带该计数）。
+        let joint_cfg = JointConfig {
+            bias_beta: self.cfg.bias_beta,
+            dt: h,
+        };
+        let before_joints = self.rows.len();
+        self.joint_live.clear();
+        self.joint_live.reserve(self.joint_order.len());
+        for &id in &self.joint_order {
+            if let Some(spec) = self.joints[id as usize] {
+                self.joint_live.push(spec);
+            }
+        }
+        let report =
+            build_joint_rows_into(&self.joint_live, &self.bodies, &joint_cfg, &mut self.rows);
+        stats.joint_rows += (self.rows.len() - before_joints) as u32;
+        stats.joints_skipped += report.stats.joints_skipped;
         self.island_rows.rows.clear();
         self.island_rows.rows.extend_from_slice(&self.rows);
         stats.constraint_rows += self.rows.len() as u32;
