@@ -104,6 +104,28 @@ fn support(a: &Shape, b: &Shape, direction: Vec3) -> Vec3 {
 /// 返回 [`GjkResult`]：`Separated` 时 `normal_a_to_b` 指向 B，`distance` >= `EPS`；
 /// `Intersect` 时调用方应转 EPA。
 pub fn gjk(a: &Shape, b: &Shape) -> GjkResult {
+    gjk_outcome(a, b).result
+}
+
+/// GJK 结果 + 终止单纯形（供 EPA 构造初始多面体）。
+///
+/// 单纯形顶点是 **Minkowski 差** `A ⊖ B` 上的点（`support_A(d) - support_B(-d)`），
+/// 且在 `Intersect` 时按构造包含原点 —— 这正是 EPA 初始多面体所需的前提。
+/// `size` 是有效顶点数（1..=4）。
+#[derive(Clone, Copy, Debug)]
+pub struct GjkOutcome {
+    /// 距离 / 相交判定结果。
+    pub result: GjkResult,
+    /// 终止单纯形顶点（仅前 `size` 个有效）。
+    pub points: [Vec3; 4],
+    /// 有效顶点数。
+    pub size: usize,
+}
+
+/// [`gjk`] 的内部实现：额外带回终止单纯形。
+///
+/// 本函数是 [`gjk`] 的唯一实现体；[`gjk`] 只取 `.result`，因此两者输出逐位一致。
+pub fn gjk_outcome(a: &Shape, b: &Shape) -> GjkOutcome {
     // 初始方向：A 中心 → B 中心。两中心重合时退化为 +X 方向。
     let a_center = shape_center(a);
     let b_center = shape_center(b);
@@ -121,7 +143,7 @@ pub fn gjk(a: &Shape, b: &Shape) -> GjkResult {
     for _ in 0..MAX_ITERATIONS {
         if direction == Vec3::ZERO {
             // 原点已在 simplex 内 → 相交
-            return GjkResult::Intersect;
+            return outcome(GjkResult::Intersect, &simplex);
         }
         // 新 support point
         let new_point = support(a, b, direction);
@@ -132,7 +154,7 @@ pub fn gjk(a: &Shape, b: &Shape) -> GjkResult {
             .iter()
             .any(|p| (*p - new_point).length() < EPS)
         {
-            return separated_from_direction(direction);
+            return outcome(separated_from_direction(direction), &simplex);
         }
 
         // 收敛判定：new_point 沿 direction 的投影 < simplex 中最近点投影
@@ -142,24 +164,37 @@ pub fn gjk(a: &Shape, b: &Shape) -> GjkResult {
         let closest_dist = direction.length();
         if new_point.dot(direction) <= 0.0 {
             if closest_dist < EPS {
-                return GjkResult::Intersect;
+                return outcome(GjkResult::Intersect, &simplex);
             }
-            return GjkResult::Separated {
-                distance: closest_dist,
-                normal_a_to_b: direction / closest_dist,
-            };
+            return outcome(
+                GjkResult::Separated {
+                    distance: closest_dist,
+                    normal_a_to_b: direction / closest_dist,
+                },
+                &simplex,
+            );
         }
 
         simplex.push(new_point);
 
         // 用 closest-point-to-origin 缩减 simplex + 更新搜索方向
         if do_simplex(&mut simplex, &mut direction) {
-            return GjkResult::Intersect;
+            return outcome(GjkResult::Intersect, &simplex);
         }
     }
 
     // 达到迭代上限：保守返回分离（避免误报 overlap；调用方应视作 numerical failure）
-    separated_from_direction(direction)
+    outcome(separated_from_direction(direction), &simplex)
+}
+
+/// 打包结果 + 当前单纯形快照。
+#[inline]
+fn outcome(result: GjkResult, simplex: &Simplex) -> GjkOutcome {
+    GjkOutcome {
+        result,
+        points: simplex.points,
+        size: simplex.size,
+    }
 }
 
 /// 由搜索方向构造 `Separated` 结果（distance = |direction|）。
