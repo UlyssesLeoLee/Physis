@@ -21,6 +21,7 @@
 > | v0.13 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.16:把 `cargo doc` 首次加进门禁并记录 26 条既有 rustdoc 告警**。此前五道门禁(`fmt` / `clippy` / `test` / `deny` / 交叉 `check`)**没有一条会碰 rustdoc** —— `rustdoc::broken_intra_doc_links` 与 `private_intra_doc_links` 是 rustdoc 的 lint,`cargo clippy` 根本不跑 rustdoc,所以「clippy 零告警」不代表文档链接是好的。实测 `cargo doc --workspace --no-deps` exit 0 但 6 个 crate 共 26 条告警(`gvpe-solver` 8 / `gvpe-ffi` 8 / `gvpe-graph` 6 / `gvpe-constraint` 6 / `gvpe-math` 3 / `gvpe-runtime` 3,其中 `gvpe-runtime` 那 3 条是本批按岛分区新引入的)。**明确不做选择性修补** —— 只修自己新引入的 3 条会显得比实际干净却留下 26 条既有的,全量清理属独立批次;是否把 rustdoc 纳入门禁**未拍板** |
 > | v0.14 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **735 → 760**（`gvpe-solver` 34 → 40、`gvpe-constraint` 71 → 90,新增 solver 逐位黄金回归 + 关节 warm-start 各一批）;test binary 27 → **28**(新增 `crates/gvpe-solver/tests/golden_split_regression.rs`,已用 `cargo test --no-run --message-format=json` 实测可执行测试目标 12 → **13**,非推断)。新增 §2.17 记录本批两处**刻意偏离**与一条**指令纠错**:①接触路径的 `is_finite() && > 0.0` 守卫**未**照搬到关节 —— 已核实 `joint.rs:567/606/631` 三处为 `lower = NEG_INFINITY, upper = INFINITY`,接触法向是「只推不拉」而关节行**双边**,照搬会静默丢掉所有拉向冲量;②`solve_rows` 故意保持私有,不抢跑扩大公开 API |
 > | v0.15 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **岛级并行第四步:按岛 fan-out 接入帧循环**。`World::substep` 里那唯一一次 `Solver::solve(&mut island_rows, &mut bodies)` 换成「`resize_scratch` 一次 → 按岛号升序逐桶 `solve_rows` → `integrate_and_sleep` 一次」。测试计数按实测同步 **760 → 766 → 772**(`gvpe-runtime` 59 → **65**、`gvpe-solver` 46 不变);test binary 28 → **29**(新增 `crates/gvpe-runtime/tests/golden_island_fanout.rs`)。新增 §2.18 记录:①**逐位等价有明确边界而非无条件定理** —— `sync_friction_bounds` 的 3 行一组判据不检查三行同属一个接触,接触永不误判但**关节行会**,fan-out 消除了该跨桶误配;②**本批零加速**(fan-out 串行,`gvpe-scheduler::pool()` 返回具体 `SequentialPool`,自述不创建 OS 线程),`KNOWN_GAPS` #2 **仍开放**;③`partition_fallbacks` 计数器是「不静默回退」的载体,批准 worker 的越界改动。`KNOWN_GAPS` #4 原称「其余缓冲均跨帧复用」,本批使其**不再成立**(每子步 1 次 `slot_to_dense` 分配),已一并修正并写明**刻意不缓存**的理由 |
+> | v0.16 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **warm-start 拍板落地 + 宽相两处每子步分配归零（两条子代理车道并行）**。①warm-start 按「**降级为统计**」处理：保留 `WorldConfig::warm_start` 与 `warm_start_hits` 但明确标注不改变结果，**出路 2（改求解器形态）记为独立专项**；原文档三句断言（"关闭后堆叠更软更易抖动"等）已被实测证伪，按当前状态陈述改正。新增绊线测试 `warm_start_toggle_does_not_change_results`（240 帧 / 4 体逐位比对，且实证改坏后 FAILED）。②`KNOWN_GAPS` #4 **部分关闭**：BVH 由 `BvhScratch` + `bvh_broad_phase_into` 消掉分配（实测 n=997 单次 **1005 → 0**），`slot_to_dense` 改走 `SlotDenseCache`（守卫由 `order` 快照逐位相等 + 映射长度判定，**不引入 epoch 计数器**；稳态每帧 0 次）。③**复核收窄了上一轮对 `case_it_26` 的指控**（见 §2.19 ④）。测试计数 772 → **787**（+1 本批绊线、+10 车道 A、+4 车道 B），test binary 29 → **30**。新增 §2.19 记录：本批的**两条工具链事故**、三条量具自错、以及 #4 剩下的真缺口 |
 
 ## 1. 前置条件
 
@@ -58,14 +59,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,772 tests)
+### 2.3 全部测试 (~3-5 min,787 tests)
 
 ```bash
-cargo test --workspace --all-features        # 772 passed
+cargo test --workspace --all-features        # 787 passed
 cargo test --workspace --no-default-features # 772 passed
 ```
 
-两种 feature 组合均为 **772 passed**(2026-10-06 实测,`--jobs 2`,0 处 LNK1104)。若失败,**不**直接 merge。
+`--all-features` 组合实测 **787 passed**(2026-10-06,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -126,7 +127,7 @@ cargo test --workspace --no-default-features # 772 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 772。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 787。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -842,6 +843,61 @@ ascending_island_order` 断言的是**迭代器实际吐出的访问序列**(各
 
 **未做**:`order_preserved() == false` 的帧未做逐位钉定 —— 交错簇帧只能通过 ① 的
 关节误配产生差异,已文档化但未构造测试场景。
+
+### 2.19 本批的三条"量具/工具"事故 + #4 剩下的真缺口(2026-10-06)
+
+**① 门禁数字被两个后台任务串写覆盖。** 本批中途先后拿到 `772`(看起来没变)、
+`60`(gvpe-runtime lib 测试数)两个数,都与源码事实矛盾:`cargo test -p gvpe-runtime
+--lib -- --list` 明确列出 **61** 项且含本批新增的 `warm_start_toggle_does_not_change_results`。
+真因是**多个后台任务同时往同一个 `D:\Temp\g-test.log` 写**,后写的覆盖先写的。
+**后果**:一度差点把"测试没被算进去"当成"新测试没跑"。
+**规则**:每个后台构建任务用**独立日志路径**,且不要在同一 target dir 上并发。
+
+**② 文件 mtime 让 cargo 跳过重编,于是门禁跑的是旧二进制。** 上条那个 `60` 就是
+这么来的。`cargo test --workspace` 报了 60 个 lib 测试,新测试**根本没执行**。
+仅 `touch` 全仓 `crates/**/*.rs` 后重跑,数字变成 61、新测试出现在输出里、总数
+`772 → 773`。判据与老坑(恢复文件副本后必须 touch)同源:**改了文件不等于
+cargo 会重编**。
+
+**③ 绊线测试自己先写错了一条断言。** `warm_start_toggle_does_not_change_results`
+最初还断言 `a.warm_start_hits == b.warm_start_hits`,实测 `left: 6 / right: 0` ——
+那个计数器**恰恰就是这个开关要改变的东西**。断言已删并在测试里留注释记明。
+**这是"量具报错先怀疑量具"的又一次**:报错的量具是本批自己写的。
+
+**④ 复核并收窄了上一轮对 `case_it_26` 的指控(它不该被改)。** 上一轮记着"该断言
+在给幻影值背书,旧行为下 step 2 的 `applied` 恒为 0"。本批复核发现:
+`case_it_26` 走 `SolverConvergenceScenario::solve_once` → [`Solver::solve`] 的
+**全量路径**,行切片 `self.island.rows` 跨调用**持久**,`sync_friction_bounds` 在
+第 2 次 solve 开头读到的确实是第 1 次解出的 λ ⇒ **"warm-start 生效"这句注释是
+对的**,`0.6` 是真实收敛值。真正的 no-op 只发生在 `gvpe-runtime` 的**分区路径**。
+仍未核实的是"冲量是否真的到达 body",而本仓**搜不到 `applied` 字样**,该结论的
+出处无法复现。故 `case_it_26` 本批**一字未动**,列为出路 2 专项的前置核查项。
+**缺证据比错标安全。**
+
+**⑤ 两条 clippy 红灯都不是本批引入的。** `gvpe-solver/src/lib.rs` 的 `Box2D` 与
+`gvpe-runtime/src/world.rs` 的 `swap_remove` 缺反引号,触发 `clippy::doc_markdown`
+(`-D warnings` 下 exit 101)。前者由 `35b2003`(上一批的**纯文档** commit)引入,而
+该批的门禁记录里**没有 clippy** —— 这次补跑才暴露;后者在车道 B 的代码里,其门禁
+在隔离 target dir 上跑且屏蔽了该 lint,也没暴露。两条都已加反引号修掉,**未加任何
+`allow`**。教训:**文档 commit 同样会破 clippy 门禁,门禁清单不能因为"只改文档"
+就少跑一道。**
+
+**⑥ E: 盘工具链突发不可执行(本批最大的一次环境事故)。** 跑门禁时
+`E:\DevCache\rustup` 上的**全部**可执行文件(`cargo.exe` / `rustc.exe` /
+`clippy-driver.exe`,以及无关的 `cbindgen.exe`)一律返回**拒绝访问**;起因是一次
+`clippy-driver` 崩溃(exit `0xc000012d`)后残留两个卡死的 `cargo` 进程。清掉进程后
+仍不可执行,Defender 已停、ACL 正常、E: 可读、无 `Zone.Identifier`。
+改用本机**第二份** 1.98.1 toolchain(`C:\Users\leo19\.rustup`)直连,`rustc 1.98.1
+(48a229cea 2026-09-01)` 与 `rust-toolchain.toml` 的 pin **一致**,门禁才跑得动。
+**未做的门禁**:4 个交叉 target 的 `cargo check`、`cargo doc`、`cargo deny` —— 
+E: 工具链不可用时本轮没有可信替代,**没有拿旧结果充数**。
+
+**⑦ `KNOWN_GAPS` #4 剩下的真缺口(别把"分配归零"读成"宽相变快了")。** 本批消掉的是
+**堆分配**,不是**构建成本**:BVH 仍是每子步从零建树,`O(n log² n)` 一分没少。
+`gvpe-collision/src/lib.rs` 的性能实测表早就写明:grid 布局下 BVH **构建 44.6ms vs**
+**遍历 5.8ms**,构建成本是遍历的近 8 倍。要真正摊销需把树提升为可持久化结构
+(refit / 增量插入),而那会改变 pair **顺序** → 改变行序 → 需要重录全部黄金值。
+故本批**刻意不做**,只把分配这一层拿掉。
 
 ## 3. 已知坑
 

@@ -19,6 +19,65 @@
 > 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.12 的帧循环闭环"汇总。
 > 每条都能在 git 历史中找到对应 commit;没有 commit 支撑的内容不写入本文件。
 
+**宽相两处每子步堆分配归零 + warm-start 降级为统计(v0.16,2026-10-06)
+
+两条子代理车道并行(`worktree bvh-reuse` / `worktree slot-cache`),加一条
+接线,合计 772 → **787** tests(test binary 29 → 30),黄金常量零改动。
+
+- `gvpe-collision` 新增 `BvhScratch` + `build_bvh_into` + `bvh_broad_phase_into`。
+  宽相每子步单次分配从 **1005 次**(n=997)降到 **0 次**(预热后)。关键是把
+  `build_node` 里每节点一份的 `sorted` 拷贝换成原地排序,并额外接管了
+  `slice::sort_by` **自己的归并缓冲** —— 只做前者在近似有序的场景下仍会分配,
+  而那些场景的读数是**假零**(`sort_by` 走"已排序"捷径)。既有 `build_bvh` /
+  `collect_pairs` / `bvh_broad_phase` 签名与语义不变,pair 集合**与顺序**逐元素
+  相同(退化输入电池逐条实测,含 NaN / ±Inf)。
+- `gvpe-runtime` 的 `World::broad_phase` 改走上述入口,`pairs` 由整体替换改为
+  **就地清空重填**,容量跨帧留下。
+- `gvpe-runtime` 的 `slot_to_dense` 改走 `SlotDenseCache`:有效性判据是**真实
+  输入**(`order` 快照逐位相等 + 映射长度 == `slot_high_water`),**刻意不用** epoch
+  计数器 —— 后者漏一个改动点就静默返回过期映射。稳态下每帧 `substeps` 次调用全部
+  命中,每帧 0 次分配。公开的只读 `partition_rows_by_island` 仍现算(每帧一次
+  而非每子步一次,且不该为填缓存把纯查询放宽成 `&mut self`)。
+- **`WorldConfig::warm_start` 的文档按实测改正**。原文三句断言("把上一帧法向冲量
+  带到本帧初值"/"关闭后堆叠会明显更软且更易抖动"/"也是判定抖动的对照开关")
+  **已被证伪**:求解结果从不写回 `self.rows`,240 帧 / 60 位末态下开关两侧逐位
+  相同而 `warm_start_hits` 照常累加到 1995。2026-10-06 拍板按「**降级为统计**」
+  处理:保留旋钮与计数并标注不改变结果,「改求解器形态」记为**独立专项**。
+  新增绊线测试 `warm_start_toggle_does_not_change_results` 钉住该行为 —— 它一旦
+  失败即说明 warm-start 真的生效了,必须重新走一次拍板,而**不是**把断言改回去。
+
+### Fixed
+
+- 两条 `clippy::doc_markdown` 红灯(`gvpe-solver` 的 `Box2D`、`gvpe-runtime` 的
+  `swap_remove` 缺反引号)。前者由 `35b2003` 这个**纯文档** commit 引入,而该批
+  门禁清单里没有 clippy;后者在车道 B 的代码里,其门禁屏蔽了该 lint。两条均加反引号
+  修掉,**未加任何 `allow`**。
+
+### Changed
+
+- `KNOWN_GAPS` #4 由**开放**改**部分关闭**:两处每子步分配已消掉,**构建成本未摊销**。
+  BVH 仍是每子步从零建树(`grid` 布局下构建 44.6ms vs 遍历 5.8ms),要摊销需持久化
+  树,而那会改变 pair 顺序 → 行序 → 需要重录全部黄金值,故**刻意不做**。
+- `gvpe-constraint` `KNOWN_GAPS` #10 的接线目标随 warm-start 拍板**一并冻结**,
+  不再是"等上游修完就接"。
+
+### 复核(非变更)
+
+- 复核并**收窄**了上一轮对 `gvpe-it` 的 `case_it_26` 的指控:该测试走
+  `Solver::solve` 全量路径,行切片跨调用持久,λ 真的 carry over,所以"warm-start
+  生效"的注释是对的、`0.6` 是真实收敛值。真正的 no-op 只发生在 `gvpe-runtime` 的
+  分区路径。该测试本批**一字未动** —— 未核实的部分(冲量是否到达 body)缺证据,
+  缺证据比错标安全。
+
+### 环境事故(记录,影响本轮门禁覆盖面)
+
+- E: 盘工具链**全部可执行文件**突发返回"拒绝访问"(起因一次 `clippy-driver` 崩溃
+  残留卡死进程)。改用本机第二份 1.98.1 toolchain 直连(与 `rust-toolchain.toml` 的
+  pin 一致)完成门禁。**未跑**:4 个交叉 target 的 `cargo check`、`cargo doc`、
+  `cargo deny` —— 本轮无可信替代,未拿旧结果充数。详见
+  `BUILD_VERIFICATION.md` §2.19。
+
+
 ### Added
 
 **关节行 warm-start(`gvpe-constraint`,v0.15 —— 关闭「关节未接 warm-start」残留)**
