@@ -14,7 +14,8 @@
 //! 1. `gvpe-ffi` 回归成薄绑定层（per `30_integration_test_spec_template.md`
 //!    §依赖矩阵「`gvpe-ffi` 仅依赖 `gvpe-runtime` + 必要的 `gvpe-core`」）；
 //! 2. 物理行为可以在纯 Rust 侧被测试，不必绕 C ABI；
-//! 3. island 批次已经就绪，接 `gvpe-scheduler` 并行时不需要再拆管线。
+//! 3. island 批次已经就绪，**按岛 fan-out 的求解已接上**（仍是串行，见
+//!    `KNOWN_GAPS` #2）；接 `gvpe-scheduler` 的真并行时不需要再拆管线。
 //!
 //! ## 用法
 //!
@@ -42,9 +43,9 @@
 //! | # | 缺口 | 状态 | 说明 |
 //! |---|---|---|---|
 //! | 1 | 关节（joint）接入帧循环 | **已关闭**（2026-10-06） | [`World::add_joint`] / [`World::remove_joint`] 收 `gvpe_constraint::JointSpec`（球窝 / 距离 / 固定）。关节在管线第 7 步产出约束行、**追加在接触行之后**（与 `build_frame_rows` 行序一致），并在第 5 步作为 union-find 边参与岛构建 → 刚性相连的两体必落进同一岛。关节 id 单调递增、绝不复用（`remove_body` 连带作废引用它的关节）。**未覆盖**：C ABI 侧尚无关节入口（`gvpe-ffi` 本批未动） |
-//! | 2 | 岛级并行未启用 | **开放**（2026-10-06 已完成第一步） | `build_islands` 已产出 `Islands::batches()`（按岛号升序、顺序稳定），但求解按行序串行。串行是**确定性的前提**之一；接 `gvpe-scheduler` 时须保证岛内行序不变、岛间顺序固定。**进度**：[`World::partition_rows_by_island`] 已落地 —— 约束行按岛稳定分区（每岛一桶、含空岛），并以类型不变量 + 构造期断言证明「不丢不重 / 桶内逐位忠实 / 两端点同岛」。**求解路径一字未改**，本方法**无任何生产调用方**；不能逐岛调 [`gvpe_solver::Solver::solve`]，它内部 `integrate` / `tick_sleep` / `flush_scratch` 都遍历**整个** `BodySlab`，逐岛调会让每个 body 被积分 N 次并抹掉其他岛的累积冲量 |
+//! | 2 | 岛级并行未启用 | **开放**（2026-10-06 已完成按岛 fan-out，仍缺线程） | 求解已按物理岛**分区串行**跑完：`World::substep` 的求解阶段是「`resize_scratch` 一次 → 按岛号升序逐桶 `Solver::solve_rows` → `Solver::integrate_and_sleep` 一次」。分区由 [`RowPartition`] 承担，每岛一桶（含无行的空岛），以类型不变量 + 构造期断言保证「不丢不重 / 桶内为输入行序的子序列且逐位忠实 / 两端点同岛」。**数值零变化**：123 个 `to_bits()` 的 golden 回归（`tests/golden_island_fanout.rs`）钉住 4 岛场景（接触 + 摩擦 + 堆叠 + 入睡体 + 关节 + 空桶）在 480 帧 × 4 子步下逐位不变。**本批不引入线程**：`gvpe-scheduler` 的 `pool()` 返回具体 `SequentialPool`，其文档自述"不创建任何 OS 线程"，故这一批买到的是**保正确性的分解 + 上线程的接缝，没有任何加速**。**剩下的那一步**才是真并行：把 `Solver::solve_rows` 放到多个 OS 线程上按岛并发（届时各岛不共享 body 是前提，也是本仓已钉住的前提）。**不得**按岛逐个调 [`gvpe_solver::Solver::solve`] —— 它内部 `integrate` / `tick_sleep` 遍历整个 `BodySlab`，逐岛调会让每个 body 被积分 N 次 |
 //! | 3 | CCD / speculative contacts | **开放** | 无连续碰撞检测，大 `dt` 下可穿透。护栏只保证「不发散」，不保证「不穿透」 |
-//! | 4 | 宽相每子步重建 BVH | **开放** | `gvpe_collision::build_bvh` 无复用入口（`Bvh` 私有节点池不暴露 `clear`），故 `bvh_broad_phase` 每子步有 1 次分配；其余缓冲（`aabbs` / `shapes` / `pairs` / `rows` / `manifolds`）均跨帧复用 |
+//! | 4 | 宽相每子步重建 BVH | **开放** | `gvpe_collision::build_bvh` 无复用入口（`Bvh` 私有节点池不暴露 `clear`），故 `bvh_broad_phase` 每子步有 1 次分配；跨帧复用的是 `aabbs` / `shapes` / `pairs` / `rows` / `manifolds` 与 `RowPartition` 的桶（岛数不变时保 `Vec` 容量，见 `RowPartition::rebuild_into`）。**按岛 fan-out 引入的第 2 处每子步分配**：`World::slot_to_dense` 现算 `slot_index` → 稠密索引映射，返回新 `Vec`，故 `solve_partitioned` 每子步有 1 次分配。**为什么留着不缓存**：它与 `dense_of_slot` 同源同构，区别是「现算 vs 读缓存」——增删体后不步进就调用分区 API 时，缓存会是旧的，而稠密索引已整体左移，读旧缓存 = 本仓被咬过两次的「静默重映射的索引」。为省一次小分配去换掉这条安全性不值，故保留现算并在此登记 |
 //! | 5 | 恢复系数（restitution）未消费 | **开放** | `gvpe_solver::ConstraintRow` 无该字段（`gvpe-constraint` 侧 `KNOWN_GAPS` #4 同一根因）。当前碰撞是**完全非弹性**的 |
 //! | 6 | 惯量张量仅对角 | **开放** | 沿用 `gvpe_solver::RigidBody` 的 MVP 简化（主轴对齐世界轴），斜对角惯量走 `gvpe-math::Mat3` 扩展 |
 //!

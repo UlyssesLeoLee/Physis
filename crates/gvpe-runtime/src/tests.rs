@@ -1190,15 +1190,17 @@ fn removing_a_body_invalidates_the_joints_that_referenced_it() {
     assert_eq!(w.joint_count(), 1);
 }
 
-// ─────────────────── 约束行按岛分区（`KNOWN_GAPS` #2 前置） ───────────────────
+// ───────────── 约束行按岛分区（`KNOWN_GAPS` #2 的 fan-out 单元） ─────────────
 //
 // 分区的忠实性断言（不丢 / 不重 / 逐位 / 端点同岛）需要拿**输入行序**做对照，
 // 而 `World::rows` 是私有缓冲，故那部分放在 `world.rs` 的白盒测试模块里。
 // 本节只用**公开 API** 验证调用方唯一拿得到的交叉校验：分区的桶序 / 桶数必须
-// 与 `StepStats::island_count` 报出的岛统计对得上 —— 未来的 `gvpe-scheduler`
-// fan-out 就是靠这条把"调度单元"和"岛"对齐的。
+// 与 `StepStats::island_count` 报出的岛统计对得上 —— 求解阶段的按岛 fan-out
+// 就是靠这条把"调度单元"和"岛"对齐的。
 //
-// 注意：分区**不改变求解行为**，`KNOWN_GAPS` #2 仍是开放。
+// 注意（v0.15）：求解**已经**按岛 fan-out（串行），`KNOWN_GAPS` #2 仍开放
+// （缺的是线程）。本节因此钉的是"分区与岛统计一致"这条不变式，而"fan-out
+// 不改数值"由 `tests/golden_island_fanout.rs` 的 123 个 `to_bits()` 负责。
 
 /// 3 簇互不相连：簇 0 / 簇 1 靠接触相连，簇 2 零接触、靠距离关节相连。
 fn three_cluster_world() -> World {

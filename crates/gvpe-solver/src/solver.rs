@@ -158,7 +158,8 @@ impl Solver {
 
     /// 覆盖时间步长。
     ///
-    /// `dt` 被 [`Solver::integrate`] 用作位置推进步长，也参与
+    /// `dt` 被 [`Solver::integrate_and_sleep`] 的积分阶段用作位置推进步长，
+    /// 也参与
     /// `gvpe_constraint::ContactConfig` 侧的 Baumgarte 换算（那边由调用方
     /// 自行同步）。帧循环按 `dt / substeps` 分子步推进，所以同一个
     /// [`Solver`] 实例在一帧内要改 `iterations` 次以上 —— 本方法是为此
@@ -178,41 +179,34 @@ impl Solver {
     /// 摩擦 box 同步：按约定，约束布局 = `[normal, t1, t2, normal, t1, t2, ...]`
     /// （每 3 行一接触组）。其它布局下跳过 box 更新（仅做静态上下界）。
     ///
-    /// ## 三段结构（`KNOWN_GAPS` #2 的前置拆分）
+    /// ## 三段结构（`KNOWN_GAPS` #2 的按岛 fan-out 接缝）
     ///
     /// 本方法现在是三步薄壳，顺序与拆分前逐字一致：
     ///
     /// 1. [`Solver::resize_scratch`] —— 按 `slot_high_water()` 定冲量 scratch 尺寸。
     /// 2. [`Solver::solve_rows`] —— 全部行的 GS 扫描（`iterations` 轮）。
-    /// 3. [`Solver::integrate`] + [`Solver::tick_sleep`] —— **整世界阶段，各调一次**。
+    /// 3. [`Solver::integrate_and_sleep`] —— **整世界阶段，一次**（内部
+    ///    `integrate` + `tick_sleep`）。
     ///
-    /// 为什么第 3 步必须留在 `solve` 而不能下沉进 `solve_rows`：按岛逐个调用
-    /// `solve` 会让 `integrate` 跑 N 次（每个 body 被积分 N 次），而
-    /// `accumulated_force` 的无条件清零会在**第一次** `integrate` 就把本子步的
-    /// 外力吃掉，后面 N-1 次无外力可施。`flush_scratch` 已按行集成员收窄
-    /// （见其文档），不再是这条理由。拆出 `solve_rows` 之后，
-    /// 「行迭代」与「整世界阶段」在类型上就分开了，下一批把
-    /// `solve_rows` 按岛调用时，`integrate` / `tick_sleep` 天然仍只跑一次。
+    /// 为什么第 3 步必须整段留在最后：按岛逐个调用 `solve` 会让 `integrate`
+    /// 跑 N 次（每个 body 被积分 N 次），而 `accumulated_force` 的无条件清零会
+    /// 在**第一次** `integrate` 就把本子步的外力吃掉，后面 N-1 次无外力可施。
+    /// `flush_scratch` 已按行集成员收窄（见其文档），不再是这条理由。拆出
+    /// `solve_rows` 之后，「行迭代」与「整世界阶段」在类型上就分开了：调用方
+    /// 可以把第 2 步按岛跑 N 遍，而第 1 / 3 步仍然各只跑一次。
     ///
-    /// 本批次 `solve_rows` 收到的仍是**全部行**，不做任何按岛限制 ——
-    /// 这一批只做结构准备，数值行为一个 bit 都不变
-    /// （回归锚点见 `tests/golden_split_regression.rs`）。
+    /// 真正按岛 fan-out 的调用方是 `gvpe-runtime` 的 `World::substep`
+    /// （`gvpe-runtime` 侧可见），它走的是同样这三步、只是第 2 步按岛切块。
+    /// 本方法保持"整份行序一次"的行为，供不需要分块的调用方使用。
     pub fn solve(&mut self, island: &mut Island, bodies: &mut BodySlab) -> Result<(), SolverError> {
         if bodies.is_empty() {
             return Ok(());
         }
-        // scratch 按槽位上界定尺寸（理由见 `resize_scratch` 的文档）。
+        // 三个阶段依次各调一次 —— 与拆分前的顺序逐字一致，见本方法文档
+        // 「三段结构」一节。
         self.resize_scratch(bodies);
-
-        // GS 行迭代（全部行；按岛限制留给下一批）。
         self.solve_rows(&mut island.rows, bodies)?;
-
-        // 积分活跃 body（应用 scratch + accumulated force）。
-        self.integrate(bodies);
-
-        // sleep tick。
-        self.tick_sleep(bodies);
-
+        self.integrate_and_sleep(bodies);
         Ok(())
     }
 
@@ -221,7 +215,15 @@ impl Solver {
     /// 从 [`Solver::solve`] 原样搬出。**为什么按槽位上界而不是 `len`**：
     /// `slot_index` 由 `BodySlab` 的单调游标分配，删过 body 后 `slot_index`
     /// 可以 `>= len`；按 len 开会把这些 body 的冲量静默丢掉。
-    fn resize_scratch(&mut self, bodies: &BodySlab) {
+    ///
+    /// ## 为什么现在它是 `pub`
+    ///
+    /// 按岛 fan-out 的调用方（`gvpe-runtime`）需要"整份行集扫 N 轮"这件事
+    /// 只做**一次**：先按整片 `BodySlab` 定好 scratch 尺寸，再把行集切成一块块
+    /// 逐块调 [`Solver::solve_rows`]。尺寸若按每块各定一次，`clear` + `resize`
+    /// 会把**前一块**累积的冲量清成 0 —— 那正是 `KNOWN_GAPS` #2 那条
+    /// "别岛的冲量被抹掉"的坑。
+    pub fn resize_scratch(&mut self, bodies: &BodySlab) {
         let n_slots = bodies.slot_high_water();
         self.scratch_lin.clear();
         self.scratch_lin.resize(n_slots, Vec3::ZERO);
@@ -240,21 +242,33 @@ impl Solver {
     ///
     /// 本方法**只碰约束行 + 冲量 scratch**，不推进位置、不清
     /// `accumulated_force`、不 tick sleeping —— 那三件事属于
-    /// [`Solver::integrate`] / [`Solver::tick_sleep`]，由调用方在
-    /// **所有**行集跑完之后各调一次。因此按岛逐个调用本方法是安全的：
-    /// [`Solver::flush_scratch`] 已按 `rows` 的成员收窄，既不会施加别岛的
-    /// 冲量、也不会清掉别岛累积的冲量。
+    /// [`Solver::integrate_and_sleep`]，由调用方在**所有**行集跑完之后调
+    /// 一次。因此按岛逐个调用本方法是安全的：[`Solver::flush_scratch`] 已按
+    /// `rows` 的成员收窄，既不会施加别岛的冲量、也不会清掉别岛累积的冲量。
+    ///
+    /// ## 前置条件（按岛 fan-out 的调用方必须遵守）
+    ///
+    /// 1. **先调一次 [`Solver::resize_scratch`]**（覆盖整片 `BodySlab` 的
+    ///    槽位上界）。否则第一次 flush 会因 scratch 为空而直接返回，本行集
+    ///    解出来的冲量无处累积。
+    /// 2. **`rows` 必须只属于一个岛**。跨岛混在一段里会让
+    ///    [`Solver::sync_friction_bounds`] 的 3 行一组识别跨过岛边界。
+    /// 3. **全部行集跑完之后调一次 [`Solver::integrate_and_sleep`]**。
+    ///
+    /// 违反第 1 条的表现是"冲量被静默丢弃"；违反第 2 条会改变摩擦 box 的
+    /// 上下界；违反第 3 条则每个 body 只被积分一次（而不是每行集一次）。
     ///
     /// ## 提前返回的语义
     ///
     /// - `rows` 为空 → 直接 `Ok(())`，一个扫描都不跑（等价于原先
-    ///   `if !island.is_empty()` 那一层 guard）。
+    ///   `if !island.is_empty()` 那一层 guard）。**空岛因此是安全的**：
+    ///   `gvpe-runtime` 的 fan-out 会照样访问每个桶，空桶即空跑一趟。
     /// - 任一行 `solve_row` 报错 → 立刻向上传播，**不**跑剩余扫描。
     ///   原实现同样是在这里 `?` 出 `solve`、从而整个 `integrate` /
     ///   `tick_sleep` 都被跳过 —— 本方法保持了这一点。
     ///
     /// `iterations` 仍按 `max(1)` 兜底（配置为 0 时至少扫一轮）。
-    fn solve_rows(
+    pub fn solve_rows(
         &mut self,
         rows: &mut [ConstraintRow],
         bodies: &mut BodySlab,
@@ -510,6 +524,32 @@ impl Solver {
                 );
         }
         Ok(())
+    }
+
+    /// 整世界阶段：积分活跃 body（应用 scratch 冲量 + `accumulated_force`），
+    /// 然后 tick sleeping。**两者各只应调用一次。**
+    ///
+    /// ## 为什么把 `integrate` + `tick_sleep` 捆成一个 `pub` 方法
+    ///
+    /// 这两段都是**整世界**语义，与行集无关：按岛逐个调用会让每个 body 被
+    /// 积分 N 次，而 `accumulated_force` 的无条件清零会在**第一次** `integrate`
+    /// 就把本子步的外力吃掉，后面 N-1 次无外力可施。所以它们**不能**下沉进
+    /// [`Solver::solve_rows`]。
+    ///
+    /// 捆成一个方法而不是各自 `pub`，是为了让"只能整体调一次"这件事在
+    /// **类型上**更明显：外部能看到的最小整世界单元就是"积分 + sleep"，
+    /// 调用方无法只调其中一半。`Solver::solve` 自身也走这个入口，因此三段结构
+    /// 只有**一处**实现。
+    ///
+    /// # Panics
+    ///
+    /// 无。本方法不索引任何可能越界的下标之外的东西（与 `integrate` /
+    /// `tick_sleep` 一样：scratch 越界由 `idx < lin.len()` 守卫）。
+    pub fn integrate_and_sleep(&self, bodies: &mut BodySlab) {
+        // 积分活跃 body（应用 scratch + accumulated force）。
+        self.integrate(bodies);
+        // sleep tick。
+        self.tick_sleep(bodies);
     }
 
     /// 积分活跃 body。

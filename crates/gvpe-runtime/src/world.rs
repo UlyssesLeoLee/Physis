@@ -36,9 +36,10 @@
 //!
 //! ## 不做什么
 //!
-//! - 不并行（`gvpe_island::Islands` 已产出按岛分组的批次，`gvpe-scheduler`
-//!   可据此 fan-out；当前求解器吃的是**单个大 `Island`**（含全部行），
-//!   岛划分目前只用于 `StepStats` 统计）；
+//! - 不并行：求解**已按岛分区 fan-out**（见 `World::solve_partitioned` 的
+//!   说明），但仍是**串行**的 —— 本仓至今没有创建任何 OS 线程
+//!   （`gvpe-scheduler` 的 `pool()` 返回具体 `SequentialPool`，其文档自述
+//!   "不创建任何 OS 线程"）。岛级**并行**见 `KNOWN_GAPS` #2，仍开放；
 //! - 不做连续碰撞检测（CCD）与穿透后回溯（speculative contacts）。
 
 use gvpe_collision::{ContactManifold, Shape};
@@ -49,7 +50,7 @@ use gvpe_constraint::{
 use gvpe_core::BodyHandle;
 use gvpe_island::{ContactPair, IslandId, Islands};
 use gvpe_math::{Aabb, Quat, Vec3};
-use gvpe_solver::{BodySlab, ConstraintRow, Island, SleepState, Solver, SolverConfig};
+use gvpe_solver::{BodySlab, ConstraintRow, SleepState, Solver, SolverConfig};
 
 use crate::config::{StepStats, WorldConfig};
 use crate::error::RuntimeError;
@@ -140,18 +141,22 @@ impl BodyDesc {
     }
 }
 
-// ─────────────────── 约束行按岛分区（`KNOWN_GAPS` #2 的前置） ───────────────────
+// ───────────── 约束行按岛分区（`KNOWN_GAPS` #2 的 fan-out 单元） ─────────────
 //
-// 本节**不改变求解行为**：`Solver::solve` 仍然拿单个大 `Island`（含全部行）
-// 跑完整帧，`KNOWN_GAPS` #2「岛级并行未启用」**仍是开放**。这里交付的只有
-// 「把行按岛切开」这件数据结构，并把它做成**构造期即校验**的验证类型，让
+// 分区是 `World::solve_partitioned` 的 fan-out 单元：每个物理岛一个桶（**含
+// 无行的空岛**），桶序 = 岛号升序。它被做成**构造期即校验**的验证类型，让
 // "分区忠实于输入"成为类型不变量，而不是注释里的一句承诺。
 //
-// 刻意**不**做成「按岛逐个调 `solve`」：那是错的 —— `solve` 是 whole-world
-// 的（内部 `integrate` / `tick_sleep` / `flush_scratch` 全都遍历整个
-// `BodySlab`），调 N 次会把每个体积分 N 次、并把别的岛累积的冲量清零。
-// 真正的岛级并行要等 `gvpe-scheduler` 侧提供「按岛 fan-out + 岛内行序不变」
-// 的求解入口，本仓的 `Solver` 尚无此入口。
+// 「为什么不能按岛逐个调 `Solver::solve`」这条曾经的前提**仍然成立**：
+// `solve` 是 whole-world 的（内部 `integrate` / `tick_sleep` 都遍历整个
+// `BodySlab`），调 N 次会把每个体积分 N 次。fan-out 走的是
+// `Solver::resize_scratch` / `Solver::solve_rows` / `Solver::integrate_and_sleep`
+// 三段式（`gvpe-solver` 侧为此开了最小接缝），整世界阶段只跑一次。
+//
+// **`KNOWN_GAPS` #2 仍然开放**：fan-out 是**串行**的。`gvpe-scheduler` 的
+// `pool()` 返回具体 `SequentialPool`，其文档自述"不创建任何 OS 线程"，所以
+// 本仓至今**没有任何线程**。这里买到的是保正确性的分解 + 上线程的接缝，
+// **没有加速**。
 
 /// 行分区失败原因。
 ///
@@ -275,20 +280,19 @@ pub struct RowPartition {
 }
 
 impl RowPartition {
+    /// 空的分区（零个桶）。只能被 `rebuild_into` 填充。
+    const fn empty() -> Self {
+        Self {
+            buckets: Vec::new(),
+            order_preserved: false,
+        }
+    }
+
     /// 构造并校验一个分区（**唯一**构造路径）。
     ///
-    /// # 参数
-    ///
-    /// - `rows`：输入行序（`World` 末次子步的约束行）。
-    /// - `islands`：同一子步的岛映射，其 body 域必须是**稠密**域。
-    /// - `bodies`：body 池；用于**带 generation 校验**地把句柄解成槽位。
-    /// - `slot_to_dense`：`BodySlab::slot_index` → 稠密索引，长度按
-    ///   `slot_high_water` 开、值才是稠密索引（两者必须同域）。
-    /// - `dense_body_count`：当前稠密 body 数，用于索引域守卫。
-    ///
-    /// # Errors
-    ///
-    /// 见 [`RowPartitionError`]。
+    /// 见 [`Self::rebuild_into`] —— 本方法只负责"新建一个空壳再填"。
+    /// 分区是 `World` 每子步都要重建的东西，所以生产路径走
+    /// `rebuild_into`（复用桶的容量），本方法只服务于"一次性快照"的场合。
     fn build(
         rows: &[ConstraintRow],
         islands: &Islands,
@@ -296,6 +300,33 @@ impl RowPartition {
         slot_to_dense: &[u32],
         dense_body_count: u32,
     ) -> Result<Self, RowPartitionError> {
+        let mut partition = Self::empty();
+        partition.rebuild_into(rows, islands, bodies, slot_to_dense, dense_body_count)?;
+        Ok(partition)
+    }
+
+    /// 就地重建分区（**唯一**填充路径，与 [`Self::build`] 同一份逻辑）。
+    ///
+    /// # 为什么要有"就地"这一版
+    ///
+    /// 求解路径每子步都要一份分区（[`crate::World::solve_partitioned`]）。
+    /// 每次 `build` 一份新的意味着**每子步 × 每岛**两次 `Vec` 分配
+    /// （`rows` / `source`），而分区内容在下一次重建时会被整体丢弃 ——
+    /// 这正是 `KNOWN_GAPS` #4 记的那类"缓冲没有跨帧复用"的退化。
+    /// 就地重建时，岛数不变就只清内容、刷新岛号，容量全部留下。
+    ///
+    /// # 出错时的状态
+    ///
+    /// 返回 `Err` 时 `self` 的内容**未定义**（可能已清空或半填）——
+    /// 调用方必须丢弃它，不得读取。本类型没有"部分有效"这种状态。
+    fn rebuild_into(
+        &mut self,
+        rows: &[ConstraintRow],
+        islands: &Islands,
+        bodies: &BodySlab,
+        slot_to_dense: &[u32],
+        dense_body_count: u32,
+    ) -> Result<(), RowPartitionError> {
         // ── 索引域守卫（第一道，先于任何逐行解析）─────────────────────────
         // `Islands` 只在 `build_islands` 里刷新。增删体后不步进就查，拿到的是
         // 上一帧的 `island_of_body` —— 而稠密索引已整体左移，按它解析出的岛号
@@ -310,19 +341,26 @@ impl RowPartition {
         // 桶与 `Islands::batches()` 一一对应、按岛号升序（**含无行的空岛**）：
         // 调度侧 fan-out 的单元数必须等于岛数，否则"有行的岛"会被漏掉；而
         // 桶序稳定正是确定性契约（DEC-006）要求的。
-        let mut buckets: Vec<RowBucket> = islands
-            .batches()
-            .iter()
-            .map(|batch| RowBucket {
+        let batches = islands.batches();
+        if self.buckets.len() == batches.len() {
+            // 岛数不变：复用 `rows` / `source` 的容量，只清内容 + 刷新岛号。
+            for (bucket, batch) in self.buckets.iter_mut().zip(batches) {
+                bucket.island = batch.island;
+                bucket.rows.clear();
+                bucket.source.clear();
+            }
+        } else {
+            self.buckets.clear();
+            self.buckets.extend(batches.iter().map(|batch| RowBucket {
                 island: batch.island,
                 rows: Vec::new(),
                 source: Vec::new(),
-            })
-            .collect();
+            }));
+        }
         // 桶数在建桶后不再变（循环里只 `get_mut`，不 `push`），故先取出来 ——
-        // 越界报错要用它，而报错分支里不能再借 `buckets`（`get_mut` 的可变借
+        // 越界报错要用它，而报错分支里不能再借桶数组（`get_mut` 的可变借
         // 届时仍然活着）。
-        let island_count = buckets.len();
+        let island_count = self.buckets.len();
 
         for (index, row) in rows.iter().enumerate() {
             let index = index as u32;
@@ -356,7 +394,7 @@ impl RowPartition {
             // `islands.island_of` 给出、桶由 `batches()` 一一建出），但这里仍走
             // `.get()`：库内部不应有 panic 路径，索引域风险统一归到
             // `RowPartitionError` 家族（见 `IslandIdOutOfRange` 的说明）。
-            let bucket = buckets.get_mut(island_a.index() as usize).ok_or(
+            let bucket = self.buckets.get_mut(island_a.index() as usize).ok_or(
                 RowPartitionError::IslandIdOutOfRange {
                     row: index,
                     island: island_a,
@@ -367,12 +405,9 @@ impl RowPartition {
             bucket.source.push(index);
         }
 
-        Self::validate(rows, &buckets)?;
-        let order_preserved = is_order_preserved(&buckets, rows.len());
-        Ok(Self {
-            buckets,
-            order_preserved,
-        })
+        Self::validate(rows, &self.buckets)?;
+        self.order_preserved = is_order_preserved(&self.buckets, rows.len());
+        Ok(())
     }
 
     /// 构造期自检：把 P1 / P2 跑成断言。
@@ -453,6 +488,52 @@ impl RowPartition {
     pub const fn order_preserved(&self) -> bool {
         self.order_preserved
     }
+
+    /// 按岛号**升序**逐桶交出**可变**行切片（`KNOWN_GAPS` #2 的 fan-out 入口）。
+    ///
+    /// 返回的迭代器每次产出一个 `(IslandId, &mut [ConstraintRow])`：**一次只
+    /// 借出一个桶**，且遍历顺序就是 `self.buckets` 的下标序 —— 构造期已保证
+    /// 桶下标 `==` 岛号（见 `validate`），故遍历序**恒为**岛号升序，调用方
+    /// 无从打乱。
+    ///
+    /// ## 为什么必须是「一次一个桶」而不是 `buckets_mut()`
+    ///
+    /// `RowBucket` 的 `island` / `source` 字段是 `pub` 的（本类型因此能被
+    /// `buckets()` 读出来核对）。一旦交出 `&mut [RowBucket]`，调用方就能改
+    /// `source`（P2 的「严格升序 / 子序列」当场失效）、改 `island`（P3 失效），
+    /// 或者 `push` / `pop` 改桶长（P1 的「恰一归属」失效）。那三个不变量正是
+    /// 本类型存在的**全部**理由，所以本方法**只**交出行切片本身。
+    ///
+    /// ## 交出可变之后，哪些不变量还活着
+    ///
+    /// 活着的（由「切片长度固定 + `source` / `island` 不可达」结构性保证，
+    /// 不依赖调用方自觉）：
+    ///
+    /// - **P1 恰一归属**：切片是定长的 `&mut [ConstraintRow]`，没有任何
+    ///   增删行的手段，故"每行恰在一个桶里"不变；
+    /// - **P2 桶内有序 / 子序列**：`source` 不可写，"桶内是输入行序的子序列"
+    ///   这条**归属关系**不变；
+    /// - **遍历序 = 岛号升序**：同上。
+    ///
+    /// 不再成立、且**本来就不该成立**的：
+    ///
+    /// - **P2 的「逐位忠实」（`rows[k]` 与 `input[source[k]]` 逐位相同）**：
+    ///   它是**构造期**性质。求解会原地改写行的 `lambda` / `lower` / `upper`
+    ///   那是 `Solver::solve_rows` 唯一会动的三个字段，也是 warm-start
+    ///   赖以跨帧累积的东西。手上有可变行切片，就意味着"与输入逐位相同"这条
+    ///   断言到此为止；
+    /// - [`Self::order_preserved`] 仍是**真**的，但它现在只陈述"哪一行被分到
+    ///   哪个桶"这件事（由 `source` 承载），**不再**陈述桶内取值仍等于输入行。
+    ///
+    /// 还有一条是**调用方的责任**，类型管不住：改写 `body_a` / `body_b` 会让
+    /// "两端点同岛"（P3）失效。求解器不碰这两个字段，fan-out 因此不越界。
+    pub fn bucket_rows_iter_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (IslandId, &mut [ConstraintRow])> + '_ {
+        self.buckets
+            .iter_mut()
+            .map(|bucket| (bucket.island, bucket.rows.as_mut_slice()))
+    }
 }
 
 /// 世界：body 池 + 帧循环。
@@ -516,13 +597,20 @@ pub struct World {
     dense_of_slot: Vec<u32>,
     /// 求解器（`dt` 每子步改写，见 `gvpe_solver::Solver::set_dt`）。
     solver: Solver,
-    /// 喂给求解器的行集合（`Solver::solve` 原地改写 `row.lambda`）。
-    ///
-    /// 与 `rows` 分开持有：求解要**保留** `lambda` 供 warm-start 捕获，
-    /// 而行缓冲每子步重建。
-    island_rows: Island,
-    /// 末次子步的物理岛。
+    /// 本子步的物理岛（`build_islands` 每子步重建，喂给 `islands.rebuild`）。
     islands: Islands,
+    /// 本子步的按岛行分区（`KNOWN_GAPS` #2 的 fan-out 单元）。
+    ///
+    /// 跨子步**复用**：每子步就地重建（`RowPartition::rebuild_into`），
+    /// 岛数不变时只清桶内容、保留 `Vec` 容量。求解器就地改写桶里那几行
+    /// `lambda` / `lower` / `upper`，子步结束即丢弃。
+    ///
+    /// 它**取代**了原先的 `island_rows: Island`（整份扁平行序的求解缓冲）：
+    /// 分区的桶里本来就是 `rows` 的**副本**，求解改写副本之后 `rows` 逐位
+    /// 不变，于是 `WarmStartCache::capture_from(&self.keys, &self.rows)`
+    /// 读到的仍是未被求解改写的那一份 —— 正是 `island_rows` 存在的理由，
+    /// 却不必再为此多留一份整表副本、也不必每子步拷一次。
+    partition: RowPartition,
     /// 已推进帧数。
     frame: u64,
 }
@@ -568,8 +656,8 @@ impl World {
                 bias_beta: cfg.bias_beta,
                 ..SolverConfig::default()
             }),
-            island_rows: Island::new(),
             islands: Islands::from_contacts(0, &[]),
+            partition: RowPartition::empty(),
             frame: 0,
         }
     }
@@ -705,32 +793,25 @@ impl World {
         self.bodies.get(*handle).map(|b| b.mass)
     }
 
-    /// 把末次子步的约束行按物理岛**稳定**分组（`KNOWN_GAPS` #2 岛级并行的前置）。
+    /// 把末次子步的约束行按物理岛**稳定**分组。
     ///
-    /// ## 本方法不改变求解行为
+    /// ## 与求解路径的关系
     ///
-    /// 求解仍按行序**串行**跑完整个 `self.rows`（见 `substep` 里那唯一一次
-    /// `solver.solve(&mut self.island_rows, &mut self.bodies)`）。
-    /// `KNOWN_GAPS` #2「岛级并行未启用」**仍是开放**。
+    /// 求解**已经**按岛 fan-out（见内部私有方法 `solve_partitioned`）：子步里
+    /// 用的是同一份 `RowPartition::rebuild_into` 逻辑，只是建在
+    /// `self.partition` 这个**跨子步复用**的缓冲上（避免每子步重新分配桶）。
+    /// 本方法则是同一份逻辑的**一次性快照**版本，供调用方在步进之外观察
+    /// 分区。
     ///
-    /// 刻意**不**做成「按岛逐个调 `Solver::solve`」：那会让每个体被积分 N 次
-    /// （`Solver::integrate` 遍历整个 `BodySlab`），且 `flush_scratch` 会把别的岛
-    /// 累积的冲量清零。真正的岛级并行要等 `gvpe-scheduler` 侧提供「按岛 fan-out
-    /// + 岛内行序不变」的求解入口。
+    /// 因为分区**已经**在求解路径上，本方法不再是"不影响任何东西"的只读
+    /// 查询：它返回的 `RowPartition` 与求解器改写的是**同一种行副本**，但两者
+    /// 是不同对象。观察分区永远不改变模拟结果（`partition_rows_by_island`
+    /// 自己只读 `rows` / `islands` / `bodies`）——
+    /// `src/tests.rs` 的 `querying_the_partition_does_not_change_simulation_results`
+    /// 逐位钉住了这条。
     ///
-    /// ## 本方法目前**没有任何生产调用方**
-    ///
-    /// 全仓唯一调用它的地方是 `gvpe-runtime` 自己的测试。它是**故意早于消费方
-    /// 落地**的前置结构：消费方（未来的按岛求解）还不存在，所以它**不在求解路径
-    /// 上**。因此：
-    ///
-    /// - 调用本方法**不改变模拟结果** —— 它只读 `rows` / `islands`，不写任何
-    ///   求解状态，步进结果与不调用时逐位相同；
-    /// - 不要因为它返回了正确的分区就以为"岛级并行已经生效" —— 没有，
-    ///   `solve` 仍然只被调用一次、吃的是整份扁平行序。
-    ///
-    /// 本仓吃过"看起来接上了、其实没接"的亏（`KNOWN_GAPS` 里多条），故把这条
-    /// 写在方法上而不是只写在提交信息里。
+    /// 但也**不要**因为"分区早就接上了"就以为岛级并行已经生效：**没有**，
+    /// fan-out 是串行的（`KNOWN_GAPS` #2 仍开放）。
     ///
     /// ## 调用时机
     ///
@@ -741,7 +822,9 @@ impl World {
     /// ## 保证（由 [`RowPartition`] 构造期校验强制，不是文档承诺）
     ///
     /// 1. 每行恰入一个桶（不丢不重）；
-    /// 2. 桶内行是输入行序的子序列，且与源行**逐位**相同；
+    /// 2. 桶内行是输入行序的子序列，且与源行**逐位**相同（构造期；一旦把桶的
+    ///    行切片可变地交出去求解，见 [`RowPartition::bucket_rows_iter_mut`]，
+    ///    这条就不再成立）；
     /// 3. 行的两个端点同岛，桶号即该岛号。
     ///
     /// 至于「各桶拼接 == 输入行序」—— 这只在输入行序**已按岛分组**时成立，见
@@ -1124,13 +1207,131 @@ impl World {
         self.build_islands(stats);
         self.apply_gravity();
         self.build_rows(h, stats);
-        self.solver.solve(&mut self.island_rows, &mut self.bodies)?;
+        self.solve_partitioned(stats)?;
         self.wake_unsupported();
         self.apply_guards(stats);
         if self.cfg.warm_start {
             let next = WarmStartCache::capture_from(&self.keys, &self.rows);
             self.warm = next;
         }
+        Ok(())
+    }
+
+    /// 求解阶段：按岛 fan-out（`KNOWN_GAPS` #2）。
+    ///
+    /// ```text
+    /// resize_scratch 一次（按 slot_high_water，覆盖整片 BodySlab）
+    /// for 每个桶（岛号升序）：solve_rows(该桶的行, &mut bodies)
+    /// integrate + tick_sleep 一次，在最后
+    /// ```
+    ///
+    /// **本批不引入线程**：`gvpe-scheduler` 的 `pool()` 返回具体
+    /// `SequentialPool`，其文档自述"不创建任何 OS 线程"，所以 fan-out 是
+    /// **串行**的。这里买到的是保正确性的分解 + 将来上线程的接缝，
+    /// **没有加速**。
+    ///
+    /// ## 逐位等价的前提
+    ///
+    /// 1. **岛之间不共享 body**：岛由 `build_islands` 用「接触边 ∪ 关节边」
+    ///    求出，而每一行的两个端点都来自同一对接触 / 同一个关节 —— 所以同一
+    ///    行必同岛，不同岛的行**不碰同一个 body**。于是
+    ///    `Solver::flush_scratch` 的成员集在两个岛之间不相交，扫完一个岛不会
+    ///    动到另一个岛的冲量。
+    /// 2. **`sync_friction_bounds` 的 3 行一组识别不跨桶**：它只能在传进去的
+    ///    那一段行切片内部找 `[normal, t1, t2]`。一个接触组的 3 行在输入行序
+    ///    里是连续的、又同属一岛，故在桶内仍然连续。
+    /// 3. 由 1 + 2，每桶扫 `iterations` 轮与"整表扫 `iterations` 轮"在该桶上
+    ///    给出相同结果；两个整世界阶段各跑一次，于是整帧逐位相同。
+    ///
+    /// 条件 1 + 2 成立时这就是**可证**的等价，而不是"实测没变"。
+    /// `tests/golden_island_fanout.rs` 用 123 个 `to_bits()` 把它钉死
+    /// （该场景每帧 `order_preserved() == true`，实测 480/480 帧）。
+    ///
+    /// ## 上面第 2 条的一个**真实**例外（如实记录）
+    ///
+    /// `sync_friction_bounds` 的判据只是「`rows[i].bias != 0` 且后两行
+    /// `bias == 0`」，它不检查那三行是不是**同一个接触组**。接触法向行后面紧跟
+    /// 的必然是本组的 `t1` / `t2`，所以接触永远不会误判；但**关节行可以**：
+    /// 距离 / 点关节的行带 `bias = -bias_beta * 误差 / dt`，误差非零时
+    /// `bias != 0`，而整表扫描可能把它后面**另一个岛**的两行零 `bias` 行
+    /// 认成一组，给它们刷上 `±μ·|λ_joint|` 的摩擦界。
+    ///
+    /// fan-out 之后这种跨桶误识别**不再发生**（桶内看不到别岛的行）。因此：
+    /// 在「多个关节岛 + 至少一个带非零误差的关节」这类帧里，按岛 fan-out 与
+    /// 旧的整表顺序**可能**有位差 —— 方向是"把一个原本错误的摩擦界去掉"。
+    /// 本仓库当前的所有测试场景（含 123 常量的 golden 场景）都不落在这一类里，
+    /// 故实测无一 bit 变化；这条记录在此是为了让"逐位等价"这句话有个明确的
+    /// 适用边界，而不是被当成无条件的定理。
+    ///
+    /// ## `RowPartitionError` 在本管线里不可达（逐变体论证）
+    ///
+    /// 分区由**本子步刚刷新过的** `rows` / `islands` / `bodies` 建：
+    ///
+    /// - `StaleIslands`：要求 `islands.body_count() != body_count()`。但
+    ///   `build_islands`（本方法上游第 5 步）刚用 `self.body_count()` 作参数
+    ///   调过 `islands.rebuild`，两者必然相等。
+    /// - `StaleEndpoint`：要求某行端点句柄过不了 `bodies.get` 的 generation
+    ///   校验。行的句柄来自 `build_rows` 遍历 `self.manifolds` 时的同一次
+    ///   `bodies.get`，而这中间没有任何增删体。
+    /// - `SplitRow`：要求一行的两端解析出不同岛。`build_islands` 的边集
+    ///   **就是** `build_rows` 的行端点集（接触取自同一份 `manifolds`，关节取自
+    ///   同一份 `joints()`；关节被 `joints_skipped` 丢弃只会**少**一行，不会
+    ///   多出一行跨岛行），故每行两端由构造就同岛。
+    /// - `IslandIdOutOfRange`：岛号来自 `islands.island_of`，桶照
+    ///   `islands.batches()` 一一建出，必在界内。
+    /// - `InvariantViolated`：构造期自检，只可能来自本模块自身的 bug。
+    ///
+    /// ## 万一真发生了：退回整份行序，并且**记账**
+    ///
+    /// 上面五条里任何一条被证伪都是**索引域失配**：此时"哪行属于哪个岛"
+    /// 已经不可信，按岛求解等于把一份可能错位的映射喂进求解器 —— 那正是本仓
+    /// 吃过两次亏的静默错误（被静默丢弃的边、被静默重映射的索引）。所以
+    /// **不继续按岛解**，而是退回本批次之前的行为（整份扁平行序一次求解，
+    /// 位级正确），并把 [`StepStats::partition_fallbacks`] 加一。
+    ///
+    /// 这个退回**是响的**，不是静默兜底：它有公开计数器，而正常帧该计数器
+    /// 恒为 `0`。之所以不 `panic` / 不 `expect`：`World::step` 是 C ABI
+    /// （`gvpe-ffi`）可达的入口，跨 FFI 边界 panic 会直接 abort 进程；本 crate
+    /// 的失败通道是 [`RuntimeError`]，而 `RuntimeError` 的变体集合由
+    /// `gvpe-ffi` 的穷尽 `match` 钉住（新增变体会连带改 C 侧错误码表）。
+    fn solve_partitioned(&mut self, stats: &mut StepStats) -> Result<(), RuntimeError> {
+        // 分区失败 → 退回整份行序（见本方法文档末节）。
+        if self
+            .partition
+            .rebuild_into(
+                &self.rows,
+                &self.islands,
+                &self.bodies,
+                &self.slot_to_dense(),
+                self.body_count(),
+            )
+            .is_err()
+        {
+            stats.partition_fallbacks += 1;
+            let mut flat = self.rows.clone();
+            self.solver.resize_scratch(&self.bodies);
+            self.solver.solve_rows(&mut flat, &mut self.bodies)?;
+            self.solver.integrate_and_sleep(&mut self.bodies);
+            return Ok(());
+        }
+
+        // scratch 按整片 BodySlab 的槽位上界定尺寸，**只定一次**：每桶各定一次
+        // 会把前桶累积的冲量清成 0。
+        self.solver.resize_scratch(&self.bodies);
+
+        // 逐桶求解，岛号升序（`bucket_rows_iter_mut` 的遍历序就是桶下标序，
+        // 而桶下标 == 岛号，见 `RowPartition::validate`）。空岛照样被访问，
+        // `solve_rows` 对空行切片直接返回 —— 空岛是"这一子步它没有约束"，
+        // 不是"它不存在"。
+        //
+        // 借用说明：`self.partition` 是 `World` 的字段，而 `for` 体里借的是
+        // `self.solver` / `self.bodies` 两个**互不相交**的字段，编译期即可确认。
+        for (_island, rows) in self.partition.bucket_rows_iter_mut() {
+            self.solver.solve_rows(rows, &mut self.bodies)?;
+        }
+
+        // 整世界阶段：每个 body 只被积分一次、只 tick 一次 sleep。
+        self.solver.integrate_and_sleep(&mut self.bodies);
         Ok(())
     }
 
@@ -1330,8 +1531,6 @@ impl World {
             build_joint_rows_into(&self.joint_live, &self.bodies, &joint_cfg, &mut self.rows);
         stats.joint_rows += (self.rows.len() - before_joints) as u32;
         stats.joints_skipped += report.stats.joints_skipped;
-        self.island_rows.rows.clear();
-        self.island_rows.rows.extend_from_slice(&self.rows);
         stats.constraint_rows += self.rows.len() as u32;
         stats.contact_manifolds += self.manifolds.len() as u32;
     }
@@ -1670,11 +1869,12 @@ mod tests {
         );
     }
 
-    // ─────────────────── 约束行按岛分区（`KNOWN_GAPS` #2 前置） ───────────────────
+    // ───────────── 约束行按岛分区（`KNOWN_GAPS` #2 的 fan-out 单元） ─────────────
     //
     // 放在白盒模块里的理由：忠实性断言要拿**输入行序**做对照，而 `World::rows`
     // 是私有缓冲，只有 `world` 的子模块能直接看到。公开 API 侧的交叉校验在
-    // `tests.rs`（桶数 vs `StepStats::island_count`）。
+    // `tests.rs`（桶数 vs `StepStats::island_count`）与
+    // `tests/golden_island_fanout.rs`（访问序列 vs 岛号升序）。
 
     /// 3 簇互不相连的球 → **实测 3 个岛**。
     ///
@@ -2030,5 +2230,159 @@ mod tests {
         w.step(1.0 / 60.0).unwrap();
         let p = w.partition_rows_by_island().expect("步进后应恢复");
         assert_partition_is_faithful(&w, &p);
+    }
+
+    // ───────────── 按岛 fan-out 的求解路径 ─────────────
+
+    /// 手工跑一个子步的管线（到 `solve_partitioned` 为止）。
+    ///
+    /// 存在的理由：公开 API **造不出**"分区失败"的状态 —— `build_islands`
+    /// 每个子步都用 `self.body_count()` 重建岛映射，所以公开路径上分区不可达
+    /// 失败（逐变体论证见 `World::solve_partitioned` 的文档）。要验证"万一失败
+    /// 会怎样"，只能在子步内部把岛映射改坏，因此这里把管线拆成可控的几步。
+    ///
+    /// `break_islands` 的时机很讲究：必须落在 `build_islands` **之后**、
+    /// `solve_partitioned` **之前**。放早了会被 `build_islands` 自己的重建覆盖
+    /// （它每子步都重写 `islands`），放晚了则本子步早已求解完毕。
+    fn run_one_substep(w: &mut World, stats: &mut StepStats, break_islands: bool) {
+        let h = 1.0 / 240.0;
+        w.solver.set_dt(h);
+        w.sync_shapes();
+        w.broad_phase(stats);
+        w.narrow_phase();
+        canonicalize_manifolds(&mut w.manifolds);
+        w.build_islands(stats);
+        if break_islands {
+            // 把 `islands` 的 body 域改成与稠密体数不符 → 本子步的
+            // `rebuild_into` 必然返回 `StaleIslands`。
+            let bogus = w.body_count() + 1;
+            w.islands = Islands::from_contacts(bogus, &[]);
+        }
+        w.apply_gravity();
+        w.build_rows(h, stats);
+        w.solve_partitioned(stats).expect("求解阶段不应返回 Err");
+    }
+
+    /// 跑 `substeps × frames` 个子步，每个子步可选地把岛映射改坏。
+    fn run_manual(w: &mut World, substeps: u32, frames: usize, break_islands: bool) -> StepStats {
+        let mut stats = StepStats::default();
+        for _ in 0..frames {
+            for _ in 0..substeps {
+                run_one_substep(w, &mut stats, break_islands);
+            }
+        }
+        stats
+    }
+
+    /// 把一个世界的全部位姿 + 速度按稠密序摊平成可比较的 `f32` 位模式。
+    fn snapshot_bits(w: &World) -> Vec<u32> {
+        let mut bits = Vec::new();
+        for i in 0..w.body_count() {
+            let (lin, ang) = w.velocity(i).expect("body 应存在");
+            let (pos, rot) = w.transform(i).expect("body 应存在");
+            for v in [lin, ang, pos] {
+                bits.push(v.x.to_bits());
+                bits.push(v.y.to_bits());
+                bits.push(v.z.to_bits());
+            }
+            for c in [rot.x, rot.y, rot.z, rot.w] {
+                bits.push(c.to_bits());
+            }
+        }
+        bits
+    }
+
+    /// 分区失败时：退回整份扁平行序求解，**并且记账**（不静默）。
+    ///
+    /// 三件事一起验：
+    ///
+    /// 1. **响**：[`StepStats::partition_fallbacks`] 精确等于被改坏的子步数；
+    /// 2. **不炸**：`step` / `solve_partitioned` 不 panic、不返回 `Err`
+    ///    （`World::step` 是 C ABI 可达入口，跨 FFI 边界 panic 会 abort）；
+    /// 3. **结果仍位级正确**：退回路径跑的是本批次之前的行为（整份行序一次
+    ///    求解），因此与"分区成功"那条对照组逐位相同。
+    #[test]
+    fn stale_island_map_falls_back_to_the_flat_row_set_and_is_counted() {
+        const SUBSTEPS: u32 = 4;
+        const FRAMES: usize = 30;
+
+        let mut healthy = three_island_scene();
+        let healthy_stats = run_manual(&mut healthy, SUBSTEPS, FRAMES, false);
+        assert_eq!(
+            healthy_stats.partition_fallbacks, 0,
+            "对照组（岛映射自洽）一次都不该退回"
+        );
+        assert!(
+            healthy_stats.constraint_rows > 0,
+            "前置：场景必须真的产出约束行，否则本测试是空断言"
+        );
+        assert!(
+            healthy_stats.island_count >= 3,
+            "前置：场景必须 >= 3 个岛，实测 {}",
+            healthy_stats.island_count
+        );
+
+        let mut broken = three_island_scene();
+        let broken_stats = run_manual(&mut broken, SUBSTEPS, FRAMES, true);
+        assert_eq!(
+            broken_stats.partition_fallbacks,
+            SUBSTEPS * FRAMES as u32,
+            "每个子步的分区都被改坏 → 必须每个子步都记账一次"
+        );
+        // 除退回计数外，其余计数器与对照组逐项相同：退回的是**求解方式**，
+        // 不是"跳过了这个子步"。
+        assert_eq!(
+            (
+                broken_stats.substeps,
+                broken_stats.broad_phase_pairs,
+                broken_stats.contact_manifolds,
+                broken_stats.constraint_rows,
+                broken_stats.island_count,
+                broken_stats.largest_island,
+                broken_stats.guard_rollbacks,
+                broken_stats.speed_clamps,
+                broken_stats.warm_start_hits,
+                broken_stats.joint_rows,
+                broken_stats.joints_skipped,
+            ),
+            (
+                healthy_stats.substeps,
+                healthy_stats.broad_phase_pairs,
+                healthy_stats.contact_manifolds,
+                healthy_stats.constraint_rows,
+                healthy_stats.island_count,
+                healthy_stats.largest_island,
+                healthy_stats.guard_rollbacks,
+                healthy_stats.speed_clamps,
+                healthy_stats.warm_start_hits,
+                healthy_stats.joint_rows,
+                healthy_stats.joints_skipped,
+            ),
+            "退回整份行序只应影响求解方式，不应影响任何其它计数器"
+        );
+        assert_eq!(
+            snapshot_bits(&broken),
+            snapshot_bits(&healthy),
+            "退回路径必须与按岛 fan-out 逐位相同（本场景行序已按岛分组）"
+        );
+    }
+
+    /// 正常路径**永远**走按岛 fan-out（退回计数器恒为 0）。
+    ///
+    /// 这是"退回是例外而不是常态"的正面证据：同样的场景、同样的子步数，
+    /// 只要索引域自洽就一次都不退回。
+    #[test]
+    fn self_consistent_pipeline_never_falls_back() {
+        let mut w = three_island_scene();
+        let stats = run_manual(&mut w, 4, 60, false);
+        assert_eq!(
+            stats.partition_fallbacks, 0,
+            "索引域自洽时按岛 fan-out 不得退回（管线内分区不可达失败）"
+        );
+        assert!(
+            stats.island_count >= 3,
+            "前置：场景必须 >= 3 个岛，实测 {}",
+            stats.island_count
+        );
     }
 }
