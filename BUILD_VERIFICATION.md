@@ -17,6 +17,8 @@
 > | v0.9 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **两项从未实测的门禁首次实跑**:新增 **§2.8.3 `cargo deny check` 首次实测**（首次执行 exit=2、`bans` FAILED，根因 `[bans] wildcards = "deny"` 与 9 处缺 `version` 的 path 依赖相撞;补齐后 exit 0 四项全 ok，并记录 §2.8.1 两处静态推断与实测的出入）;**§2.12 由「5 个 target 全部只做过静态论证」改写为实测表**（5 个 target `cargo check` 全 exit 0 零告警，同时记录「只 check 不 link、覆盖面小于 CI」的边界与「本机两份 1.98.1 toolchain 须经 shim」的坑）;§2.3 补 `LNK1104` 的 2026-10-06 复现实证（exit=101 → 加 `--jobs 2` → 722 passed）。§2.8.1 的依赖图快照与其静态论证**原文保留** |
 > | v0.10 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.15「`cdylib` 动态库:首次构建 + 导出实证」**:`crate-type` 加 `cdylib`,补上「产不出可 `LoadLibrary` 的 DLL」这一商业化硬缺口（§2.13 记的是 staticlib 链接期路径,不能满足 Unity `DllImport` / Unreal 动态加载）。记录 4 个产物大小、`dumpbin /EXPORTS` 的 18/18 导出且**零非预期符号泄漏**、`LoadLibrary` + `GetProcAddress` 端到端实证全部 PASS、以及 `dumpbin /DEPENDENTS` 实测该 DLL 链**共享** CRT（分发需 VC++ 2015-2022 Redistributable）。同时如实标注两项边界：`1.000851` 与 §2.13 的 `1.000472` **不是同一次实验、不可互相校验**；`catch_unwind` 覆盖度**未**逐条审计（stable 不支持 per-package `panic = "abort"`） |
 > | v0.11 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **§2.3 记录一个曾经骗过 `--no-default-features` 门禁的特性并集陷阱并已修复**:`tests/abi.rs` 的 helper 标 `#[cfg(any(test, feature = "mock"))]`,但集成测试 crate 里库侧的 `cfg(test)` 恒为 false,该分支永远不成立,导致 `cargo test -p gvpe-ffi --no-default-features` **编译失败**(exit 101)而 `--workspace` 靠特性并集**碰巧**编过 —— 即该门禁此前并未真正验证 `gvpe-ffi` 能独立编译。修法:helper + 9 个依赖它的测试统一改 `#[cfg(feature = "mock")]`(测试数不减,并集打开 `mock` 的两道门禁照常运行)。同时记录守护用的结构性不变量复扫,以及首版扫描器的假阳性(把 helper 自己的 `fn` 签名行当成使用点)与修正 |
+> | v0.12 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **727 → 735**(`gvpe-runtime` 51 → 59,新增按岛行分区 8 条测试):§2.3 / §2.4、README 的 At-a-glance / per-crate 表 / 统计段。另加两处**诚实的边界陈述**:①§2.15 的 `1.000851` 与 §2.13 的 `1.000472` 不是同一次实验、不可互相校验;②`crates/gvpe-runtime/src/lib.rs` 的 `KNOWN_GAPS` #2 行补上「第一步已落地但仍开放」,并写明**不能**逐岛调 `Solver::solve`(其 `integrate` / `tick_sleep` / `flush_scratch` 遍历整个 `BodySlab`,逐岛调会重复积分并抹掉其他岛的累积冲量) |
+> | v0.13 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.16:把 `cargo doc` 首次加进门禁并记录 26 条既有 rustdoc 告警**。此前五道门禁(`fmt` / `clippy` / `test` / `deny` / 交叉 `check`)**没有一条会碰 rustdoc** —— `rustdoc::broken_intra_doc_links` 与 `private_intra_doc_links` 是 rustdoc 的 lint,`cargo clippy` 根本不跑 rustdoc,所以「clippy 零告警」不代表文档链接是好的。实测 `cargo doc --workspace --no-deps` exit 0 但 6 个 crate 共 26 条告警(`gvpe-solver` 8 / `gvpe-ffi` 8 / `gvpe-graph` 6 / `gvpe-constraint` 6 / `gvpe-math` 3 / `gvpe-runtime` 3,其中 `gvpe-runtime` 那 3 条是本批按岛分区新引入的)。**明确不做选择性修补** —— 只修自己新引入的 3 条会显得比实际干净却留下 26 条既有的,全量清理属独立批次;是否把 rustdoc 纳入门禁**未拍板** |
 
 ## 1. 前置条件
 
@@ -54,14 +56,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,727 tests)
+### 2.3 全部测试 (~3-5 min,735 tests)
 
 ```bash
-cargo test --workspace --all-features        # 727 passed
-cargo test --workspace --no-default-features # 727 passed
+cargo test --workspace --all-features        # 735 passed
+cargo test --workspace --no-default-features # 735 passed
 ```
 
-两种 feature 组合均为 **727 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
+两种 feature 组合均为 **735 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -122,7 +124,7 @@ cargo test --workspace --no-default-features # 727 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 727。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 735。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -136,7 +138,7 @@ cargo test --workspace --no-default-features # 727 passed
 | `gvpe-solver` | `cargo test -p gvpe-solver` | 34 tests,Sequential Impulse + warm-start + sleep |
 | `gvpe-island` | `cargo test -p gvpe-island` | 36 tests,union-find island + 顺序不变性 proptest |
 | `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
-| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 51 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 |
+| `gvpe-runtime` | `cargo test -p gvpe-runtime` | 59 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 + 按岛行分区 |
 | `gvpe-graph` | `cargo test -p gvpe-graph` | 13 tests,接口预留 |
 | `gvpe-ffi` | `cargo test -p gvpe-ffi` | 161 tests,ABI 内嵌单测 + 布局快照 + 场景构建 + 帧循环 + 关节 + `cdylib` 守护 |
 
@@ -707,6 +709,35 @@ api-ms-win-core-synch-l1-2-0.dll
 > 后果比 staticlib 更重(staticlib 的调用方在自己进程内,DLL 崩的是整个宿主)。
 > 本节**未**做逐条路径的 `catch_unwind` 覆盖审计,这是**已知未验证项**。
 
+### 2.16 `cargo doc` 从来不在门禁里(2026-10-06 首次实跑,exit 0 但 26 条告警)
+
+本节其余门禁都只跑 `fmt` / `clippy` / `test` / `deny` / 交叉 `check`,**没有一条
+会碰 rustdoc**。首次把 `cargo doc --workspace --no-deps` 加进来跑一次:
+
+```
+cargo doc --workspace --no-deps     exit 0（告警不是错误）
+```
+
+告警按 crate 分布(`gvpe-runtime` 的 lib doc 3 条):
+
+| Crate | 告警数 | 典型内容 |
+|---|---|---|
+| `gvpe-solver` | 8 | 未解析链接 / 公有文档链到私有项 |
+| `gvpe-ffi` | 8 | 公有文档链到私有项(`RuntimeInner` / `body_desc_to_spec` / `default_inertia_diag` 等) |
+| `gvpe-graph` | 6 | `unresolved link to `gvpe_runtime`` / `gvpe_solver``(见 `gvpe-graph/src/lib.rs:10`);另有 `gvpe_core::PkqEntity`、`GraphWalker::bounded_dfs` 未解析 |
+| `gvpe-constraint` | 6 | 公有文档链到私有项 `contact` |
+| `gvpe-math` | 3 | —— |
+| `gvpe-runtime` | 3 | **本批新增**:`IslandIdOutOfRange` / `RowPartition` / `RowBucket::source` 的公有文档链到私有项 `resolve_island` 与 `RowPartition::build` |
+
+**为什么 clippy 抓不到**:`rustdoc::broken_intra_doc_links` 与
+`private_intra_doc_links` 是 **rustdoc** 的 lint,`cargo clippy` 完全不跑 rustdoc。
+所以「clippy 零告警」**不代表**文档链接是好的 —— 这跟「门禁绿但没在验证它声称
+在验证的事」是同一类。
+
+**处置(明确声明)**:本批**只修自己新引入的 3 条**会让改动显得比实际干净,却留下
+26 条既有的;而全量清理涉及 6 个 crate 的文档措辞,属于独立批次。故本批
+**原样登记全部 26 条**,不做选择性修补 —— `cargo doc` 仍是 exit 0,不影响
+构建与发布。**是否把 rustdoc 纳入门禁 / 是否清理这 26 条,属独立决策,未拍板。**
 
 ## 3. 已知坑
 

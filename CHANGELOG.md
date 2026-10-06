@@ -21,6 +21,52 @@
 
 ### Added
 
+**约束行按岛分区(`gvpe-runtime`,v0.15 —— `KNOWN_GAPS` #2 第一步)**
+
+- `World::partition_rows_by_island()` → `RowPartition`:每岛一个桶、**含无行的
+  空岛**,桶序 == `Islands::batches()` 的岛号升序。空岛必须保留 —— 未来 fan-out
+  的单元数要等于岛数,否则「有行的岛」会被漏掉。
+- **忠实性在构造期跑成断言**,不是文档承诺:字段私有 + 构造器私有 + 唯一构造
+  路径,所以「这些性质成立」是**类型不变量**。P1 不丢不重(`seen` 位图 + 总数
+  校验)、P2 桶内 `source` 严格升序(桶是输入的子序列)+ `row_bits_eq` 逐位比对、
+  P3 两端点必须同岛。逐位比对用 `f32::to_bits` 而**不是** `PartialEq`
+  —— `+0.0 == -0.0` 与 `NaN != NaN` 都会把「位不同」判成「相同」。
+- 索引域设三道守卫:岛映射与 body 集不同步 → `StaleIslands`;死句柄 / 越界槽位
+  → `StaleEndpoint`;桶索引越界 → `IslandIdOutOfRange`。解析链是
+  `handle → bodies.get()(做 generation 校验)→ slot_index → slot_to_dense → 稠密`。
+  **不能**直接读 `handle.index` 当槽位 —— 那跳过 generation 校验,被删的 body
+  会被它复用后的槽位冒名顶替。
+- **一处诚实发现**:任务书假设的「各桶拼接 == 输入行序」**只在输入已按岛分组
+  时成立**,运行时的 `build_rows` 不保证。**没有把它粉饰成恒真**,而是做成受检
+  标志 `order_preserved()`,并把两个分支都钉进测试(已分组 → `true`;
+  交错 → `false`)。恒真的那部分(拼接是稳定的 group-by 置换)由 P1 + P2 保证。
+- 测试场景必须是多岛否则测试是空的:新场景 = 3 个空间分离的簇(2 个接触驱动 +
+  1 个关节驱动且零接触),测试体内断言 `island_count >= 3` **且** `== 3`。
+  实测 `island_count=3, contact_manifolds=2, joint_rows=1, joints_skipped=0,
+  constraint_rows=7`。
+- `querying_the_partition_does_not_change_simulation_results`:该方法目前
+  **无任何生产调用方**,故用两条等价 `World` 跑 30 帧、逐位比较(无容差)证明
+  它确实无副作用;并断言场景确实在动,避免退化成「比较两个常量」。
+- 测试 `gvpe-runtime` 51 → **59**、workspace 727 → **735**,0 删除 0 削弱。
+- **首次把 `cargo doc` 跑进门禁并记录 26 条既有 rustdoc 告警**(见
+  `BUILD_VERIFICATION.md` §2.16)。此前五道门禁没有一条会碰 rustdoc ——
+  `broken_intra_doc_links` / `private_intra_doc_links` 是 rustdoc 的 lint,
+  **clippy 根本不跑 rustdoc**,所以「clippy 零告警」不代表文档链接是好的。
+  `cargo doc --workspace --no-deps` exit 0,但 6 个 crate 共 26 条:
+  `gvpe-solver` 8 / `gvpe-ffi` 8 / `gvpe-graph` 6 / `gvpe-constraint` 6 /
+  `gvpe-math` 3 / `gvpe-runtime` 3(最后 3 条是本批新引入的)。
+  **明确不做选择性修补** —— 只修自己新引入的会让改动显得比实际干净,却留下
+  26 条既有的;是否把 rustdoc 纳入门禁属独立决策,未拍板。
+
+> ⚠️ **`KNOWN_GAPS` #2 仍然开放。** 求解路径**一字未改**:
+> `world.rs` 里仍是单次 `solver.solve(&mut self.island_rows, ...)`。
+> 逐岛调 `Solver::solve` 是**错的** —— 它内部的 `integrate` / `tick_sleep` /
+> `flush_scratch` 都遍历**整个** `BodySlab`,逐岛调会让每个 body 被积分 N 次,
+> 且 `flush_scratch` 会抹掉其他岛累积的冲量。真正启用并行需要 `gvpe-scheduler`
+> 侧提供按岛 fan-out + **固定序归并**(按岛号升序串行写回,不能「谁先算完谁
+> 先写」),那是后续批次。doc 里写明「不要因为它返回了正确的分区就以为岛级
+> 并行已经生效」—— 本仓有过「看起来接上了其实没接」的先例。
+
 **关节行统计上 C ABI(v0.15)—— 显式授权的 ABI 破坏批次**
 
 - `GvpeWorldStepStats` 尾部**追加** `joint_rows` / `joints_skipped`,

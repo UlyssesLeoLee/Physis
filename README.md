@@ -19,7 +19,7 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 | Item | Status (2026-10-06) |
 |---|---|
 | Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
-| Tests | **727** unit + integration tests across all crates (**27** test binaries = 15 lib unit + 12 integration,另 15 个 doc-test target) |
+| Tests | **735** unit + integration tests across all crates (**27** test binaries = 15 lib unit + 12 integration,另 15 个 doc-test target) |
 | Artifacts | `gvpe_ffi.dll` (cdylib, `LoadLibrary` / `DllImport`) + `gvpe_ffi.lib` (staticlib) + `libgvpe_ffi.rlib` — 实测见 `BUILD_VERIFICATION.md` §2.15 |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
@@ -230,7 +230,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ## Crates (15 active workspace members)
 
-测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-06,合计 727),
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-06,合计 735),
 非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
@@ -245,7 +245,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 | `gvpe-solver` | **v0.3** 主体 + **v0.12 修 3 缺陷** | Sequential Impulse + warm-start + sleep | `Solver::solve` / `BodySlab` / `Solver::set_dt` | 34 |
 | `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
 | `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
-| `gvpe-runtime` | **v0.12 新增** + **v0.14 接入关节** | 帧循环:宽相→窄相→约束行(含关节)→求解→写回 | `World::step` / `World::add_joint` / `BodyDesc` / `ShapeSpec` / `StepStats` | 51 |
+| `gvpe-runtime` | **v0.12 新增** + **v0.14 接入关节** + **v0.15 按岛行分区** | 帧循环:宽相→窄相→约束行(含关节)→求解→写回 | `World::step` / `World::add_joint` / `World::partition_rows_by_island` / `BodyDesc` / `ShapeSpec` / `StepStats` | 59 |
 | `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** + **v0.14 关节入口** + **v0.15 cdylib / 关节行统计** | C ABI 表面 | **18** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交);产物 `gvpe_ffi.dll` + `gvpe_ffi.lib` + `libgvpe_ffi.rlib` | 161 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
 | `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
@@ -255,8 +255,8 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 > (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
 > 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace **727 tests**(`cargo test --workspace --all-features`
-与 `--no-default-features` 两种 feature 组合均为 727 passed)。逐 crate 实测见上表
+**测试统计**: workspace **735 tests**(`cargo test --workspace --all-features`
+与 `--no-default-features` 两种 feature 组合均为 735 passed)。逐 crate 实测见上表
 最后一列,合计与 workspace 总数逐位一致。
 
 
@@ -357,7 +357,16 @@ Physis 受 6 条**硬禁止**(源自 `00_vision.md` §0.5)约束,任何新增依
   `proptest 1.11.0` 的测试目标),详见 `BUILD_VERIFICATION.md` §2.11.4;
 - 无 CCD,大 `dt` 下可穿透(护栏只保证不发散,不保证不穿透);
 - `ConvexHull` 参与的接触仍走 GJK + EPA,该路径**实测法向不可靠**;
-- 岛级并行未启用(求解器吃的是单个大 `Island`,岛划分目前只用于统计);
+- 岛级并行未启用(求解器吃的是单个大 `Island`,岛划分目前只用于统计)。
+  —— **进度(2026-10-06)**:第一步已落地。`World::partition_rows_by_island`
+  产出按岛稳定分区的约束行(每岛一桶、含空岛),并以类型不变量 + 构造期断言
+  证明「不丢不重 / 桶内逐位忠实 / 两端点同岛」;并诚实报告
+  `order_preserved` 标志(「拼接 == 输入行序」只在输入已分组时成立)。
+  **求解路径一字未改,该方法无任何生产调用方** —— 逐岛调 `Solver::solve` 是错的,
+  它内部的 `integrate` / `tick_sleep` / `flush_scratch` 都遍历整个 `BodySlab`,
+  逐岛调会让每个 body 被积分 N 次并抹掉其他岛的累积冲量。
+  **本项仍开放**;另有一条实测发现:同一场景下「各岛独立求解」要复现串行结果,
+  前提不只是岛互不相交,还要求**归并按岛号升序串行**执行,不能「谁先算完谁先写」。
 - 惯量仅对角(`inv_inertia_diag`),无完整惯量张量;
 - 无 `cdylib` 产物 —— **状态更新(2026-10-06):此项已关闭。** `crate-type` 已加
   `cdylib`,`gvpe_ffi.dll` 首次构建成功,`dumpbin /EXPORTS` 实测导出 18 个
