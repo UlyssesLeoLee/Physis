@@ -567,7 +567,19 @@ fn error_codes_cover_all_variants() {
 // ============================================================================
 
 /// 构造一个含 `n` 个球体的 runtime（走 `with_descriptor` 测试钩子）。
-#[cfg(any(test, feature = "mock"))]
+///
+/// **门控说明（v0.15 修正）**:这里原来写的是 `#[cfg(any(test, feature = "mock"))]`。
+/// 但本文件是**集成测试 crate** —— 它以普通依赖的方式链接 `gvpe-ffi`,此时库侧
+/// 的 `cfg(test)` 为 **false**(那只在 `cargo test --lib` 编译库自身时成立)。
+/// 于是 `test` 这一支在集成测试里**永远不成立**,而库侧的
+/// `GvpeRuntime::with_descriptor` 又确实被 `feature = "mock"` 门控。
+///
+/// 后果:`cargo test -p gvpe-ffi --no-default-features` **编译失败**
+/// (E0599 `with_descriptor` not found)。`--workspace` 之所以能过,是因为别的
+/// crate 启用了 `gvpe-ffi/mock`,**特性并集**把它打开才碰巧编过 —— 也就是说
+/// 「`--no-default-features` 门禁通过」此前并没有真的验证 gvpe-ffi 能独立编译。
+/// 现统一改为 `#[cfg(feature = "mock")]`。
+#[cfg(feature = "mock")]
 fn runtime_with_spheres(n: u32) -> *mut gvpe_ffi::GvpeRuntime {
     use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, RuntimeDescriptor, ShapeDesc};
     use gvpe_math::Vec3;
@@ -598,6 +610,7 @@ fn body_set_transform_null_handle_error() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn body_set_transform_null_input_error() {
     let handle = runtime_with_spheres(1);
     let rc = gvpe_ffi_body_set_transform(handle, 0, ptr::null());
@@ -606,6 +619,7 @@ fn body_set_transform_null_input_error() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn body_set_transform_out_of_bounds() {
     let handle = runtime_with_spheres(1);
     let t = GvpeTransform {
@@ -622,6 +636,7 @@ fn body_set_transform_out_of_bounds() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn collision_query_null_args() {
     let handle = runtime_with_spheres(2);
     let q = GvpeQuery {
@@ -657,6 +672,7 @@ fn collision_query_null_args() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn collision_query_out_of_bounds() {
     let handle = runtime_with_spheres(2);
     let mut out = GvpeCollisionResult {
@@ -677,6 +693,7 @@ fn collision_query_out_of_bounds() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn collision_query_plane_shape_unsupported() {
     use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, RuntimeDescriptor, ShapeDesc};
     use gvpe_math::Vec3;
@@ -738,6 +755,7 @@ fn step_advanced_null_args() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn step_advanced_zero_substeps() {
     let handle = runtime_with_spheres(1);
     let p = GvpeStepParams {
@@ -758,6 +776,7 @@ fn step_advanced_zero_substeps() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn step_advanced_nan_dt() {
     let handle = runtime_with_spheres(1);
     let p = GvpeStepParams {
@@ -778,6 +797,7 @@ fn step_advanced_nan_dt() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn step_advanced_infinite_dt() {
     let handle = runtime_with_spheres(1);
     let p = GvpeStepParams {
@@ -798,6 +818,7 @@ fn step_advanced_infinite_dt() {
 }
 
 #[test]
+#[cfg(feature = "mock")]
 fn step_advanced_negative_dt() {
     let handle = runtime_with_spheres(1);
     let p = GvpeStepParams {

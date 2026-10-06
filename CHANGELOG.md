@@ -21,6 +21,27 @@
 
 ### Added
 
+**关节行统计上 C ABI(v0.15)—— 显式授权的 ABI 破坏批次**
+
+- `GvpeWorldStepStats` 尾部**追加** `joint_rows` / `joints_skipped`,
+  `9 × u32 = 36 B` → **`11 × u32 = 44 B`**(实测 `size_of=44`、`align_of=4`、
+  无 padding)。**原有 9 个字段的偏移逐字节不变**
+  (0/4/8/12/16/20/24/28/32),旧的字段读取路径照旧正确。
+- **破 ABI 的依据三条,都现场核对过**(`git tag --list` 输出为空、
+  `Cargo.toml` 的 `publish = false`):crate 不发布;仓库**零个 git tag**;
+  **无外部消费者**(C ABI 面目前只被本仓 `examples/demo.c` + 集成测试使用)。
+  这是拓宽一个 POD 最便宜的时刻 —— 等到有 Unity / Unreal binding 在消费,
+  就得改成两套结构体或版本化句柄。
+- ⚠️ **`joint_rows` 与 `constraint_rows` 重叠,不可相加。** `World` 先写接触行
+  再写关节行,`constraint_rows` 累加的是写完后的**总**行长。**接触行数 =
+  `constraint_rows - joint_rows`**。三条 doc comment 与生成的头文件里都写明了。
+- 头文件用钉住的 cbindgen 0.29.4 重新生成(`--config cbindgen.toml`,非手改),
+  并验证既有 C 消费者仍能编译:`cl /nologo /utf-8 /W3 /c examples/demo.c`
+  → exit 0 零告警。
+- 测试 `gvpe-ffi` 156 → **160**:11 字段偏移 + 逐槽魔数快照、44 字节 bytemuck
+  往返、与同一场景 Rust 侧 `StepStats` 的逐字段交叉核对、点关节 12 行 vs 固定
+  关节 24 行的行数展开。偏移由 `offset_from` 实测,**不是从注释断言的**。
+
 **`cdylib` 动态库(v0.15)**
 
 - `gvpe-ffi` 的 `crate-type` 加 `cdylib`:`["staticlib", "rlib", "cdylib"]`。
@@ -364,6 +385,11 @@
   (`build_joint_rows_into` 本身无 warm 参数);`GvpeWorldStepStats` 未加
   独立关节字段(关节行已计入既有的 `constraint_rows`,加字段属 ABI 变更,
   留待单独的批次)。
+  —— **状态更新(2026-10-06):上一条原文保留,后半句已关闭。** 那个「单独的
+  批次」就是本轮:`GvpeWorldStepStats` 尾部追加 `joint_rows` / `joints_skipped`,
+  36 → 44 字节,原有 9 个字段偏移逐字节不变(实测 `size_of=44` / `align_of=4`)。
+  ⚠️ 两个数**重叠、不可相加**:接触行数 = `constraint_rows - joint_rows`。
+  **残留**:关节的 warm-start 仍未接。
 - **岛级并行未启用**。`gvpe-runtime` 已产出 `Islands::batches()`(按岛号
   升序、顺序稳定),但求解按行序串行 —— 串行是确定性的前提之一。
 - **MSRV 门禁不覆盖测试目标**。`cargo check` 不编译 `#[cfg(test)]` / `tests/`

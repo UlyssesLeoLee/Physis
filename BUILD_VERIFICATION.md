@@ -16,6 +16,7 @@
 > | v0.8 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **v0.14 关节**:§2.3 / §2.4 同步 **15 crate / 722 tests** 实测状态（`gvpe-runtime` 43 → 51、`gvpe-ffi` 142 → 156）;**新增 §2.13「C demo 首次真实编译 + 链接 + 运行」**（此前从未成功编译过，病因是该节记录的 `gvpe.h` 嵌套块注释）;新增 §2.14 记录 v0.6 修订行引用的「§2.13」在本文档中并不存在的编号漂移（该漂移本身未修，仅记录） |
 > | v0.9 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **两项从未实测的门禁首次实跑**:新增 **§2.8.3 `cargo deny check` 首次实测**（首次执行 exit=2、`bans` FAILED，根因 `[bans] wildcards = "deny"` 与 9 处缺 `version` 的 path 依赖相撞;补齐后 exit 0 四项全 ok，并记录 §2.8.1 两处静态推断与实测的出入）;**§2.12 由「5 个 target 全部只做过静态论证」改写为实测表**（5 个 target `cargo check` 全 exit 0 零告警，同时记录「只 check 不 link、覆盖面小于 CI」的边界与「本机两份 1.98.1 toolchain 须经 shim」的坑）;§2.3 补 `LNK1104` 的 2026-10-06 复现实证（exit=101 → 加 `--jobs 2` → 722 passed）。§2.8.1 的依赖图快照与其静态论证**原文保留** |
 > | v0.10 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.15「`cdylib` 动态库:首次构建 + 导出实证」**:`crate-type` 加 `cdylib`,补上「产不出可 `LoadLibrary` 的 DLL」这一商业化硬缺口（§2.13 记的是 staticlib 链接期路径,不能满足 Unity `DllImport` / Unreal 动态加载）。记录 4 个产物大小、`dumpbin /EXPORTS` 的 18/18 导出且**零非预期符号泄漏**、`LoadLibrary` + `GetProcAddress` 端到端实证全部 PASS、以及 `dumpbin /DEPENDENTS` 实测该 DLL 链**共享** CRT（分发需 VC++ 2015-2022 Redistributable）。同时如实标注两项边界：`1.000851` 与 §2.13 的 `1.000472` **不是同一次实验、不可互相校验**；`catch_unwind` 覆盖度**未**逐条审计（stable 不支持 per-package `panic = "abort"`） |
+> | v0.11 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **§2.3 记录一个曾经骗过 `--no-default-features` 门禁的特性并集陷阱并已修复**:`tests/abi.rs` 的 helper 标 `#[cfg(any(test, feature = "mock"))]`,但集成测试 crate 里库侧的 `cfg(test)` 恒为 false,该分支永远不成立,导致 `cargo test -p gvpe-ffi --no-default-features` **编译失败**(exit 101)而 `--workspace` 靠特性并集**碰巧**编过 —— 即该门禁此前并未真正验证 `gvpe-ffi` 能独立编译。修法:helper + 9 个依赖它的测试统一改 `#[cfg(feature = "mock")]`(测试数不减,并集打开 `mock` 的两道门禁照常运行)。同时记录守护用的结构性不变量复扫,以及首版扫描器的假阳性(把 helper 自己的 `fn` 签名行当成使用点)与修正 |
 
 ## 1. 前置条件
 
@@ -53,14 +54,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,722 tests)
+### 2.3 全部测试 (~3-5 min,727 tests)
 
 ```bash
-cargo test --workspace --all-features        # 722 passed
-cargo test --workspace --no-default-features # 722 passed
+cargo test --workspace --all-features        # 727 passed
+cargo test --workspace --no-default-features # 727 passed
 ```
 
-两种 feature 组合均为 **722 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
+两种 feature 组合均为 **727 passed**(2026-10-06 实测)。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -73,6 +74,36 @@ cargo test --workspace --no-default-features # 722 passed
 > 同一条命令加 `--jobs 2` 后 **exit=0 / 722 passed / 0 处 LNK1104**。
 > 注意 101 是**链接失败**,此时日志里一条 `test result:` 都没有 —— 若只看
 > 「测试数=0」会误判成「没有测试」,实际是「一个测试二进制都没链接出来」。
+
+> **一个曾经骗过本门禁的特性并集陷阱(2026-10-06 修复)**
+
+`cargo test --workspace --no-default-features` 此前一直是绿的，但
+`cargo test -p gvpe-ffi --no-default-features` **编译失败**（exit 101，
+`E0599: no associated function or constant named with_descriptor`）。两者
+不矛盾,原因是**特性并集**：
+
+- `crates/gvpe-ffi/tests/abi.rs` 的 helper 标 `#[cfg(any(test, feature = "mock"))]`。
+  但该文件是**集成测试 crate** —— 它以普通依赖方式链接 `gvpe-ffi`,此时库侧的
+  `cfg(test)` 恒为 **false**（那只在 `cargo test --lib` 编译库自身时成立）。
+  于是 `test` 这一支在集成测试里**永远不成立**。
+- 库侧的 `GvpeRuntime::with_descriptor` 确实被 `feature = "mock"` 门控。
+- `--workspace` 跑时别的 crate（`gvpe-mock` / `gvpe-it`）启用了 `gvpe-ffi/mock`,
+  并集把它打开，于是**碰巧**编过。
+
+**后果**:「`--no-default-features` 门禁通过」此前**并没有**验证 `gvpe-ffi` 能
+脱离特性并集独立编译。修法是把 helper 与 9 个依赖它的测试统一改成
+`#[cfg(feature = "mock")]`（`scene.rs` 早已如此，只是 `abi.rs` 漏了）。
+
+**为什么门禁的测试数不减**:`--all-features` 与 `--workspace --no-default-features`
+都会因并集打开 `mock`,所以这 9 个测试在两道实际使用的门禁里**照常运行**;
+只有此前**编译不过**的那个隔离配置会少跑它们。
+
+> 守护方式:用一条**结构性**不变量复扫(遍历 `tests/*.rs`,对每个
+> `runtime_with_spheres(` / `GvpeRuntime::with_descriptor(` 的使用点回溯到
+> 归属 `fn`,检查其是否带 mock 门控),**不**靠整文件子串匹配。
+> 首版扫描器有假阳性 —— helper 自己的 `fn` 签名行也匹配
+> `runtime_with_spheres\(`,被当成「使用点」且归属算成了前一个 `fn`;
+> 修正为跳过声明行后,10 处使用点全部落在门控内。
 
 > **`cargo` 停在 `Blocking waiting for file lock on package cache`**(2026-10-05
 > 实测,新):本机被多个 agent session 共用,各跑各的仓库(`ada-billing` /
@@ -91,7 +122,7 @@ cargo test --workspace --no-default-features # 722 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 722。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 727。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -107,7 +138,7 @@ cargo test --workspace --no-default-features # 722 passed
 | `gvpe-scheduler` | `cargo test -p gvpe-scheduler` | 16 tests,任务图 + 4 阶段 |
 | `gvpe-runtime` | `cargo test -p gvpe-runtime` | 51 tests,帧循环 + 解析窄相 + 稳定性守恒律 + 关节 |
 | `gvpe-graph` | `cargo test -p gvpe-graph` | 13 tests,接口预留 |
-| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 156 tests,ABI 内嵌单测 + 布局快照 + 场景构建 + 帧循环 + 关节 |
+| `gvpe-ffi` | `cargo test -p gvpe-ffi` | 161 tests,ABI 内嵌单测 + 布局快照 + 场景构建 + 帧循环 + 关节 + `cdylib` 守护 |
 
 
 ### 2.5 工具 crate (mock / it) —— **必须**带 `mock` feature

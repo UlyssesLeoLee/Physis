@@ -19,7 +19,7 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 | Item | Status (2026-10-06) |
 |---|---|
 | Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
-| Tests | **722** unit + integration tests across all crates (**27** test binaries = 15 lib unit + 12 integration,另 15 个 doc-test target) |
+| Tests | **727** unit + integration tests across all crates (**27** test binaries = 15 lib unit + 12 integration,另 15 个 doc-test target) |
 | Artifacts | `gvpe_ffi.dll` (cdylib, `LoadLibrary` / `DllImport`) + `gvpe_ffi.lib` (staticlib) + `libgvpe_ffi.rlib` — 实测见 `BUILD_VERIFICATION.md` §2.15 |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
@@ -182,11 +182,16 @@ v0.13 没有改 `step` 的语义 —— 它的解析解契约已被 `gvpe-it` �
   固定(`GVPE_JOINT_FIXED`)三种。锚点是 **body 局部系**坐标,随物体自转。
   关节 id 单调递增、**绝不复用**,可长期挂在游戏对象上。
   关节行**追加在接触行之后**,并作为 union-find 的边参与物理岛构建 →
-  刚性相连的两体必落进同一岛。**残留**:关节的 warm-start 未接;
-  `GvpeWorldStepStats` 没有独立的关节行数字段(关节行已计入 `constraint_rows`)。
-- ❌ **`cdylib`** —— `gvpe-ffi` 的 `crate-type` 是
-  `["staticlib", "rlib"]`,**不含** `cdylib`,所以没有可直接 `dlopen` / Unity
-  `DllImport` 的动态库,只有可链接的静态库。
+  刚性相连的两体必落进同一岛。**残留**:关节的 warm-start 未接。
+  ~~`GvpeWorldStepStats` 没有独立的关节行数字段~~ —— **v0.15 起已补上**:
+  该 POD 尾部追加了 `joint_rows` / `joints_skipped`(36 → 44 字节,原有 9 个
+  字段偏移逐字节不变)。⚠️ `joint_rows` 与 `constraint_rows` 是**重叠**的两个数,
+  **不能相加** —— 接触行数 = `constraint_rows - joint_rows`。
+- ✅ **`cdylib`** —— **v0.15 起已支持**。`crate-type` 为
+  `["staticlib", "rlib", "cdylib"]`,产出 `gvpe_ffi.dll`,实测导出 18 个
+  `gvpe_ffi_*` 符号且**零非预期符号泄漏**,并经 `LoadLibrary` + `GetProcAddress`
+  端到端实证通过。**分发注意**:该 DLL 链**共享** CRT,目标机需装
+  VC++ 2015-2022 Redistributable。详见 `BUILD_VERIFICATION.md` §2.15。
 - ❌ **`Plane` 形状的窄相** —— `gvpe_ffi_collision_query` 对 `Plane` 返
   `ShapeUnsupported(9)`;窄相不支持非闭合形状。(`step_world` 不报错,
   把它映射成零体积球:参与积分不参与碰撞。)
@@ -225,7 +230,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ## Crates (15 active workspace members)
 
-测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-06,合计 722),
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-06,合计 727),
 非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
@@ -241,7 +246,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 | `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
 | `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
 | `gvpe-runtime` | **v0.12 新增** + **v0.14 接入关节** | 帧循环:宽相→窄相→约束行(含关节)→求解→写回 | `World::step` / `World::add_joint` / `BodyDesc` / `ShapeSpec` / `StepStats` | 51 |
-| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** + **v0.14 关节入口** | C ABI 表面 | **18** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交) | 156 |
+| `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** + **v0.14 关节入口** + **v0.15 cdylib / 关节行统计** | C ABI 表面 | **18** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交);产物 `gvpe_ffi.dll` + `gvpe_ffi.lib` + `libgvpe_ffi.rlib` | 161 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
 | `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
 | `gvpe-it` | **v0.8** 工具 crate + **v0.10 第 2 阶段** | 跨 crate 集成测试 | `run_it_tests.ps1` | 55 |
@@ -250,8 +255,8 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 > (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
 > 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace **722 tests**(`cargo test --workspace --all-features`
-与 `--no-default-features` 两种 feature 组合均为 722 passed)。逐 crate 实测见上表
+**测试统计**: workspace **727 tests**(`cargo test --workspace --all-features`
+与 `--no-default-features` 两种 feature 组合均为 727 passed)。逐 crate 实测见上表
 最后一列,合计与 workspace 总数逐位一致。
 
 
