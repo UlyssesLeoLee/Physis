@@ -656,6 +656,19 @@ pub struct World {
     touching: Vec<bool>,
     /// 末次子步的宽相候选对（索引指向稠密索引）。
     pairs: Vec<(u32, u32)>,
+    /// 宽相 BVH 的跨子步缓冲（`KNOWN_GAPS` #4）。
+    ///
+    /// 存在的唯一理由是**消掉每子步几百次堆分配**：宽相每子步都要拿
+    /// `aabbs` 重走一遍建树，实测 n=997 时 `bvh_broad_phase` 单次调用
+    /// 分配 **1005** 次（节点池 + 索引 + 质心 + 每个内部节点一份
+    /// `sorted` + 遍历栈 + 归并缓冲），且全部用完即弃。改走
+    /// [`gvpe_collision::bvh_broad_phase_into`] 后预热完是 **0** 次。
+    ///
+    /// **为什么这不是行为变化**：那条路径与 `bvh_broad_phase` 共用同一份
+    /// 建树与遍历逻辑（后者只是薄包装），pair 集合**与顺序**逐元素相同，
+    /// 而顺序会一路影响流形序 → 行序 → Gauss–Seidel 的累加次序。故本字段
+    /// 只换缓冲归属，不换任何计算。
+    bvh_scratch: gvpe_collision::BvhScratch,
     /// 末次子步的接触流形。
     manifolds: Vec<ContactManifold>,
     /// 本步的接触约束行。
@@ -738,6 +751,7 @@ impl World {
             usable: Vec::with_capacity(body_capacity),
             touching: Vec::with_capacity(body_capacity),
             pairs: Vec::new(),
+            bvh_scratch: gvpe_collision::BvhScratch::default(),
             manifolds: Vec::new(),
             rows: Vec::new(),
             keys: Vec::new(),
@@ -1479,8 +1493,19 @@ impl World {
     }
 
     /// 宽相：AABB BVH 产出候选对。
+    ///
+    /// 走 [`gvpe_collision::bvh_broad_phase_into`] 而非
+    /// `bvh_broad_phase`：后者每子步从零建树并返回全新 `Vec`，实测 n=997 时
+    /// 单次 **1005 次堆分配**（`KNOWN_GAPS` #4）。前者复用 `self.bvh_scratch`
+    /// 的节点池 / 索引 / 质心 / 归并缓冲 / 遍历栈，预热后 0 次。
+    ///
+    /// `self.pairs` 改为**就地清空重填**而不是被整体替换，容量跨帧留下 ——
+    /// 它原先是被 `=` 整个换掉的，这也是每子步 1 次分配的来源之一。
+    ///
+    /// pair 集合与顺序不变，所以窄相 → 流形 → 行序 → 求解结果的整条链
+    /// 逐位不变（黄金常量零改动即证据）。
     fn broad_phase(&mut self, stats: &mut StepStats) {
-        self.pairs = gvpe_collision::bvh_broad_phase(&self.aabbs);
+        gvpe_collision::bvh_broad_phase_into(&self.aabbs, &mut self.bvh_scratch, &mut self.pairs);
         stats.broad_phase_pairs += self.pairs.len() as u32;
     }
 
@@ -2658,7 +2683,7 @@ mod tests {
     /// **删体后不步进**：缓存必须已经失效，且稠密索引整体左移。
     ///
     /// 删的是**非末尾项**（稠密索引 1）：`remove_body` 是保序压缩而非
-    /// swap_remove（见 [`World`] 的索引契约），故其后每个体的稠密索引都减 1。
+    /// `swap_remove`（见 [`World`] 的索引契约），故其后每个体的稠密索引都减 1。
     /// 过期缓存恰好会让它们**保持不变** —— 行于是静默解析到错误的岛。
     #[test]
     fn remove_body_invalidates_cache() {
