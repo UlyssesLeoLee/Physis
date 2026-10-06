@@ -21,6 +21,7 @@
 > | v0.13 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **新增 §2.16:把 `cargo doc` 首次加进门禁并记录 26 条既有 rustdoc 告警**。此前五道门禁(`fmt` / `clippy` / `test` / `deny` / 交叉 `check`)**没有一条会碰 rustdoc** —— `rustdoc::broken_intra_doc_links` 与 `private_intra_doc_links` 是 rustdoc 的 lint,`cargo clippy` 根本不跑 rustdoc,所以「clippy 零告警」不代表文档链接是好的。实测 `cargo doc --workspace --no-deps` exit 0 但 6 个 crate 共 26 条告警(`gvpe-solver` 8 / `gvpe-ffi` 8 / `gvpe-graph` 6 / `gvpe-constraint` 6 / `gvpe-math` 3 / `gvpe-runtime` 3,其中 `gvpe-runtime` 那 3 条是本批按岛分区新引入的)。**明确不做选择性修补** —— 只修自己新引入的 3 条会显得比实际干净却留下 26 条既有的,全量清理属独立批次;是否把 rustdoc 纳入门禁**未拍板** |
 > | v0.14 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | 测试计数按实测同步 **735 → 760**（`gvpe-solver` 34 → 40、`gvpe-constraint` 71 → 90,新增 solver 逐位黄金回归 + 关节 warm-start 各一批）;test binary 27 → **28**(新增 `crates/gvpe-solver/tests/golden_split_regression.rs`,已用 `cargo test --no-run --message-format=json` 实测可执行测试目标 12 → **13**,非推断)。新增 §2.17 记录本批两处**刻意偏离**与一条**指令纠错**:①接触路径的 `is_finite() && > 0.0` 守卫**未**照搬到关节 —— 已核实 `joint.rs:567/606/631` 三处为 `lower = NEG_INFINITY, upper = INFINITY`,接触法向是「只推不拉」而关节行**双边**,照搬会静默丢掉所有拉向冲量;②`solve_rows` 故意保持私有,不抢跑扩大公开 API |
 > | v0.15 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **岛级并行第四步:按岛 fan-out 接入帧循环**。`World::substep` 里那唯一一次 `Solver::solve(&mut island_rows, &mut bodies)` 换成「`resize_scratch` 一次 → 按岛号升序逐桶 `solve_rows` → `integrate_and_sleep` 一次」。测试计数按实测同步 **760 → 766 → 772**(`gvpe-runtime` 59 → **65**、`gvpe-solver` 46 不变);test binary 28 → **29**(新增 `crates/gvpe-runtime/tests/golden_island_fanout.rs`)。新增 §2.18 记录:①**逐位等价有明确边界而非无条件定理** —— `sync_friction_bounds` 的 3 行一组判据不检查三行同属一个接触,接触永不误判但**关节行会**,fan-out 消除了该跨桶误配;②**本批零加速**(fan-out 串行,`gvpe-scheduler::pool()` 返回具体 `SequentialPool`,自述不创建 OS 线程),`KNOWN_GAPS` #2 **仍开放**;③`partition_fallbacks` 计数器是「不静默回退」的载体,批准 worker 的越界改动。`KNOWN_GAPS` #4 原称「其余缓冲均跨帧复用」,本批使其**不再成立**(每子步 1 次 `slot_to_dense` 分配),已一并修正并写明**刻意不缓存**的理由 |
+> | v0.17 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **两个子代理车道并行:关闭 `KNOWN_GAPS` #2 + 修掉 EPA 的硬编码播种缺陷**。车道一(睡眠/静态行惰性短路)令 lambda 从每帧 +1.88 线性发散(120 帧到 222.59,相对理论 1361x)变为**逐位冻结** 0.318826(相对理论 1.95x,**698x**),`golden_split_regression` 的 111 个常量与 `golden_island_fanout` 的 123 个 `to_bits()` **逐位不变**,`gvpe-it` 55 项不变。车道二(EPA 播种)定位到根因:`epa.rs` 的初始多面体是**硬编码单位四面体**,与实际 Minkowski 差无关(模块文档称从 GJK 终止单纯形播种,代码从未如此)—— 斜向配置返回深度恰为 `0.57735 = 1/sqrt(3)`、法向恰为 `(0.577, 0.577, 0.577)`,**与输入形状无关**;改为 GJK 终止单纯形播种后深度相对误差 65.8 → 3.4e-6、法向垂直分量 0.744 → 0.0026,`Box x Box` 18/18 个 `to_bits()` 逐位不变。测试计数 787 → **794**。新增 §2.20 |
 > | v0.16 | 2026-10-06 | 架构师（Mavis 接手 agent per DEC-008） | **warm-start 拍板落地 + 宽相两处每子步分配归零（两条子代理车道并行）**。①warm-start 按「**降级为统计**」处理：保留 `WorldConfig::warm_start` 与 `warm_start_hits` 但明确标注不改变结果，**出路 2（改求解器形态）记为独立专项**；原文档三句断言（"关闭后堆叠更软更易抖动"等）已被实测证伪，按当前状态陈述改正。新增绊线测试 `warm_start_toggle_does_not_change_results`（240 帧 / 4 体逐位比对，且实证改坏后 FAILED）。②`KNOWN_GAPS` #4 **部分关闭**：BVH 由 `BvhScratch` + `bvh_broad_phase_into` 消掉分配（实测 n=997 单次 **1005 → 0**），`slot_to_dense` 改走 `SlotDenseCache`（守卫由 `order` 快照逐位相等 + 映射长度判定，**不引入 epoch 计数器**；稳态每帧 0 次）。③**复核收窄了上一轮对 `case_it_26` 的指控**（见 §2.19 ④）。测试计数 772 → **787**（+1 本批绊线、+10 车道 A、+4 车道 B），test binary 29 → **30**。新增 §2.19 记录：本批的**两条工具链事故**、三条量具自错、以及 #4 剩下的真缺口 |
 
 ## 1. 前置条件
@@ -59,14 +60,14 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (~3-5 min,787 tests)
+### 2.3 全部测试 (~3-5 min,794 tests)
 
 ```bash
-cargo test --workspace --all-features        # 787 passed
+cargo test --workspace --all-features        # 794 passed
 cargo test --workspace --no-default-features # 772 passed
 ```
 
-`--all-features` 组合实测 **787 passed**(2026-10-06,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
+`--all-features` 组合实测 **794 passed**(2026-10-06,`--jobs 2`)。`--no-default-features` 组合**本轮未跑**(工具链故障见 §2.19),其 772 是旧值,待补。若失败,**不**直接 merge。
 优先看 `build_*.log`(`cargo test` 默认 stdout)。
 
 > **Windows 上的 `link.exe` 间歇性失败**:并行 link 多个 test binary 时可能报
@@ -127,7 +128,7 @@ cargo test --workspace --no-default-features # 772 passed
 
 ### 2.4 关键 crate 单独跑
 
-测试数为 `--all-features` 下**实测**值(2026-10-06),合计 787。
+测试数为 `--all-features` 下**实测**值(2026-10-06),合计 794。
 
 | Crate | 命令 | 用途 |
 |---|---|---|
@@ -898,6 +899,60 @@ E: 工具链不可用时本轮没有可信替代,**没有拿旧结果充数**。
 **遍历 5.8ms**,构建成本是遍历的近 8 倍。要真正摊销需把树提升为可持久化结构
 (refit / 增量插入),而那会改变 pair **顺序** → 改变行序 → 需要重录全部黄金值。
 故本批**刻意不做**,只把分配这一层拿掉。
+
+### 2.20 EPA 播种缺陷 + 惰性行短路:两条车道的方法论记录(2026-10-06)
+
+**① EPA 的根因是「文档与代码不一致」,不是容差也不是迭代上限。** `epa.rs` 的模块
+文档写着「从 GJK 终止 simplex(保证包含原点)初始化多面体」,**代码从未这么做** —— 
+初始多面体是一组硬编码的 `(1,0,0)/(0,1,0)/(0,0,1)/(0,0,0)` 单位四面体。两个后果:
+①该多面体 **∉ CSO**,而地平线扩张只会**增大**多面体、永远收不回伸到 CSO 外的
+初始四面体;②`(0,0,0)` 是硬编码顶点 ⇒ 含它的面距离恒为 0 ⇒ 前几轮「最近面」
+是距离 0 的退化面,法向与输入形状无关。**决定性证据**:斜向配置返回深度恰为
+`0.57735 = 1/sqrt(3)`、法向恰为 `(0.577350, 0.577350, 0.577350)`,正是那个硬编码
+四面体 (1,0,0)-(0,1,0)-(0,0,1) 面到原点的距离与该面法向。
+**我 brief 里猜的两个根因(迭代上限不足、终止判据用绝对量)经实测都是错的** —— 
+把阈值 1e-6 改 1e-8、迭代上限 64 改 128,在**未修复**的代码上输出**逐位相同**。
+**这再次印证:先用实测排除,再动手;不要先改旋钮再看现象。**
+
+**② 既有测试为什么一直绿:`epa_sphere_sphere_penetration` 用的恰好是深穿透配置**
+(r=1、距 1.0,容差 0.1),而缺陷只在**浅穿透**区发作。补的守护测试刻意覆盖浅穿透
+(1%~3.5%),改前 5 项深度 + 5 项法向全部失败,数字见 CHANGELOG。**容差是先测后定的**:
+实测深度相对误差 ~3.4e-6、法向垂直分量 ~2.6e-3,于是取 `DEPTH_REL_TOL=2e-4`(55x 余量)、
+`NORMAL_PERP_TOL=8e-3`(3x 余量),而不是拍一个数让实现去凑。
+
+**③ 一条归因被实测推翻(重要)。** 仓库里长期写着「`ConvexHull x Box` 穿过地面是
+因为 EPA 法向不可靠」。**这是错的**:该配置下 EPA **12 轮精确收敛**(gap = 0),
+返回 depth 4.75 / normal -y,而 -y 正是该几何的**全局最小平移向量**(小凸包落在大盒里,
+沿 -y 把大盒推出去比把凸包顶起来快得多)。EPA 语义**正确**,问题是**语义本身对「静置」
+无用**。修好播种后凸包照样穿地。要靠「深穿透方向偏置」这类启发式才能糊住,而那正是
+本仓禁止的 —— **宁可留一个可诊断的缺口,不换一个不可诊断的假修复**。
+`gvpe-runtime/src/narrow.rs` 的归因已按实测改正。
+
+**④ 黄金值逐位不变,不等于该缺陷被覆盖。** 车道一跑完 111 个常量全绿,但子代理自己
+查出:那个场景的 sleeper 接触 `bias = 0`、`tick_sleep` 把速度清零 ⇒ `jv = 0` ⇒ 
+`delta_lambda` **修之前本来就是 0**。也就是说**那个黄金文件对 #2 根本不敏感**,
+「逐位不变」在此处**不能作为覆盖证据**。已把这条写进 `gvpe-solver` 的文档,免得后人
+把它当成覆盖。新增的守护测试才是真正的见证。**这是本批最容易被误读成「绿了=没问题」
+的地方。**
+
+**⑤ 车道一越界改了黄金测试,我复核后批准。** 惰性短路让
+`flush_scope_leaves_static_and_sleeping_member_velocity_bit_untouched` 里那条
+`rows[0].lambda > 0` 的防空跑前提**变成假的**(该行两端都不活跃,合法地不被求解)。
+复核结论:`git diff` 里**没有任何黄金常量数值改动**;测试**主体**(四条
+`assert_vec3_is_exact_negative_zero`)**一字未动**;换上的两条新前提**更强**
+(惰性行 lambda 逐位为 0 + 新增第三个 body 证明「一端活跃」的行仍被求解,
+即短路是**有选择**的)。批准。
+
+**⑥ 一个方法论坑,本批第二次踩到。** 用 `Copy-Item` 还原源文件会**保留旧 mtime**,
+cargo 于是静默跳过重建,让人跑在**陈旧二进制**上 —— 车道二因此一度拿到「修复后仍然
+FAILED」的假象,差点得出错误结论。**改了文件不等于 cargo 会重编**;还原/替换文件后必须
+`touch`。(与本仓既有那条「恢复文件副本后必须 touch」同源。)
+
+**⑦ 唯一没做到的粒度,如实标注。** `Sphere x Sphere` / `Sphere x Box` 两条路径由
+`gvpe-runtime/src/narrow.rs` 的派发表走解析闭式解(只 `_ =>` 兜底 arm 才到
+`narrow_phase_manifold`),车道二改的是 `gvpe-collision`,所以 `git diff` 证明 runtime 
+零改动 + 全绿即足够;但这两条**没有做 `to_bits()` 转储逐位比对**(brief 禁止该子代理改
+runtime)。`Box x Box` 做了,18/18 逐位不变。
 
 ## 3. 已知坑
 
