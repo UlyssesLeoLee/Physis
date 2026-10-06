@@ -911,3 +911,159 @@ fn sleep_state_machine_is_deterministic() {
         assert_eq!(*s, SleepState::Active, "超阈值速度应保持 Active");
     }
 }
+
+// ───────── v0.15：`solve` 拆成「行迭代」+「整世界阶段」后的结构性契约 ─────────
+//
+// `KNOWN_GAPS` #2（岛级并行）的前置批次把 GS 行循环抽成了 `Solver::solve_rows`，
+// `integrate` / `tick_sleep` 仍由 `Solver::solve` 各调一次。下面 3 个测试分别
+// 钉住被抽出来的那三块的契约 —— 它们各自都会被「下一批按岛改造」踩到。
+//
+// 数值层面的 bit-exact 不变量由 `tests/golden_split_regression.rs` 的
+// 111 个 `to_bits()` 黄金常量守住；这里只守结构。
+
+/// 抽出的 `resize_scratch` 必须按**槽位上界**开，而不是按存活 body 数。
+///
+/// `BodySlab` 的 `slot_index` 来自单调游标：删掉中间一个 body 后，存活 body 的
+/// `slot_index` 可以 `>= len()`。若 scratch 误按 `len()` 开，那个 body 的
+/// 冲量会被 `solve_row` 的 `sa < scratch_lin.len()` 静默丢弃 —— 表现为
+/// 「接触存在、lambda 非零、但两边速度一动不动」。
+#[test]
+fn scratch_is_sized_by_slot_high_water_not_live_len() {
+    let mut solver = Solver::default();
+    let mut bodies = BodySlab::new();
+    let (h_ground, _) = bodies.insert_static().unwrap();
+    let (h_mid, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+    let (h_hi, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+
+    // 删掉中间的动态体：`len()` 变成 2，而 `h_hi.slot_index == 2 >= len()`。
+    bodies.remove(h_mid).unwrap();
+    assert_eq!(bodies.len(), 2);
+    assert!(
+        bodies.get(h_hi).unwrap().slot_index as usize >= bodies.len(),
+        "前提失效：slot_index 必须 >= len()，否则本测试区分不出两种定尺寸方式"
+    );
+
+    let dt = solver.config().dt;
+    let mut island = Island::new();
+    island.push(ConstraintRow::contact_normal(
+        h_ground,
+        h_hi,
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::ZERO,
+        Vec3::ZERO,
+        -0.2 * 0.5 / dt,
+    ));
+    solver.solve(&mut island, &mut bodies).unwrap();
+
+    assert!(island.rows[0].lambda > 0.0, "穿透接触必须产生非零法向冲量");
+    assert!(
+        bodies.get(h_hi).unwrap().lin_vel.y > 0.0,
+        "slot_index >= len() 的 body 必须仍收到冲量（v_y 应被顶到 > 0）；\
+         实测 {} —— 说明 scratch 被按 len() 开了，这个 body 的冲量被静默丢弃",
+        bodies.get(h_hi).unwrap().lin_vel.y
+    );
+    assert_exact_zero(bodies.get(h_ground).unwrap().lin_vel.y);
+}
+
+/// `iterations = 0` 时抽出的行迭代仍必须兜底扫一轮（`max(1)`）。
+///
+/// 判据用 `lambda` 而不是速度：`lambda` 只在 `solve_row` 里被写，`integrate`
+/// 不碰它。若拆分时把 `max(1)` 丢了，`iterations = 0` 就会一个扫描都不跑，
+/// `lambda` 停在构造值 `0.0`。
+#[test]
+fn zero_iterations_config_still_sweeps_once() {
+    let mut solver = Solver::new(SolverConfig {
+        iterations: 0,
+        ..SolverConfig::default()
+    });
+    assert_eq!(solver.config().iterations, 0, "前提：配置真的是 0 次");
+
+    let mut bodies = BodySlab::new();
+    let (h_ground, _) = bodies.insert_static().unwrap();
+    let (h_dyn, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+    let dt = solver.config().dt;
+
+    let mut island = Island::new();
+    island.push(ConstraintRow::contact_normal(
+        h_ground,
+        h_dyn,
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::ZERO,
+        Vec3::ZERO,
+        -0.2 * 0.5 / dt,
+    ));
+    solver.solve(&mut island, &mut bodies).unwrap();
+
+    assert!(
+        island.rows[0].lambda > 0.0,
+        "iterations=0 仍须兜底扫一轮，lambda 实测 {}",
+        island.rows[0].lambda
+    );
+}
+
+/// 行求解报错时，`integrate` / `tick_sleep` 必须**一个都不跑**。
+///
+/// 这是把循环抽成 `solve_rows`（带 `?` 提前返回）之后最容易悄悄改掉的语义：
+/// 只要有人在 `solve` 里写成「先跑行迭代、报错也照样 integrate」，
+/// 下面三条断言会同时炸。
+#[test]
+fn row_error_aborts_before_integrate_and_sleep_tick() {
+    let mut solver = Solver::new(SolverConfig {
+        sleep: SleepConfig {
+            lin_threshold: 100.0,
+            ang_threshold: 100.0,
+            frames_below_to_sleep: 1000,
+        },
+        ..SolverConfig::default()
+    });
+    let mut bodies = BodySlab::new();
+    let (h_ok, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+    // 指向一个 generation 不匹配的句柄 → `solve_row` 必然 BodyNotFound。
+    let stale = gvpe_core::BodyHandle::new(h_ok.index, h_ok.generation + 7);
+
+    let pushed = Vec3::new(0.0, -7.0, 0.0);
+    {
+        let body = bodies.get_mut(h_ok).unwrap();
+        body.lin_vel = Vec3::new(1.0, 0.0, 0.0);
+        body.accumulated_force = pushed;
+    }
+
+    let mut island = Island::new();
+    island.push(ConstraintRow::contact_normal(
+        stale,
+        h_ok,
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::ZERO,
+        Vec3::ZERO,
+        0.0,
+    ));
+
+    let err = solver.solve(&mut island, &mut bodies).unwrap_err();
+    assert_eq!(
+        err,
+        SolverError::BodyNotFound {
+            index: stale.index,
+            generation: stale.generation,
+        }
+    );
+
+    let body = bodies.get(h_ok).unwrap();
+    assert!(
+        (body.position - Vec3::ZERO).length() < 1.0e-9,
+        "报错后 integrate 不得推进位置，实测 {:?}",
+        body.position
+    );
+    // `Vec3` 无 `to_bits()`，逐分量比。
+    assert!(
+        body.accumulated_force.x.to_bits() == pushed.x.to_bits()
+            && body.accumulated_force.y.to_bits() == pushed.y.to_bits()
+            && body.accumulated_force.z.to_bits() == pushed.z.to_bits(),
+        "报错后 integrate 不得清零 accumulated_force，实测 {:?}（应为 {:?}）",
+        body.accumulated_force,
+        pushed
+    );
+    assert_eq!(
+        body.frames_below_threshold, 0,
+        "报错后 tick_sleep 不得 tick"
+    );
+}
