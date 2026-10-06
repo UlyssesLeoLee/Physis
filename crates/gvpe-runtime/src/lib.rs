@@ -48,6 +48,22 @@
 //! | 4 | 宽相每子步重建 BVH | **开放** | `gvpe_collision::build_bvh` 无复用入口（`Bvh` 私有节点池不暴露 `clear`），故 `bvh_broad_phase` 每子步有 1 次分配；跨帧复用的是 `aabbs` / `shapes` / `pairs` / `rows` / `manifolds` 与 `RowPartition` 的桶（岛数不变时保 `Vec` 容量，见 `RowPartition::rebuild_into`）。**按岛 fan-out 引入的第 2 处每子步分配**：`World::slot_to_dense` 现算 `slot_index` → 稠密索引映射，返回新 `Vec`，故 `solve_partitioned` 每子步有 1 次分配。**为什么留着不缓存**：它与 `dense_of_slot` 同源同构，区别是「现算 vs 读缓存」——增删体后不步进就调用分区 API 时，缓存会是旧的，而稠密索引已整体左移，读旧缓存 = 本仓被咬过两次的「静默重映射的索引」。为省一次小分配去换掉这条安全性不值，故保留现算并在此登记 |
 //! | 5 | 恢复系数（restitution）未消费 | **开放** | `gvpe_solver::ConstraintRow` 无该字段（`gvpe-constraint` 侧 `KNOWN_GAPS` #4 同一根因）。当前碰撞是**完全非弹性**的 |
 //! | 6 | 惯量张量仅对角 | **开放** | 沿用 `gvpe_solver::RigidBody` 的 MVP 简化（主轴对齐世界轴），斜对角惯量走 `gvpe-math::Mat3` 扩展 |
+//! | 7 | **warm-start 在生产里是 no-op**（求解结果从不写回 `self.rows`） | **开放**（根因已定位，2026-10-06） | [`gvpe_solver::Solver::solve_rows`] 改写的是 [`RowPartition`] 桶里的**副本**，而 `WarmStartCache::capture_from(&self.keys, &self.rows)` 读的是 `self.rows`,两者之间**没有写回** ⇒ 存回去的就是本帧暖启动时读进来的旧值,逐帧回溯到冷启动的 `0.0`。**实测**:240 帧、60 位末态状态,`warm_start = true` 与 `false` **逐位完全相同**,而 `warm_start_hits` 照常累加到 **1995**。**成因早于按岛 fan-out**(已核 `f27ec00` 同样无写回)。**为何长期没被发现**:既有两��测试一条只断言 `warm_start_hits > 0`(查没查)、一条只断言关闭后 `== 0`(关没关),**没有一条**断言它改变了结果 —— 测的是量具的读数,不是被测的量。**依赖**:修它会立刻暴露 `gvpe-solver` 的 `KNOWN_GAPS` #1/#2(λ 虚高吃掉注入速度),故必须与之一并解决,单独修会让默认行为变差 |
+//!
+//! ### #7 的修法已实现但**不可单独上线**
+//!
+//! 修法是 `World::write_back_solved_lambdas`:按 `RowPartition::bucket` 的
+//! `source` 把桶内 `lambda` 写回 `self.rows`（退回路径用 `flat` 的同序下标）。
+//! 只写 `lambda`(`lower` / `upper` 每子步由 `sync_friction_bounds` 重算,
+//! 不跨帧携带)。
+//!
+//! 配套的守护测试 `warm_start_actually_changes_the_simulation` 已**实证有效**
+//! ——注释掉写回立刻 FAILED(缓存仍命中、末态仍逐位相同)。
+//!
+//! **但它不能单独上线**:一旦写回生效,warm-start 真的参与下一帧初值,于是
+//! `gvpe-solver` 侧两个 λ 缺陷立刻显形 —— 既有测试
+//! `set_velocity_wakes_a_sleeping_body` 由绿转红(被踢的球 `vy` 3.0 → 0
+//! 且原地重新入睡)。详见 `gvpe-solver` 的 `KNOWN_GAPS` #1 / #2。
 //!
 //! ## 安全政策
 //!
