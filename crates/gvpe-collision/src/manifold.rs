@@ -21,6 +21,11 @@
 //! [`narrow_phase_manifold`] 是阶段化入口：Box-Box 走裁剪多点路径，其余形状组合
 //! 回退 GJK + EPA 的单点路径。
 //!
+//! v0.20 新增 [`manifold_convex_hull_box`]：`ConvexHull × Obb` 多点流形
+//! （SAT 分离轴 → 两形状支撑面 → Sutherland–Hodgman 裁剪 → ≤ 4 点）。**独立新增
+//! 路径**，既有 [`clip_box_box_manifold`] / [`narrow_phase_manifold`] 函数体一字
+//! 未改，本原语不被任何既有窄相调用（窄相派发接入属 `gvpe-runtime`）。
+//!
 //! ## 确定性（DEC-006）
 //!
 //! 多点输出按接触点位置的字典序排序后返回，**同一输入恒定同序**（不依赖
@@ -658,4 +663,348 @@ fn sort_contact_points(points: &mut [ContactPoint]) {
             .then(x.position.z.total_cmp(&y.position.z))
             .then(x.penetration.total_cmp(&y.penetration))
     });
+}
+
+// ============================================================================
+// v0.20：ConvexHull × Obb 多点接触流形
+//
+// **独立新增路径**：上面 `clip_box_box_manifold` / `clip_obb_pair` /
+// `clip_by_side_planes` / `clip_by_plane` / `reduce_to_max_spread` 等既有函数体
+// **一字未改**；本节是新写的一份独立实现（自己的裁剪缓冲与裁剪函数），不被任何
+// 既有窄相路径调用。窄相派发接入属 `gvpe-runtime`，不在本轮范围。
+//
+// **本节不修复静置穿透**（同 v0.19 的诚实结论）：SAT 与本流形给出的都是**全局**
+// 最小平移向量，小凸包落在大盒里时穿透量级由大盒决定。求解器约束行与静置稳定化
+// 都还没接，"做完这批凸包依然不会静置不穿地"。
+// ============================================================================
+
+/// v0.20 裁剪缓冲容量：入射面 4 顶点 + 至多 [`HULL_MAX_SIDE_PLANES`] 个侧平面
+/// 各至多净增 1 个交点 = 16。
+///
+/// 凸多边形对单个半平面做 Sutherland–Hodgman 时最多净增 1 个顶点，故该上界是
+/// 精确界而非经验值。
+const HULL_CLIP_CAP: usize = 16;
+
+/// v0.20 参考支撑面边界环参与侧平面构造的边数上限。
+///
+/// 环长超过该上限时只取环上**前** [`HULL_MAX_SIDE_PLANES`] 条边（确定性的连续
+/// 前缀），此时约束集是真实侧平面集合的**真子集** ⇒ 裁剪结果是真实交集的
+/// **超集**（保守：多给点，不会漏给点）。
+const HULL_MAX_SIDE_PLANES: usize = 12;
+
+/// 共面三角面聚类阈值：`f.normal · dir` 与最佳值之差超过它即不并入支撑面簇。
+const HULL_COPLANAR_DROP: f32 = 1e-3;
+
+/// 深度公式分母 `|f · n|` 的退化阈值（沿用 Box 路径同款取值语义）。
+const HULL_DENOM_EPS: f32 = 1e-4;
+
+/// v0.20 专用固定容量点缓冲。
+///
+/// **不复用**既有 [`PointBuf`]：两条路径各自独立演进（既有缓冲一行未改），
+/// 耦合会让"逐位基线零差异"失去可证性。
+#[derive(Clone, Copy, Debug)]
+struct HullPointBuf {
+    pts: [Vec3; HULL_CLIP_CAP],
+    len: usize,
+}
+
+impl HullPointBuf {
+    /// 空缓冲。
+    const fn new() -> Self {
+        Self {
+            pts: [Vec3::ZERO; HULL_CLIP_CAP],
+            len: 0,
+        }
+    }
+
+    /// 压入（满则丢弃，裁剪环节允许保守截断）。
+    fn push(&mut self, p: Vec3) {
+        if self.len < HULL_CLIP_CAP {
+            self.pts[self.len] = p;
+            self.len += 1;
+        }
+    }
+
+    /// 有效切片。
+    fn as_slice(&self) -> &[Vec3] {
+        &self.pts[..self.len]
+    }
+}
+
+/// `ConvexHull × Obb` 多点接触流形（≤ 4 点）。
+///
+/// **A = `hull`，B = `obb`** —— 法向一律是 `hull → obb`（与
+/// [`crate::sat::sat_convex_hull_box`] 的 `normal_a_to_b` 同约定），参考支撑面
+/// 恒取在 **A（凸包）** 上。因此 [`ContactManifold::body_a`] / `body_b` 是
+/// **占位句柄** `{0,0}` / `{1,0}`：窄相派发接入 `gvpe-runtime` 前无法知道真实
+/// body，调用方需自行改写这两个字段。
+///
+/// ## 算法
+///
+/// 1. [`crate::sat::sat_convex_hull_box`] 取最小穿透轴 `n`（A → B，单位向量）；
+/// 2. **参考支撑面**：`hull` 中法向最贴合 `n` 的**共面三角面簇**（余弦差
+///    < [`HULL_COPLANAR_DROP`]），消掉簇内出现 2 次的对角线得边界顶点环；
+/// 3. **入射面**：`obb` 中法向最反平行于 `n` 的面（4 顶点，复用既有
+///    `incident_face_vertices`，与 Box 路径逐位同源）；
+/// 4. 用参考支撑面边界环的**侧平面**（每条边 × 面法向）裁剪入射面；
+/// 5. 逐点深度 = 沿 `n` 打到参考支撑面平面的距离（`>= 0`，夹紧），接触点位置
+///    取入射点与该投影的**中点**（与 Box 路径同款约定）；
+/// 6. 归约到 ≤ 4 点 + 按位置字典序排序（复用既有 `reduce_to_max_spread` /
+///    `sort_contact_points`，保证确定性）。
+///
+/// ## 与 `clip_box_box_manifold` 的逐位关系
+///
+/// 喂立方体 8 顶点给 [`crate::convex_hull`] 得到的凸包**几何上就是该 OBB**，
+/// 此时本函数与 [`clip_box_box_manifold`] 的输出**逐位相同**（含穿透深度）。
+/// 这不是巧合：两条路径的深度公式、侧平面构造、入射面顶点、归约与排序全部同源，
+/// 差别只在参考面怎么找（盒按基轴索引 / 凸包按共面簇）。差分测试见
+/// `tests_v020::hull_cube_hull_matches_box_box_manifold_bitwise`。
+///
+/// 逐位一致**只在两条路径选到同一条最小穿透轴时成立**。轴的选择由各自 SAT 的候选
+/// 枚举顺序 + 并列规则决定，SAT 枚举集合不同（15 根 vs `F + 3 + E×3` 根）⇒
+/// 一般配置下两条路径可能选到不同但同样"最深"的轴，届时法向/位置不同。这是
+/// **既有的、有定义的**行为，不是缺陷；测试用轴对齐立方体配置（两条路径必然同轴）
+/// 验证逐位一致，旋转配置下另用容差做差分。
+///
+/// ## 退化 / 非有限契约（均不 panic）
+///
+/// | 输入 | 行为 |
+/// |---|---|
+/// | 退化 hull（`status != Full`）/ 空面 / 含非有限值 | [`crate::sat::sat_convex_hull_box`] 返 `None` ⇒ 本函数返 `None` |
+/// | 两者分离 | 同上（`Separated`）⇒ 返 `None` |
+/// | 零体积 OBB（半尺寸 0） | 半尺寸 0 在 OBB 契约内**合法**：入射面 4 顶点重合，裁剪产出**至多 4 个重合点**，`penetration` 仍非负、位置仍有限；不会 panic |
+/// | 支撑面环长 `< 3`（非流形 / 退化支撑面） | 跳过侧平面裁剪，直接用入射面 4 顶点出点 |
+/// | 边界边与面法向平行 | 该侧平面跳过（退化支撑面） |
+/// | 裁剪后多边形为空（极端深穿透） | 退化为入射 OBB 沿 `n` 的支撑点**单点**流形（与 Box 路径同款回退） |
+/// | SAT 最小轴是棱-棱叉积（非面法向） | 支撑面按"法向最贴合该轴"选取，产出仍然有定义但**不是**严格支撑面裁剪 |
+///
+/// ## 本函数**不**修复静置穿透
+///
+/// SAT / 本流形给出的是**全局**最小平移向量：斜置小凸包落在大盒里时，穿透量级
+/// 由大盒决定而非"把凸包顶起来"的量。窄相派发接入（`gvpe-runtime`）、求解器约束
+/// 行、静置稳定化三件事都还没做 —— **做完这批凸包依然不会静置不穿地**。本模块
+/// 明确**不含**任何"偏好深穿透方向"启发式（v0.19 已实测那类偏置治不了病）。
+#[must_use]
+pub fn manifold_convex_hull_box(
+    hull: &crate::hull::ConvexHull,
+    obb: &Obb,
+) -> Option<ContactManifold> {
+    let (depth, n) = match sat::sat_convex_hull_box(hull, obb)? {
+        crate::sat::SatResult::Separated { .. } => return None,
+        crate::sat::SatResult::Overlapping {
+            penetration,
+            normal_a_to_b,
+        } => (penetration, normal_a_to_b),
+    };
+    let cycle = hull_support_cycle(hull, n);
+    // 参考支撑面平面截距：`n` 方向上的支撑点投影（= 该支撑面在最贴合 `n` 的
+    // 平面上的截距）。用既有 `ConvexHull::support` 实测 argmax，避免重算。
+    let face_offset = n.dot(hull.support(n));
+    let mut poly = HullPointBuf::new();
+    for p in incident_face_vertices(obb, n) {
+        poly.push(p);
+    }
+    clip_to_support_side_planes(hull, &cycle, n, &mut poly);
+    if poly.len == 0 {
+        // 退化（极端深穿透 / 数值病态）：退化为入射 OBB 沿 n 的支撑点单点流形
+        let mut single = HullPointBuf::new();
+        single.push(sat::support_along(obb, n));
+        poly = single;
+    }
+    let points = hull_contact_points(poly.as_slice(), n, face_offset, depth);
+    let mut reduced = reduce_to_max_spread(&points);
+    sort_contact_points(&mut reduced);
+    Some(ContactManifold::multi(
+        BodyHandle::new(0, 0),
+        BodyHandle::new(1, 0),
+        &reduced,
+    ))
+}
+
+/// 参考支撑面的边界顶点环（顶点索引，朝外 CCW 绕序）。
+///
+/// 取法向与 `dir` 最贴合的共面三角面簇（`f.normal · dir` 落在最佳值的
+/// [`HULL_COPLANAR_DROP`] 邻域内），消掉簇内出现 2 次的对角线后即为边界环。
+/// 环长 `< 3`（退化 / 非流形）返空切片，调用方跳过侧平面裁剪。
+fn hull_support_cycle(hull: &crate::hull::ConvexHull, dir: Vec3) -> Vec<usize> {
+    let mut best_dot = f32::NEG_INFINITY;
+    for f in &hull.faces {
+        let d = f.normal.dot(dir);
+        if d > best_dot {
+            best_dot = d;
+        }
+    }
+    let directed = collect_cluster_edges(hull, dir, best_dot);
+    if directed.is_empty() {
+        return Vec::new();
+    }
+    walk_boundary_cycle(hull.vertices.len(), &directed)
+}
+
+/// 支撑面簇内的全部**有向**边（三角面朝外绕序 `k → k+1`）。
+fn collect_cluster_edges(
+    hull: &crate::hull::ConvexHull,
+    dir: Vec3,
+    best_dot: f32,
+) -> Vec<[usize; 2]> {
+    let cutoff = best_dot - HULL_COPLANAR_DROP;
+    let mut out: Vec<[usize; 2]> = Vec::new();
+    for f in &hull.faces {
+        if f.normal.dot(dir) < cutoff {
+            continue;
+        }
+        for (a, b) in [(0_usize, 1_usize), (1, 2), (2, 0)] {
+            out.push([f.indices[a], f.indices[b]]);
+        }
+    }
+    out
+}
+
+/// 边界环：无向键在簇内**恰好出现 1 次**的有向边即边界边，按 `next[]` 走环。
+///
+/// 非流形输入（同一顶点有多条边界出边）时**首个胜**（枚举顺序固定 ⇒ 确定性）。
+/// 走环步数上界 `vertex_count + 1`，坏数据下不会死循环。
+fn walk_boundary_cycle(vertex_count: usize, directed: &[[usize; 2]]) -> Vec<usize> {
+    let undirected = |e: [usize; 2]| -> [usize; 2] {
+        if e[0] < e[1] {
+            [e[0], e[1]]
+        } else {
+            [e[1], e[0]]
+        }
+    };
+    let mut keys: Vec<[usize; 2]> = directed.iter().copied().map(undirected).collect();
+    keys.sort_unstable();
+
+    let mut next: Vec<usize> = vec![usize::MAX; vertex_count];
+    for e in directed {
+        let key = undirected(*e);
+        if run_len(&keys, key) == 1 && next[e[0]] == usize::MAX {
+            next[e[0]] = e[1];
+        }
+    }
+
+    let start = next.iter().position(|&v| v != usize::MAX);
+    let mut cycle: Vec<usize> = Vec::new();
+    if let Some(s) = start {
+        let mut cur = s;
+        for _ in 0..=vertex_count {
+            if next[cur] == usize::MAX {
+                break;
+            }
+            cycle.push(cur);
+            cur = next[cur];
+            if cur == s {
+                break;
+            }
+        }
+    }
+    if cycle.len() < 3 {
+        return Vec::new();
+    }
+    cycle
+}
+
+/// `key` 在**已排序** `keys` 中的出现次数（二分定位 run 长度）。
+fn run_len(keys: &[[usize; 2]], key: [usize; 2]) -> usize {
+    let lo = keys.partition_point(|k| *k < key);
+    let hi = keys.partition_point(|k| *k <= key);
+    hi - lo
+}
+
+/// 用参考支撑面边界环的侧平面裁剪入射多边形（原地 Sutherland–Hodgman）。
+fn clip_to_support_side_planes(
+    hull: &crate::hull::ConvexHull,
+    cycle: &[usize],
+    face_normal: Vec3,
+    poly: &mut HullPointBuf,
+) {
+    if cycle.len() < 3 {
+        return;
+    }
+    let use_edges = cycle.len().min(HULL_MAX_SIDE_PLANES);
+    for k in 0..use_edges {
+        let v0 = hull.vertices[cycle[k]];
+        let v1 = hull.vertices[cycle[(k + 1) % cycle.len()]];
+        if let Some((plane_normal, offset)) = side_plane(v1 - v0, face_normal, v0) {
+            clip_hull_by_plane(poly, plane_normal, offset);
+        }
+        if poly.len == 0 {
+            return;
+        }
+    }
+}
+
+/// 支撑面边界边 `v0 → v1` 的侧平面 `(法向, 截距)`：保留 `n · p <= offset` 一侧。
+///
+/// 法向取 `normalize(edge × face_normal)`，指向支撑面**外**侧（与既有
+/// `clip_by_plane` 的"保留法向正侧"约定一致，从而两条路径的裁剪算式逐位同形）。
+/// 边与面法向平行（退化支撑面）或法向非有限时返 `None`（跳过该平面）。
+fn side_plane(edge: Vec3, face_normal: Vec3, v0: Vec3) -> Option<(Vec3, f32)> {
+    let raw = edge.cross(face_normal);
+    let len_sq = raw.length_squared();
+    // 显式挡 `NaN`（`len_sq <= 0.0` 对 `NaN` 为假，会漏过去）。
+    if len_sq <= 0.0 || !len_sq.is_finite() {
+        return None;
+    }
+    let plane_normal = raw.normalize();
+    let offset = plane_normal.dot(v0);
+    if !offset.is_finite() {
+        return None;
+    }
+    Some((plane_normal, offset))
+}
+
+/// 单平面裁剪：保留 `plane_normal · p <= offset` 一侧（v0.20 **新写**的一份）。
+///
+/// 算式与既有 `clip_by_plane` 同形（`d = n·p - offset`，越界时线性插值），
+/// 但缓冲类型与函数体独立 —— 这既是"不改既有代码"的约束，也是两条路径在立方体
+/// 上逐位一致的前提之一。
+fn clip_hull_by_plane(poly: &mut HullPointBuf, plane_normal: Vec3, offset: f32) {
+    if poly.len == 0 {
+        return;
+    }
+    let src: [Vec3; HULL_CLIP_CAP] = poly.pts;
+    let n = poly.len;
+    let mut out = HullPointBuf::new();
+    for i in 0..n {
+        let prev = src[(i + n - 1) % n];
+        let cur = src[i];
+        let d_prev = plane_normal.dot(prev) - offset;
+        let d_cur = plane_normal.dot(cur) - offset;
+        if d_cur <= 0.0 {
+            if d_prev > 0.0 {
+                out.push(lerp_plane(prev, cur, d_prev, d_prev - d_cur));
+            }
+            out.push(cur);
+        } else if d_prev <= 0.0 {
+            out.push(lerp_plane(prev, cur, d_prev, d_prev - d_cur));
+        }
+    }
+    *poly = out;
+}
+
+/// 逐点深度 + 接触点位置（与 Box 路径同款约定）。
+///
+/// `denom = f · n`，此处 `f == n`（凸包参考面不把轴吸附到基轴上）⇒
+/// `denom = |n|²`。退化（近零）时退回 SAT 整体最小平移量，与 Box 路径同款。
+fn hull_contact_points(poly: &[Vec3], n: Vec3, face_offset: f32, depth: f32) -> Vec<ContactPoint> {
+    let denom = n.dot(n);
+    let mut out: Vec<ContactPoint> = Vec::with_capacity(poly.len());
+    for &p in poly {
+        let penetration = if denom.abs() > HULL_DENOM_EPS {
+            // 沿 -n 打到参考支撑面平面：t = (c - f·p) / (f·n)
+            let t = (face_offset - n.dot(p)) / denom;
+            t.max(0.0)
+        } else {
+            depth.max(0.0)
+        };
+        // 接触点取入射点与参考面投影之间的**中点**（与 Box 路径同款：给求解器
+        // 更稳定的力臂；不改变 penetration 语义）。
+        out.push(ContactPoint {
+            position: p + n * (penetration * 0.5),
+            normal: n,
+            penetration,
+        });
+    }
+    out
 }
