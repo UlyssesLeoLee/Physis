@@ -212,6 +212,58 @@
   第一段削掉(「直接动手,别通读文档」,并点名要读的具体符号)后成功。
 
 
+**凸包 x Box 窄相派发接入 —— 穿地实测闭环(v0.21,2026-10-07)
+
+两条子代理车道在互不重叠的文件所有权上并行(worktree `dispatch` / `resting`,基于
+`e94afdc`):R1 只碰 `crates/gvpe-runtime/src/narrow.rs`,R2 只新建
+`crates/gvpe-runtime/tests/hull_resting.rs`。纯新增、零既有 API 改动。全仓
+837 -> **847** tests,`golden_island_fanout` 的 123 个逐位 golden 零改动。
+
+- **缺陷闭环(实测)**:240 帧 @ 60Hz = **4 秒**。接入前凸包静置末态 y = **-77.811615**、
+  接触流形全程 **0**(≈ 自由落体 ½·9.8·16 = 78.4);接入后末态 y = **0.564604**、
+  接触流形峰值 **4**、末帧约束行 **48**,且全程 min y = **0.395750 与盒对照组逐位相同**
+  (两者几何本就等价:同一组 8 顶点、同一 `inertia_diag`,唯一差别是形状枚举)。
+- **真因是 GJK 误报分离,不是 EPA。** 在已穿透位姿(y = 0.3)直探:
+  `ground x HULL gjk = Separated { distance: 608.4279 }` —— 对两个穿透 **0.10 m** 的
+  形状报 608.4 m,物理上不可能(任两点最大可达约 25 m);`ground x BOX gjk = Intersect`。
+  GJK 一旦判分离,`narrow_phase_manifold` **在进入 EPA 之前**就返 `None`,于是流形 0、
+  约束行 0,凸包全程自由落体。**这推翻了 v0.19/v0.20 记录的「EPA 全局 MTV 对静置无用」
+  在此处的阻断地位** —— EPA 根本没被调用到。
+- 根因定位到 `gvpe-collision/src/narrow_phase.rs:281` 的 `do_line`:
+  `*direction = cross.cross(ab)` 从未归一化,而收敛判定处把 `|direction|` 当距离上报。
+  复核代数:按 BAC-CAB `(ab×ao)×ab = |ab|² × ao_perp`,在该分支下 `ao_perp` 与
+  `-closest` **平行** ⇒ **方向对、量坏**(法向仍是真单位向量,收敛判据的符号不变)。
+  该文件的注释断言「`|direction| = |v_closest|`」不成立。已登记为
+  `gvpe-runtime` `KNOWN_GAPS` #9,**本批不修**(会改既有数值输出,需单独重录基线)。
+- **R1 收窄了回落分支**:`Full` 壳 + SAT 判分离**不再**回落 GJK+EPA。依据:SAT 候选轴
+  完备性已由 40,000 方向两阶段精修 oracle 判决(`candidate_above_sampled == 0`、
+  稠密 argmax 与候选轴夹角 **< 2.0°**);且 `Full` 壳在 4 组配置下 GJK+EPA 本就**全返
+  `None`**,回落**从未救过** Full 壳。省下每候选对 **≈ 2.83 µs**(release 实测;debug
+  13.6 µs)加一次 `points.to_vec()` 分配 —— 宽相筛出的候选对里不相切的占多数。
+  **退化壳仍回落**:3 个共线点压进盒里时面结构路径无从下手,而 GJK+EPA 的 argmax 隐式
+  壳返 `Some(1)`,回落是那条配置**唯一**能出接触的路径。
+- `convex_hull` **无法跨帧缓存**:`ShapeSpec::ConvexHull` 的点云在**局部空间**,每子步被
+  `to_world` 重新投影成世界坐标。已登记为 `KNOWN_GAPS` #8,并给出三条出路。
+
+### Changed
+
+- `tests_v020::hull_manifold_has_no_callers_in_existing_source_files` 改为**跳过注释行
+  后计数**。原版数裸字符串出现次数,于是给 `KNOWN_GAPS` 补一句「原语已接入」的**纯文档
+  改动**就把 `lib.rs` 的计数从 1 顶到 3、测试变红 —— 而代码调用点一个没动(接线在
+  `gvpe-runtime` 这个别的 crate 里)。**把文档改动报成「代码接线」是假告警,假告警会让人
+  静音整个门禁。** 基线 `manifold.rs` 2 → 1,`lib.rs` 维持 1。
+- `narrow::tests::hull_box_rewrites_placeholder_body_handles` 等 6 项(R1)与
+  `hull_resting.rs` 4 项(R2)新增;`0.523_598_8` 改用 `std::f32::consts::FRAC_PI_6`
+  (**实测两者 f32 位模式逐位相同**,同为 `0x3F060A92`,故已记录的实测数字无需重测)。
+
+### Fixed
+
+- `hull_resting.rs` 用字面量写 π/6 触发 `clippy::approx_constant`(`correctness` 级,
+  默认 deny)⇒ clippy **exit 101**。该 lint 由**架构师补跑门禁**时发现 —— R2 的报告里
+  有 fmt、有 workspace test,**没有 clippy**。
+- `narrow.rs` 模块文档把「凸包未验证」错引到 `KNOWN_GAPS` #3(实为 CCD / speculative
+  contacts),已改指 #9。
+
 ### Added
 
 **关节行 warm-start(`gvpe-constraint`,v0.15 —— 关闭「关节未接 warm-start」残留)**

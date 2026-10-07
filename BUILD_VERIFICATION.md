@@ -904,6 +904,7 @@ E: 工具链不可用时本轮没有可信替代,**没有拿旧结果充数**。
 > | v0.18 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包面结构原语**。`gvpe-collision` 新增独立 `hull` 模块:`convex_hull(&[Vec3])` 从点云算出真凸多面体(顶点 + 朝外三角面 + 半空间截距)+ `HullFace` / `HullStatus` / `HullDegeneracy`。这是 SAT 窄相的**前置件**:v0.17 已证伪「凸包穿地是 EPA 法向不可靠」(EPA 精确收敛,返回的是全局 MTV,语义对静置无用),要做真正的分离轴测试必须先有面。**既有 pub API 零改动,新原语不被任何既有路径调用**。测试 794 → **805**。**明确不声称修好穿地** —— 有一条测试就叫 `hull_alone_does_not_fix_resting_penetration_is_still_open`,`KNOWN_GAPS` #9 亦写明本原语不修复静置穿地。另记一次**子代理中止后的接管**:worker 在跑完前被取消,由架构师复核代码、补跑它没跑完的 workspace 门禁(48 条 `Checking` 全量 clippy + 805 passed)后提交 |
 > | v0.19 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包 SAT 分离轴原语**。新增 `sat_convex_hull_box` / `sat_convex_hull_hull`,候选轴 = A 面法向 ∪ B 面法向 ∪ 边-边叉积(`E×3`,OBB 只有 3 条互异方向)。完备性有实测判决:24 配置下**候选集 max sep 从不低于稠密方向采样值**,稠密 argmax 与候选轴夹角 **≤ 0.83°**。纯新增(`sat.rs` +340/−0、`lib.rs` +5/−0),既有 API 的 **546 行 `to_bits()` 转储零差异**,826 passed / 0 failed。**两条必须记录的诚实结论**:①brief 说「SAT 与 EPA 应一致」——数学上同量,实测 median 吻合到 1.4e-7,但 **16.8% 样本偏离 >10%、最大 0.395、13.5% 法向反号**,故主 oracle 换成稠密方向精确支撑函数,EPA 降级为如实记录的分布;②**SAT 算对了,静置穿地仍然错** —— 小凸包落在大盒里实测 SAT 与 EPA 给出**同一个 10.5** 的全局 MTV,量级由大盒决定,与静置所需的小量级分离无关 |
 > | v0.20 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包 x OBB 多点接触流形**。新增 `manifold_convex_hull_box`:用 SAT 分离轴找双方支撑面,把 incident 面投到 reference 面做 Sutherland-Hodgman 裁剪,产出 ≤4 点并按位置字典序排序保证确定性。**强 oracle 已实测**:立方体 8 顶点喂 `convex_hull()` 得到几何上就是 OBB 的凸包,其输出与既有 `clip_box_box_manifold` 的 20 个接触点在**位置 + 穿透上原始 `to_bits()` 差异 0 条**;法向的 20 条差异**全部是 IEEE 符号零**(OBB 基轴用 `Vec3::X/Y/Z`,零分量恒 `+0.0`;凸包面法向 `normalize(cross(...))` 朝外定向时整体取负,零分量变 `-0.0`),对齐规则已写进测试并**断言该原始差异确实存在**,不许悄悄抹平。纯新增(`manifold.rs` +349/−0、`lib.rs` +6/−0),既有 API 的 548 行基线零差异,837 passed / 0 failed。**仍不修复静置穿地**:小凸包落在大盒正中时流形穿透 = **10.5**,与 v0.19 记录的 SAT / EPA **同一个数字** |
+> | v0.21 | 2026-10-07 | 架构师（Mavis 接手 agent per DEC-008） | **凸包窄相派发接入 —— 穿地实测闭环**。两条车道并行(worktree `dispatch` / `resting`,基于 `e94afdc`):R1 `cd2a6e6` 纯新增 `narrow.rs` +409/−4 / 6 项测试,把 v0.18/19/20 的凸包原语接进派发表并改写 `manifold_convex_hull_box` 填的**占位句柄** `{0,0}`/`{1,0}` 为真实 `BodyHandle`;R2 `b6b3982` 纯新增 `tests/hull_resting.rs` 701 行 / 4 项测试,造量具。基线 **837 → 847** passed / 0 failed,`golden_island_fanout` 的 123 个逐位 golden 全绿。**缺陷闭环实测**:240 帧 @ 60Hz = **4 秒**,凸包静置接入前末态 y = **−77.811615**、接触流形全程 **0**(≈ 自由落体 ½·9.8·16 = 78.4);接入后末态 y = **0.564604**、接触流形峰值 **4**、全程 min y 与盒对照组**逐位相同**(0.395750)。**真因不是 EPA**(v0.19/v0.20 记录的「EPA 全局 MTV 对静置无用」在此**不是**阻断项),而是 **GJK 在点云凸包 × 盒上误报分离**、流形恒 0。R1 另收敛回落分支:`Full` 壳 + SAT 判分离**不再**回落 GJK+EPA(SAT 完备性已由 40,000 方向两阶段 oracle 判决,且 Full 壳在 4 组配置下 GJK+EPA 本就全返 `None`),省掉每候选对 **≈2.83 µs**(release 实测)与一次 `to_vec()` 分配。详见 §2.21 |
 
 **① EPA 的根因是「文档与代码不一致」,不是容差也不是迭代上限。** `epa.rs` 的模块
 文档写着「从 GJK 终止 simplex(保证包含原点)初始化多面体」,**代码从未这么做** —— 
@@ -956,6 +957,91 @@ FAILED」的假象,差点得出错误结论。**改了文件不等于 cargo 会�
 `narrow_phase_manifold`),车道二改的是 `gvpe-collision`,所以 `git diff` 证明 runtime 
 零改动 + 全绿即足够;但这两条**没有做 `to_bits()` 转储逐位比对**(brief 禁止该子代理改
 runtime)。`Box x Box` 做了,18/18 逐位不变。
+
+### 2.21 凸包窄相派发接入:两条车道并行 + 一次量具自我修正(2026-10-07)
+
+v0.21 的凸包链路第 4 步。两条车道在**互不重叠的文件所有权**上并行(worktree
+`dispatch` / `resting`,均基于 `e94afdc`):R1 只许碰 `crates/gvpe-runtime/src/narrow.rs`,
+R2 只许新建 `crates/gvpe-runtime/tests/hull_resting.rs`。两条都**纯新增、零既有
+API 改动**,合并无冲突,基线 **837 → 847** passed / 0 failed。
+
+**① 两条车道都推翻了我的 brief,而且都对。**
+
+- brief 里我写「GJK+EPA 对 `ConvexHull × Box` 5/5 返 `None` ⇒ 兜底只是保险」。
+  R1 实测 11 组配置后指出:该结论**只对 `Full` 壳成立**;**3 个共线点压进盒里时
+  GJK+EPA 返 `Some(1)`** —— 退化点云下 GJK 走 `Shape::support` 的 argmax **隐式**凸包
+  并不退化。**兜底不是保险,是那条配置唯一能出接触的路径。理由要改,行为不能改。**
+- brief 里我给的场景描述是「4 秒后 y = −77.6」并当作 1 秒场景理解。R2 指出
+  **240 帧 @ 60Hz = 4 秒**,`−77.6` 与 4 秒吻合(½·9.8·16 = 78.4),不是 1 秒。
+  按 4 秒跑,实测 **−77.811615**,与历史记录自洽。
+
+**② 真因是 GJK,不是 EPA —— v0.19/v0.20 记录的「EPA 全局 MTV 对静置无用」在这里
+不是阻断项。** 在**已穿透**的位姿(y = 0.3)直探窄相:
+
+```
+ground x HULL  gjk = Separated { distance: 608.4279, normal_a_to_b: (-0.7008226, -2.19e-8, -0.7133357) }
+ground x BOX   gjk = Intersect
+ground x HULL  manifold = None        （GJK 已判分离 ⇒ 根本没进 EPA）
+```
+
+608.4 m 对两个**穿透 0.10 m** 的形状物理上不可能(任两点最大可达约 25 m)。R2 把
+根因定位到 `gvpe-collision/src/narrow_phase.rs:281` 的 `do_line`:`*direction =
+cross.cross(ab)` 从未归一化,而收敛判定处把 `|direction|` 当距离上报。架构师复核
+了这段代数:按 BAC-CAB,`(ab×ao)×ab = ao·|ab|² − ab·(ao·ab)` = `|ab|² × ao_perp`;
+在该分支(`ab·ao > 0` ⟹ `a·ab < 0`)下 `ao_perp` 与 `-closest` **平行** ⇒
+**搜索方向是对的、只是被正倍数放大**,故 `new_point.dot(direction) <= 0` 的符号不变、
+`normal_a_to_b` 仍是真单位向量。**方向对,量坏。** 该文件的代码注释断言
+「标准 GJK 推导下 `|direction| = |v_closest|`」**不成立**(只有 `do_point` 与
+`do_line` 的端点分支满足)。已登记为 `gvpe-runtime` `KNOWN_GAPS` #9,**本批不修**
+ —— 修它会改 `narrow_phase` 的既有数值输出,而 `tests_v019` / `tests_v020` 有一批
+以当前 GJK 行为为基线的断言,需单独走一轮基线重录。
+
+**③ 缺陷闭环(实测)。** 接入前凸包静置末态 y = **−77.811615**、接触流形全程 **0**;
+接入后末态 y = **0.564604**、接触流形峰值 **4**、末帧约束行 **48**,且全程 min y =
+**0.395750 与盒对照组逐位相同**(两者几何本就等价 —— 同一组 8 个顶点、同一
+`inertia_diag`,唯一差别是形状枚举)。
+
+**④ 绊线测试被一条纯文档改动误触发 —— 修的是量具,不是数字。**
+`tests_v020::hull_manifold_has_no_callers_in_existing_source_files` 断言
+`manifold_convex_hull_box` 在既有源文件里只出现 1 次(纯 re-export)。v0.21 给
+`KNOWN_GAPS` #9 补「原语已被接入」的说明后,`lib.rs` 计数变 3,测试红了 ——
+**而代码调用点一个都没动**(接线在 `gvpe-runtime` 这个别的 crate 里)。
+一个把文档改动报成「代码接线」的告警就是**假告警**,假告警会让人静音整个门禁。
+改为**跳过注释行后计数**(`manifold.rs` 基线 2 → 1,`lib.rs` 维持 1),并同步更新
+姊妹测试的文档:它调的是 `gvpe_collision::narrow_phase_manifold`,而 v0.21 的接线在
+**上一层**的 `gvpe_runtime::narrow::narrow_phase`,故它仍是绿的**且不是失灵**。
+
+**⑤ 一条车道的门禁清单少了一道,合并后才暴露。** R2 报告里有 fmt、有 workspace
+test、**没有 clippy**;它的 `hull_resting.rs` 用字面量 `0.523_598_8` 写 π/6,触发
+`clippy::approx_constant`(`correctness` 级,默认 deny)⇒ **exit 101**。已改用
+`std::f32::consts::FRAC_PI_6`,并**实测两者 f32 位模式逐位相同**(同为
+`0x3F060A92`),故本文件已记录的实测数字一个都不用重测。另有 2 条 warning
+(`map_or_else`、文档列表缩进)同批修掉,**未加任何 `allow`**。教训:
+**子代理报告里没有的那道门禁,就是没跑过的门禁。**
+
+**⑥ 在门禁编译期间改工作树,那次结果作废。** 为修 merge 消息里的字面 `\u` 转义,
+我在 workspace 门禁跑到一半时对同一 worktree 执行了 `git reset --hard` + 重做
+merge —— 即使最终树内容完全相同,构建期间**读到中间态**的可能无法排除。已丢弃该次
+结果,`touch` 全部 116 个 `.rs` 后干净重跑。教训:**门禁在跑时不要动它读的工作树。**
+
+**⑦ 我自己犯了两次编辑错误,都被当场抓住。** ①改 `narrow.rs` 模块文档的派发表时,
+把 Sphere×Sphere / Sphere×Box 两行的历史 ❌ 记录直接改写成「✅ 4 秒静置」——
+**那是我没测过的数字**;按禁回溯叙事原则改为保留 v0.12 原始记录、另加「现状」列。
+②补 `KNOWN_GAPS` 时用了「替换 #7 整行」而非「在 #6 后追加」,把 #7 整条**删掉了**,
+靠后续校验发现编号从 6 直接跳到 8 才补回。两条都属于**改文档时的机械错误**,
+共性是:大段中文长文本的定点替换容易连带损坏邻近内容,**必须**在改后立刻做结构校验。
+
+**⑧ 回落分支的收敛有判决性依据,不是拍脑袋。** v0.21 把「Full 壳 + SAT 判分离」
+这一支**从回落改回直接 `None`**,依据三条:① SAT 候选轴完备性已由
+`tests_v019::sat_axis_set_is_complete_vs_dense_directions`(40,000 方向两阶段精修
+oracle)判决 —— `candidate_above_sampled == 0`、稠密 argmax 与候选轴夹角实测
+**< 2.0°**;② R1 实测 `Full` 壳在 4 组配置下 GJK+EPA **全部返 `None`**,即回落
+**从未救过** Full 壳;③ 面提取是内近似但顶点误差只有 `REL_EPS = 1e-6 · scale`
+(`hull.rs`),判分离漏掉的薄片在这个量级、**不是厘米级**。省下的是每候选对
+**≈ 2.83 µs**(release 实测,8 点立方体 → 12 面,warmup 100 对;debug profile
+13.6 µs)加一次 `points.to_vec()` 分配,而宽相筛出的候选对里**不相切的占多数**。
+`convex_hull` 无法跨帧缓存的原因是 `ShapeSpec::ConvexHull` 的点云在**局部空间**、
+每子步被 `to_world` 重新投影成世界坐标 —— 已登记为 `KNOWN_GAPS` #8。
 
 ## 3. 已知坑
 

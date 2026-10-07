@@ -19,7 +19,7 @@ engine via C ABI. See `docs/00_foundation/00_vision.md` §0.5.
 | Item | Status (2026-10-06) |
 |---|---|
 | Crates | **15 active** workspace members (`gvpe-math` / `core` / `memory` / `shape` / `collision` / `dynamics` / `constraint` / `solver` / `scheduler` / `island` / `runtime` / `ffi` / `mock` / `it` / `graph`); 4 reserved (`gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`) |
-| Tests | **837** unit + integration tests across all crates (**30** test binaries = 15 lib unit + 15 integration,另 15 个 doc-test target) |
+| Tests | **847** tests total = **837** unit + integration + **10** doc-test (**31** test binaries = 16 lib unit + 15 integration,另 15 个 doc-test target) |
 | Artifacts | `gvpe_ffi.dll` (cdylib, `LoadLibrary` / `DllImport`) + `gvpe_ffi.lib` (staticlib) + `libgvpe_ffi.rlib` — 实测见 `BUILD_VERIFICATION.md` §2.15 |
 | MSRV | Rust **1.98.1** (per `rust-version = "1.98.1"` in workspace;2026-10-06 由 1.75 上调,理由与证据见 `BUILD_VERIFICATION.md` §2.11) |
 | Toolchain | Stable only — no nightly required(`rust-toolchain.toml` 钉死 `1.98.1`) |
@@ -232,22 +232,22 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 
 ## Crates (15 active workspace members)
 
-测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-07,合计 837),
+测试数为 `--all-features` 下**实测**逐 crate 统计(2026-10-07;合计 **847** = unit+integration **837** + doc-test **10**),
 非估算。
 
 | Crate | 版本阶段 | 角色 | 关键 API | Tests |
 |---|---|---|---|---|
-| `gvpe-math` | **v0.8** 累计 23 项 API | 自研向量/四元数/矩阵/几何基础 | `Vec3` / `Quat` / `Mat3` / `Aabb` / `Transform` | 62 |
-| `gvpe-core` | **v0.8** 累计 15 项 API | 句柄 / `PhysicsProfile` / `RuntimeDescriptor` | `BodyHandle` / `BodySpecBuilder` / `RuntimeDescriptor::with_capacity` | 63 |
+| `gvpe-math` | **v0.8** 累计 23 项 API | 自研向量/四元数/矩阵/几何基础 | `Vec3` / `Quat` / `Mat3` / `Aabb` / `Transform` | 60 |
+| `gvpe-core` | **v0.8** 累计 15 项 API | 句柄 / `PhysicsProfile` / `RuntimeDescriptor` | `BodyHandle` / `BodySpecBuilder` / `RuntimeDescriptor::with_capacity` | 62 |
 | `gvpe-memory` | **v0.8** 累计 17 项 API | arena / pool / slab 分配器 | `Arena::try_alloc` / `Pool::for_each_active` / `Slab::active_handles` | 26 |
 | `gvpe-shape` | v0.7 起步 | 形状描述(Sphere/Box3/Capsule/...) | `ShapeDesc` enum + 子项 | 12 |
-| `gvpe-collision` | v0.7 起步 + **v0.10 深化** | broad/narrow phase | `broad_phase`(SAP) / `bvh_broad_phase` / `sat_*` / `gjk` / `epa` / `clip_box_box_manifold` | 84 |
+| `gvpe-collision` | v0.7 起步 + **v0.10 深化** + **v0.18/19/20 凸包原语** | broad/narrow phase | `broad_phase`(SAP) / `bvh_broad_phase` / `sat_*` / `gjk` / `epa` / `clip_box_box_manifold` / **`convex_hull`** / **`sat_convex_hull_box`** / **`manifold_convex_hull_box`** | 137 |
 | `gvpe-dynamics` | **v0.3** 主体 | 刚体动力学主体 | `BodyStateSoA` / `integrate_*` | 19 |
-| `gvpe-constraint` | **v0.11 新增** + **v0.15 关节 warm-start** | 接触/关节 → `ConstraintRow` 翻译层 + warm-start 缓存 | `build_frame_rows` / `build_joint_rows_into_with_warm` / `canonicalize_manifolds` / `WarmStartCache` / `JointKey` | 90 |
-| `gvpe-solver` | **v0.3** 主体 + **v0.12 修 3 缺陷** + **v0.15 拆出 `solve_rows` / `integrate_and_sleep`** | Sequential Impulse + warm-start + sleep | `Solver::solve` / `Solver::solve_rows` / `Solver::integrate_and_sleep` / `BodySlab` / `Solver::set_dt` | 46 |
+| `gvpe-constraint` | **v0.11 新增** + **v0.15 关节 warm-start** | 接触/关节 → `ConstraintRow` 翻译层 + warm-start 缓存 | `build_frame_rows` / `build_joint_rows_into_with_warm` / `canonicalize_manifolds` / `WarmStartCache` / `JointKey` | 89 |
+| `gvpe-solver` | **v0.3** 主体 + **v0.12 修 3 缺陷** + **v0.15 拆出 `solve_rows` / `integrate_and_sleep`** | Sequential Impulse + warm-start + sleep | `Solver::solve` / `Solver::solve_rows` / `Solver::integrate_and_sleep` / `BodySlab` / `Solver::set_dt` | 48 |
 | `gvpe-island` | **v0.10** 新增 | 并行 island 检测(连通分量) | `Islands::from_contacts` / `batches`(供调度器消费) | 36 |
 | `gvpe-scheduler` | **v0.3** 主体 | 任务图 + 4 阶段调度 + 单线程 MVP | `JobDag` / `JobNode` | 16 |
-| `gvpe-runtime` | **v0.12 新增** + **v0.14 接入关节** + **v0.15 按岛 fan-out** | 帧循环:宽相→窄相→约束行(含关节)→**按岛求解**→写回 | `World::step` / `World::add_joint` / `World::partition_rows_by_island` / `RowPartition::bucket_rows_iter_mut` / `BodyDesc` / `ShapeSpec` / `StepStats` | 65 |
+| `gvpe-runtime` | **v0.12 新增** + **v0.14 接入关节** + **v0.15 按岛 fan-out** + **v0.21 凸包窄相接入** | 帧循环:宽相→窄相→约束行(含关节)→**按岛求解**→写回 | `World::step` / `World::add_joint` / `World::partition_rows_by_island` / `RowPartition::bucket_rows_iter_mut` / `BodyDesc` / `ShapeSpec` / `StepStats` / **`narrow::narrow_phase`**(v0.21 接 `ConvexHull × Box`) | 79 |
 | `gvpe-ffi` | **v0.10** C ABI + **v0.11 场景构建** + **v0.13 帧循环** + **v0.14 关节入口** + **v0.15 cdylib / 关节行统计** | C ABI 表面 | **18** 个 `extern "C"` 入口 + 4 mock 钩子;头文件 `include/gvpe.h`(cbindgen 生成并提交);产物 `gvpe_ffi.dll` + `gvpe_ffi.lib` + `libgvpe_ffi.rlib` | 161 |
 | `gvpe-graph` | 接口预留,src/ 可读 | 物理知识图谱存储 | `GraphStore` / `NodeKind` (closed enum) | 13 |
 | `gvpe-mock` | **v0.8** 工具 crate | FFI 错误码全矩阵回归测试 | `run_mock_tests.ps1` (13 用例) | 24 |
@@ -257,7 +257,7 @@ Physis = 一个**自研数学 / 物理核心** + **C ABI 边界** + **离线知�
 > (4 个)。`gvpe-constraint` / `gvpe-island` / `gvpe-runtime` **已于 v0.10–v0.12
 > 落地并激活**,不再属于本清单。详见 `60_module_dependency_matrix.md`。
 
-**测试统计**: workspace **837 tests**(`cargo test --workspace --all-features` 下 837 passed,实测 2026-10-06
+**测试统计**: workspace **847 tests**(`cargo test --workspace --all-features` 下 847 passed,46 个 test target,实测 2026-10-07
 在 `--no-default-features` 组合下**本轮未跑** —— 见 `BUILD_VERIFICATION.md` §2.19 记录的 E: 工具链突发故障,旧值 772 待补,**不要**把两组合的差额当成回退。逐 crate 实测见上表
 最后一列,合计与 workspace 总数逐位一致。
 
