@@ -11,17 +11,40 @@
 //! | Box × Box | `clip_box_box_manifold` | ✅ 4 盒堆叠精确停在 `[0.4999, 1.4999, 2.4999, 3.4999]`，速度严格 0，全部进入 `Sleeping` |
 //! | Sphere × Sphere | GJK + EPA | ❌ 球心共线于 x 轴，法向却带出 y/z 分量，动能从 4 J 涨到 34 J |
 //! | Sphere × Box | GJK + EPA | ❌ 球直接穿过地面（400 帧后 y = −217） |
-//! | `ConvexHull` × Box | GJK + EPA | ❌ 同样穿过地面（4 秒后 y = −77.6） |
+//! | `ConvexHull` × Box | GJK + EPA | ❌ 同样穿过地面（4 秒后 y = −77.6）；v0.21 起本模块接上面结构 SAT 专路径 |
 //!
 //! 球-球/球-盒的闭式解只有几行且完全精确，且 `gvpe_collision` 已经导出了
 //! 所需的 OBB 工具（`as_box` / `closest_point_on_obb`）。本模块在**帧循环侧**
 //! 补上这两条路径，不改动 `gvpe_collision` 的任何既有函数。
 //!
-//! ## 未覆盖的组合
+//! ## `ConvexHull` × Box（v0.21 接入）
 //!
-//! `ConvexHull` 参与的组合仍然回落到 GJK + EPA，而该路径**实测法向不可靠**。
+//! `gvpe-collision` 的 v0.18/19/20 三个凸包原语（`convex_hull` /
+//! `sat_convex_hull_box` / `manifold_convex_hull_box`）此前**零调用** ——
+//! `Shape::ConvexHull` 参与的组合一律 `_ =>` 兜底到 `narrow_phase_manifold`，
+//! 即 GJK + EPA，而该路径对 `ConvexHull × Box` 实测 5/5 返 `None`
+//! ⇒ 凸包完全不产生接触，直接穿地。
+//!
+//! 本模块在派发表里给 `ConvexHull × Box`（两个方向）接上面结构 SAT 专路径，
+//! 产出 ≤ 4 点流形。三个要点：
+//!
+//! - **占位句柄必须改写**：`manifold_convex_hull_box` 不接 body 参数，填的是
+//!   占位句柄 `{0,0}` / `{1,0}`，由 [`hull_box`] 改写成真实句柄；
+//! - **退化 / 分离必须回落**：退化壳与 SAT 判分离都回落到既有 GJK + EPA，
+//!   避免把原本能出流形的配置退化成 `None`（回归底线，不是改进）；
+//! - **面提取在热路径上**：`convex_hull` 每对每帧重跑一次，退化与缓存的
+//!   取舍见 `KNOWN_GAPS`。
+//!
+//! ## 仍未覆盖的组合
+//!
+//! `ConvexHull` 参与的**其余**组合（非 `Box`，例如 `ConvexHull × Sphere`、
+//! `ConvexHull × ConvexHull`）仍然回落到 GJK + EPA，而该路径**实测法向不可靠**。
 //! 本模块不假装它能用：这类组合在 `gvpe-runtime` 的 `KNOWN_GAPS` #3 里
-//! 显式记为"未验证"。**2026-10-06 修正归因**：原文把这一条归咎于「EPA 收敛性」，实测**证伪** —— 该配置下 EPA **12 轮精确收敛**（gap = 0），返回 depth 4.75 / normal -y，而 -y 正是该几何的**全局最小平移向量**（小凸包落在大盒里，沿 -y 把大盒推出去比把凸包顶起来快得多）。EPA 语义正确，是**语义本身对「静置」无用**。同一批实测确实修掉了一个真缺陷：`epa.rs` 的初始多面体曾是硬编码单位四面体（与 Minkowski 差无关），浅穿透下深度相对误差高达 65.8、法向垂直分量 0.744，已改为 GJK 终止单纯形播种并降到 3.4e-6 / 0.0026。但**那不是凸包穿地的原因**，改完凸包照样穿。要修得靠「深穿透方向偏置」这类启发式，本仓明确不做 —— 正确解法是给凸包实现解析窄相。调用方若依赖凸包接触，必须自行验证 |
+//! 显式记为"未验证"。**2026-10-06 修正归因**：原文把这一条归咎于「EPA 收敛性」，实测**证伪** —— 该配置下 EPA **12 轮精确收敛**（gap = 0），返回 depth 4.75 / normal -y，而 -y 正是该几何的**全局最小平移向量**（小凸包落在大盒里，沿 -y 把大盒推出去比把凸包顶起来快得多）。EPA 语义正确，是**语义本身对「静置」无用**。同一批实测确实修掉了一个真缺陷：`epa.rs` 的初始多面体曾是硬编码单位四面体（与 Minkowski 差无关），浅穿透下深度相对误差高达 65.8、法向垂直分量 0.744，已改为 GJK 终止单纯形播种并降到 3.4e-6 / 0.0026。但**那不是凸包穿地的原因**，改完凸包照样穿。要修得靠「深穿透方向偏置」这类启发式，本仓明确不做 —— 正确解法是给凸包实现解析窄相。调用方若依赖凸包接触，必须自行验证
+//!
+//! 另注：`manifold_convex_hull_box` 给出的是**全局**最小平移向量，**不**修复
+//! 静置穿透（该函数的文档已明写）。本模块只保证**产出流形**，静置稳定化是
+//! 求解器约束行的事，两者都做完凸包才可能静置不穿地。 |
 
 use gvpe_collision::{ContactManifold, ContactPoint, Shape};
 use gvpe_core::BodyHandle;
@@ -73,6 +96,15 @@ pub fn narrow_phase(
         ) => {
             // 球在 body_b 侧：先按"球=A、盒=B"算，再整体翻转 A/B 与法向。
             let flipped = sphere_box(body_b, body_a, *cs, *r, shape_a)?;
+            Some(flip(flipped))
+        }
+        (Shape::ConvexHull { points }, shape_b @ Shape::Box { .. }) => {
+            let manifold = hull_box(body_a, body_b, points, shape_b)?;
+            Some(manifold)
+        }
+        (shape_a @ Shape::Box { .. }, Shape::ConvexHull { points }) => {
+            // 凸包在 body_b 侧：先按"凸包=A、盒=B"算，再整体翻转 A/B 与法向。
+            let flipped = hull_box(body_b, body_a, points, shape_a)?;
             Some(flip(flipped))
         }
         _ => gvpe_collision::narrow_phase_manifold(body_a, body_b, a, b),
@@ -186,6 +218,58 @@ fn sphere_center_inside_box(
     }
     // A→B = 由球心指向所选面的外法向。
     Some((best_axis * best_sign, radius + best_gap))
+}
+
+/// 凸包-盒（OBB）多点接触流形。**凸包是 `body_a`、盒是 `body_b`**，法向沿 A→B
+/// （与 `manifold_convex_hull_box` 的 `normal_a_to_b` 同约定）。
+///
+/// 走 `gvpe_collision` 的 v0.18/19/20 面结构原语：`convex_hull` 从点云提取
+/// 顶点 + 朝外面 + 半空间截距，`manifold_convex_hull_box` 在其上做 SAT 选轴
+/// + 支撑面裁剪，产出 ≤ 4 点流形。
+///
+/// ## 占位句柄必须改写
+///
+/// `manifold_convex_hull_box` **不接 body 参数** —— 它填的是占位句柄
+/// `{0,0}` / `{1,0}`（见该函数文档）。本函数**必须**把两个句柄改写成传入的
+/// 真实 [`BodyHandle`]，否则调用方拿到的流形会指向两个不存在的 body。
+///
+/// ## 退化 / 分离回落
+///
+/// 退化壳（`status != Full`）或 SAT 判分离（返 `None`）时回落到既有的
+/// [`gvpe_collision::narrow_phase_manifold`]（GJK + EPA）。**回落不可省**：
+/// 无条件替换会让原本能出流形的配置退化成 `None`。这与 `narrow_phase` 改动
+/// 前对 `ConvexHull × Box` 的行为一致（回归底线，不是改进）。
+#[must_use]
+fn hull_box(
+    body_a: BodyHandle,
+    body_b: BodyHandle,
+    points: &[Vec3],
+    box_shape: &Shape,
+) -> Option<ContactManifold> {
+    // 非有限点云：`convex_hull` 会整体放弃（`Degenerate(NonFiniteInput)`），
+    // 但先挡掉，省掉一次面提取，也保证"含非有限输入 ⇒ None"的契约不受
+    // 回落路径影响。
+    if points.iter().any(|p| !is_finite(*p)) {
+        return None;
+    }
+    let obb = gvpe_collision::as_box(box_shape)?;
+    let hull = gvpe_collision::convex_hull(points);
+    let analytic = if hull.status == gvpe_collision::HullStatus::Full {
+        gvpe_collision::manifold_convex_hull_box(&hull, &obb)
+    } else {
+        None
+    };
+    let Some(mut manifold) = analytic else {
+        // 退化壳 / 分离 / SAT 数值失败 ⇒ 回落既有 GJK + EPA 路径。
+        let hull_shape = Shape::ConvexHull {
+            points: points.to_vec(),
+        };
+        return gvpe_collision::narrow_phase_manifold(body_a, body_b, &hull_shape, box_shape);
+    };
+    // 改写占位句柄 → 真实句柄（本次接入的核心断言之一）。
+    manifold.body_a = body_a;
+    manifold.body_b = body_b;
+    Some(manifold)
 }
 
 /// 交换流形的 A / B 并翻转法向。
@@ -441,6 +525,327 @@ mod tests {
         )
         .expect("重叠的盒应产出流形");
         assert!(m.len() > 1, "盒-盒应走多点裁剪，实际 {} 点", m.len());
+    }
+
+    // ───────────────── v0.21：ConvexHull × Box 派发接入 ─────────────────
+
+    /// 长方体 8 顶点的世界坐标点云（逐位 `center ± half_i`）。
+    ///
+    /// 轴对齐，因此喂给 `convex_hull` 得到的壳**几何上就是同参数 OBB** ——
+    /// 这是 `gvpe-collision::manifold_convex_hull_box` 文档里"喂立方体 8 顶点
+    /// 得到的凸包与 `clip_box_box_manifold` 逐位相同"那条契约的前提。
+    fn hull_points(center: Vec3, half: Vec3) -> Vec<Vec3> {
+        let mut out = Vec::with_capacity(8);
+        for sx in [-1.0_f32, 1.0] {
+            for sy in [-1.0_f32, 1.0] {
+                for sz in [-1.0_f32, 1.0] {
+                    out.push(center + Vec3::new(sx * half.x, sy * half.y, sz * half.z));
+                }
+            }
+        }
+        out
+    }
+
+    fn hull_shape(center: Vec3, half: Vec3) -> Shape {
+        Shape::ConvexHull {
+            points: hull_points(center, half),
+        }
+    }
+
+    /// 逐位比较两个流形（句柄 + 每个接触点的全部浮点字段）。
+    fn assert_manifold_bitwise_eq(actual: &ContactManifold, expected: &ContactManifold, ctx: &str) {
+        assert_eq!(actual.body_a, expected.body_a, "{ctx}: body_a 不符");
+        assert_eq!(actual.body_b, expected.body_b, "{ctx}: body_b 不符");
+        assert_eq!(actual.len(), expected.len(), "{ctx}: 接触点数不符");
+        for (i, (a, e)) in actual
+            .points
+            .as_slice()
+            .iter()
+            .zip(expected.points.as_slice())
+            .enumerate()
+        {
+            assert_eq!(
+                a.position.x.to_bits(),
+                e.position.x.to_bits(),
+                "{ctx}[{i}]: position.x 不符"
+            );
+            assert_eq!(
+                a.position.y.to_bits(),
+                e.position.y.to_bits(),
+                "{ctx}[{i}]: position.y 不符"
+            );
+            assert_eq!(
+                a.position.z.to_bits(),
+                e.position.z.to_bits(),
+                "{ctx}[{i}]: position.z 不符"
+            );
+            assert_eq!(
+                a.normal.x.to_bits(),
+                e.normal.x.to_bits(),
+                "{ctx}[{i}]: normal.x 不符"
+            );
+            assert_eq!(
+                a.normal.y.to_bits(),
+                e.normal.y.to_bits(),
+                "{ctx}[{i}]: normal.y 不符"
+            );
+            assert_eq!(
+                a.normal.z.to_bits(),
+                e.normal.z.to_bits(),
+                "{ctx}[{i}]: normal.z 不符"
+            );
+            assert_eq!(
+                a.penetration.to_bits(),
+                e.penetration.to_bits(),
+                "{ctx}[{i}]: penetration 不符"
+            );
+        }
+    }
+
+    /// 流形里不应出现非有限浮点（退化输入的"不 panic 且不产出垃圾"契约）。
+    fn assert_manifold_all_finite(m: &ContactManifold, ctx: &str) {
+        assert!(!m.is_empty(), "{ctx}: 不应产出 0 点流形");
+        for (i, p) in m.points.as_slice().iter().enumerate() {
+            assert!(
+                is_finite(p.position) && is_finite(p.normal) && p.penetration.is_finite(),
+                "{ctx}[{i}]: 非有限接触点 {:?} pen={}",
+                p.position,
+                p.penetration
+            );
+        }
+    }
+
+    /// 核心断言：`manifold_convex_hull_box` 填的是**占位句柄** `{0,0}` / `{1,0}`，
+    /// 派发层必须把它们改写成传入的真实 [`BodyHandle`]。
+    #[test]
+    fn hull_box_rewrites_placeholder_body_handles() {
+        let ha = BodyHandle::new(7, 0);
+        let hb = BodyHandle::new(9, 0);
+        // 立方体凸包半尺寸 0.5 居中原点（y ∈ [-0.5, 0.5]）；地面盒顶面 y = 0 ⇒ 沿 y 重叠 0.5。
+        let hull = hull_shape(Vec3::ZERO, Vec3::splat(0.5));
+        let ground = obb(Vec3::new(0.0, -5.0, 0.0), Vec3::splat(5.0));
+        let m = narrow_phase(ha, hb, &hull, &ground).expect("重叠的凸包-盒应产出流形");
+        assert_eq!(m.body_a, ha, "body_a 应改写成 {ha:?}，实际 {:?}", m.body_a);
+        assert_eq!(m.body_b, hb, "body_b 应改写成 {hb:?}，实际 {:?}", m.body_b);
+        // 反向断言：不得残留任一占位句柄。
+        assert_ne!(
+            m.body_a,
+            BodyHandle::new(0, 0),
+            "body_a 仍是占位句柄 {{0,0}} —— 占位句柄未被改写"
+        );
+        assert_ne!(
+            m.body_b,
+            BodyHandle::new(1, 0),
+            "body_b 仍是占位句柄 {{1,0}} —— 占位句柄未被改写"
+        );
+        assert_manifold_all_finite(&m, "凸包×盒");
+
+        // Box × ConvexHull 方向：`flip()` 交换句柄后仍须还原成 (ha, hb)。
+        let rev = narrow_phase(ha, hb, &ground, &hull).expect("盒×凸包应产出流形");
+        assert_eq!(rev.body_a, ha, "翻转后 body_a 应仍是 {ha:?}");
+        assert_eq!(rev.body_b, hb, "翻转后 body_b 应仍是 {hb:?}");
+    }
+
+    /// A/B 交换对称性：接触点数不变，法向逐位取反，位置 / 穿透深度逐位不变。
+    #[test]
+    fn hull_box_swap_flips_normal_bitwise() {
+        let ha = BodyHandle::new(7, 0);
+        let hb = BodyHandle::new(9, 0);
+        let hull = hull_shape(Vec3::ZERO, Vec3::splat(0.5));
+        let ground = obb(Vec3::new(0.0, -5.0, 0.0), Vec3::splat(5.0));
+        let fwd = narrow_phase(ha, hb, &hull, &ground).expect("凸包×盒应产出流形");
+        let rev = narrow_phase(ha, hb, &ground, &hull).expect("盒×凸包应产出流形");
+        // > 1 点才说明走的是多点 SAT 裁剪而非 GJK + EPA 单点回落。
+        assert!(
+            fwd.len() > 1,
+            "凸包×盒应走多点 SAT 裁剪，实际 {} 点（回落路径只会给 1 点）",
+            fwd.len()
+        );
+        assert_eq!(fwd.len(), rev.len(), "A/B 交换不应改变接触点数");
+        for i in 0..fwd.len() {
+            let a = fwd.points.as_slice()[i];
+            let b = rev.points.as_slice()[i];
+            assert_eq!(
+                b.normal.x.to_bits(),
+                (-a.normal.x).to_bits(),
+                "[{i}] 交换后 normal.x 应逐位取反"
+            );
+            assert_eq!(
+                b.normal.y.to_bits(),
+                (-a.normal.y).to_bits(),
+                "[{i}] 交换后 normal.y 应逐位取反"
+            );
+            assert_eq!(
+                b.normal.z.to_bits(),
+                (-a.normal.z).to_bits(),
+                "[{i}] 交换后 normal.z 应逐位取反"
+            );
+            // 位置与穿透深度是 A/B 无关量，必须逐位不变。
+            assert_eq!(
+                b.position.x.to_bits(),
+                a.position.x.to_bits(),
+                "[{i}] 交换后 position.x 应逐位不变"
+            );
+            assert_eq!(
+                b.position.z.to_bits(),
+                a.position.z.to_bits(),
+                "[{i}] 交换后 position.z 应逐位不变"
+            );
+            assert_eq!(
+                b.penetration.to_bits(),
+                a.penetration.to_bits(),
+                "[{i}] 交换后 penetration 应逐位不变"
+            );
+        }
+    }
+
+    /// 明确分离 ⇒ `None`（两个方向都要）。
+    #[test]
+    fn clearly_separated_hull_box_returns_none() {
+        let ha = BodyHandle::new(7, 0);
+        let hb = BodyHandle::new(9, 0);
+        // 凸包底面 y = 9.5，地面盒顶面 y = 0 ⇒ 间隙 9.5。
+        let hull = hull_shape(Vec3::new(0.0, 10.0, 0.0), Vec3::splat(0.5));
+        let ground = obb(Vec3::new(0.0, -5.0, 0.0), Vec3::splat(5.0));
+        assert!(
+            narrow_phase(ha, hb, &hull, &ground).is_none(),
+            "明确分离的凸包×盒不应产出流形"
+        );
+        assert!(
+            narrow_phase(ha, hb, &ground, &hull).is_none(),
+            "明确分离的盒×凸包不应产出流形"
+        );
+    }
+
+    /// 退化点云**不得 panic**：共线 / 单点 / 共面 / 空点云四条都要走通。
+    #[test]
+    fn degenerate_hull_point_cloud_does_not_panic() {
+        let ha = BodyHandle::new(7, 0);
+        let hb = BodyHandle::new(9, 0);
+        let ground = obb(Vec3::new(0.0, -5.0, 0.0), Vec3::splat(5.0));
+        let cases: [(&str, Vec<Vec3>); 4] = [
+            (
+                "3 个共线点",
+                vec![
+                    Vec3::new(0.0, -1.0, 0.0),
+                    Vec3::new(0.0, 0.0, 0.0),
+                    Vec3::new(0.0, 1.0, 0.0),
+                ],
+            ),
+            ("单点", vec![Vec3::ZERO]),
+            (
+                "共面四边形",
+                vec![
+                    Vec3::new(-1.0, 0.0, -1.0),
+                    Vec3::new(1.0, 0.0, -1.0),
+                    Vec3::new(1.0, 0.0, 1.0),
+                    Vec3::new(-1.0, 0.0, 1.0),
+                ],
+            ),
+            ("空点云", Vec::new()),
+        ];
+        for (name, points) in cases {
+            let hull = Shape::ConvexHull {
+                points: points.clone(),
+            };
+            let status = gvpe_collision::convex_hull(&points).status;
+            assert_ne!(
+                status,
+                gvpe_collision::HullStatus::Full,
+                "{name} 应当被判为退化壳（用例前提失效）"
+            );
+            // 不 panic 是本测试的主断言；若返流形则必须是有限值。
+            if let Some(m) = narrow_phase(ha, hb, &hull, &ground) {
+                assert_manifold_all_finite(&m, name);
+            }
+            if let Some(m) = narrow_phase(ha, hb, &ground, &hull) {
+                assert_manifold_all_finite(&m, name);
+            }
+        }
+    }
+
+    /// 非有限点云 ⇒ `None`，不 panic（两个方向）。
+    #[test]
+    fn non_finite_hull_points_return_none_not_panic() {
+        let ha = BodyHandle::new(7, 0);
+        let hb = BodyHandle::new(9, 0);
+        let ground = obb(Vec3::new(0.0, -5.0, 0.0), Vec3::splat(5.0));
+        let mut nan_points = hull_points(Vec3::ZERO, Vec3::splat(0.5));
+        nan_points[3] = Vec3::new(f32::NAN, 0.0, 0.0);
+        let nan_hull = Shape::ConvexHull {
+            points: nan_points.clone(),
+        };
+        assert!(
+            narrow_phase(ha, hb, &nan_hull, &ground).is_none(),
+            "含 NaN 的凸包点云应返 None"
+        );
+        assert!(
+            narrow_phase(ha, hb, &ground, &nan_hull).is_none(),
+            "含 NaN 的凸包点云（盒在前）应返 None"
+        );
+
+        let mut inf_points = hull_points(Vec3::ZERO, Vec3::splat(0.5));
+        inf_points[0].y = f32::INFINITY;
+        let inf_hull = Shape::ConvexHull { points: inf_points };
+        assert!(
+            narrow_phase(ha, hb, &inf_hull, &ground).is_none(),
+            "含 +Inf 的凸包点云应返 None"
+        );
+        // 非有限盒同样走 `as_box` ⇒ None。
+        assert!(
+            narrow_phase(
+                ha,
+                hb,
+                &obb(Vec3::new(0.0, -5.0, f32::INFINITY), Vec3::splat(5.0)),
+                &hull_shape(Vec3::ZERO, Vec3::splat(0.5)),
+            )
+            .is_none(),
+            "含 +Inf 的盒应返 None"
+        );
+    }
+
+    /// 退化壳的**回落有效性实证**：GJK + EPA 对退化凸包仍能出单点流形，
+    /// 面结构 SAT 路径不能 ⇒ 删掉回落分支这里就会从 `Some` 退化成 `None`。
+    ///
+    /// 这是回归保护：无条件替换会让原本能出流形的配置退化。
+    #[test]
+    fn degenerate_hull_falls_back_to_gjk_epa_manifold() {
+        let ha = BodyHandle::new(7, 0);
+        let hb = BodyHandle::new(9, 0);
+        let ground = obb(Vec3::new(0.0, -5.0, 0.0), Vec3::splat(5.0));
+        // 3 个共线点：去重后 < 4 ⇒ `Degenerate(TooFewPoints)`，面结构不可用。
+        let collinear = vec![
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        let hull = Shape::ConvexHull {
+            points: collinear.clone(),
+        };
+        // 用例前提：面结构路径确实不可用（否则本测试测的就不是回落）。
+        assert_ne!(
+            gvpe_collision::convex_hull(&collinear).status,
+            gvpe_collision::HullStatus::Full,
+            "3 个共线点应当被判为退化壳（用例前提失效）"
+        );
+        // 回落目标：既有 GJK + EPA 路径对该配置确实产出单点流形。
+        let expected = gvpe_collision::narrow_phase_manifold(ha, hb, &hull, &ground)
+            .expect("GJK + EPA 对退化凸包×盒应产出单点流形（回落路径的前提）");
+        assert_eq!(expected.len(), 1, "GJK + EPA 产出的是单点流形");
+        let actual = narrow_phase(ha, hb, &hull, &ground)
+            .expect("退化点云必须回落到 GJK + EPA，而不是退化成 None");
+        assert_manifold_bitwise_eq(&actual, &expected, "退化点云回落结果");
+        // 交换方向同样回落：句柄回到 (ha, hb)，法向逐位取反。
+        let rev = narrow_phase(ha, hb, &ground, &hull)
+            .expect("盒×退化凸包同样必须回落，而不是退化成 None");
+        assert_eq!(rev.len(), actual.len(), "回落流形的点数应对称");
+        for i in 0..actual.len() {
+            assert_eq!(
+                rev.points.as_slice()[i].normal.y.to_bits(),
+                (-actual.points.as_slice()[i].normal.y).to_bits(),
+                "[{i}] 回落流形交换后法向应逐位取反"
+            );
+        }
     }
 
     #[test]
