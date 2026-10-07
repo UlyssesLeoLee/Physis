@@ -660,13 +660,35 @@ fn hull_manifold_degenerate_contracts() {
 /// 出现次数并与**写死**的基线比对。谁往既有窄相路径里接了这个原语，计数就会变，
 /// 这个测试会红 —— 比"跑一遍看输出"更硬（不依赖任何数值行为）。
 ///
-/// 基线：`manifold.rs` 有 2 处（模块文档 1 + 定义 1），`lib.rs` 有 1 处（纯 re-export），
+/// ## 为什么只数**非注释行**（2026-10-07 修正）
+///
+/// 初版数的是裸字符串出现次数，于是**一条纯文档改动就能误触发它**：v0.21 给
+/// `KNOWN_GAPS` #9 补「原语已被 `gvpe-runtime` 接入」的说明时，`lib.rs` 的计数
+/// 从 1 变 3，测试红了 —— 而**代码调用点一个都没动**（接线在 `gvpe-runtime` 这个
+/// 别的 crate 里）。一个把文档改动报成「代码接线」的告警，就是**假告警**；
+/// 假告警会让人静音整个门禁，比没有告警更糟。
+///
+/// 故改为**跳过注释行**（整行以 `//` 或 `*` 开头）后计数。这样它测的仍是
+/// 「既有窄相代码里有没有多出调用点」，但对文档编辑免疫。
+///
+/// 基线：`manifold.rs` 有 1 处（函数定义），`lib.rs` 有 1 处（纯 re-export），
 /// 其余既有源文件 0 处。
 #[test]
 fn hull_manifold_has_no_callers_in_existing_source_files() {
+    /// 跳过整行注释（`//` / `///` / `//!` / 块注释续行 `*`）后再数出现次数。
+    fn count_in_code(src: &str, needle: &str) -> usize {
+        src.lines()
+            .filter(|l| {
+                let t = l.trim_start();
+                !t.starts_with("//") && !t.starts_with('*')
+            })
+            .map(|l| l.matches(needle).count())
+            .sum()
+    }
+
     // (文件名, 源码, 期望出现次数)
     let audited: [(&str, &str, usize); 9] = [
-        ("manifold.rs", include_str!("manifold.rs"), 2),
+        ("manifold.rs", include_str!("manifold.rs"), 1),
         ("sat.rs", include_str!("sat.rs"), 0),
         ("hull.rs", include_str!("hull.rs"), 0),
         ("narrow_phase.rs", include_str!("narrow_phase.rs"), 0),
@@ -677,14 +699,14 @@ fn hull_manifold_has_no_callers_in_existing_source_files() {
         ("lib.rs", include_str!("lib.rs"), 1),
     ];
     for (name, src, expected) in audited {
-        let n = src.matches("manifold_convex_hull_box").count();
+        let n = count_in_code(src, "manifold_convex_hull_box");
         assert_eq!(
             n, expected,
-            "`{name}` 里 `manifold_convex_hull_box` 出现 {n} 次（基线 {expected}）—— \
+            "`{name}` 的**非注释行**里 `manifold_convex_hull_box` 出现 {n} 次（基线 {expected}）—— \
              新原语被接进了既有代码路径？若是刻意接入（窄相派发），请同步更新本基线 \
              并新增窄相派发的验收判据"
         );
-        println!("静态调用点审计: {name} ⇒ {n} 处（基线 {expected}）");
+        println!("静态调用点审计: {name} ⇒ 非注释 {n} 处（基线 {expected}）");
     }
 }
 
@@ -692,11 +714,20 @@ fn hull_manifold_has_no_callers_in_existing_source_files() {
 ///
 /// 这是"新原语未被任何既有路径调用"的**行为级**佐证：GJK+EPA 路径唯一的构造是
 /// `ContactManifold::single`，所以既有派发在 `ConvexHull` 参与的组合上**永远不可能**
-/// 返回多点。若哪天有人把新原语接进派发，同一输入会从"≤ 1 点"变成"≤ 4 点"，这里会红。
+/// 返回多点。
 ///
-/// 实测注记：当前 5 个重叠偏移下既有派发**全部**返 `None`（GJK + EPA 在点云凸包
-/// × 盒上数值不收敛，收敛为 `None` 是既有行为），因此"≤ 1 点"是**平凡满足**的 ——
-/// 真正的硬证据是上一条静态调用点审计。
+/// 实测注记：当前 5 个重叠偏移下既有派发**全部**返 `None`（GJK 在点云凸包 × 盒上
+/// **误报 `Separated`** —— 实测对穿透 0.10 m 的配对报 `distance: 608.4279`，
+/// 该数被放大 `|ab|²`，见 `gvpe-runtime` 的 `KNOWN_GAPS` #9），因此"≤ 1 点"是
+/// **平凡满足**的 —— 真正的硬证据是上一条静态调用点审计。
+///
+/// **2026-10-07 说明：v0.21 已把原语接进 `gvpe-runtime` 的派发表，但本测试仍是绿的
+/// —— 这不是它失灵。** 本测试直接调 `gvpe_collision::narrow_phase_manifold`，而 v0.21
+/// 的接线发生在**上一层**的 `gvpe_runtime::narrow::narrow_phase`（`match` 里给
+/// `ConvexHull × Box` 新增两条臂）。改动后经由派发调用同一输入会从"≤ 1 点（实为
+/// `None`）"变成"**≤ 4 点**"，该行为的验收判据在 `gvpe-runtime` 的
+/// `narrow::tests::hull_box_*` 系列，不在本文件。本测试的职责不变：
+/// **`gvpe-collision` 自己的窄相代码里没有新增调用点**。
 #[test]
 fn hull_manifold_not_wired_into_existing_narrow_phase_dispatch() {
     let a_obb = aabb_obb(Vec3::ZERO, Vec3::splat(1.0));

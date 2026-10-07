@@ -6,12 +6,18 @@
 //! 其余组合一律走 GJK + EPA（`gvpe-collision` 自己的 `KNOWN_GAPS` #1 记的
 //! 就是"SAT 专路径没接进派发表"）。实测（本 crate 落地时的探针，v0.12）：
 //!
-//! | 组合 | 派发路径 | 实测结果 |
-//! |---|---|---|
-//! | Box × Box | `clip_box_box_manifold` | ✅ 4 盒堆叠精确停在 `[0.4999, 1.4999, 2.4999, 3.4999]`，速度严格 0，全部进入 `Sleeping` |
-//! | Sphere × Sphere | GJK + EPA | ❌ 球心共线于 x 轴，法向却带出 y/z 分量，动能从 4 J 涨到 34 J |
-//! | Sphere × Box | GJK + EPA | ❌ 球直接穿过地面（400 帧后 y = −217） |
-//! | `ConvexHull` × Box | GJK + EPA | ❌ 同样穿过地面（4 秒后 y = −77.6）；v0.21 起本模块接上面结构 SAT 专路径 |
+//! **下表左三列是 v0.12 探针的原始记录 —— 记的是「本模块落地**前**、
+//! 各组合在 `gvpe_collision::narrow_phase_manifold` 单一路径下的实测」**，
+//! 原样保留以免改写历史。其中 Sphere×Sphere / Sphere×Box 两行的 ❌ 是
+//! 促成 v0.12 写解析闭式解的动机，不是现状。现状见最后一列。
+//!
+//! | 组合 | v0.12 派发路径 | v0.12 探针实测（历史记录） | 现状（v0.21） |
+//! |---|---|---|---|
+//! | Box × Box | `clip_box_box_manifold` | ✅ 4 盒堆叠精确停在 `[0.4999, 1.4999, 2.4999, 3.4999]`，速度严格 0，全部进入 `Sleeping` | 不变 |
+//! | Sphere × Sphere | GJK + EPA | ❌ 球心共线于 x 轴，法向却带出 y/z 分量，动能从 4 J 涨到 34 J | 已改走解析闭式解（v0.12），**本轮未复测** |
+//! | Sphere × Box | GJK + EPA | ❌ 球直接穿过地面（400 帧后 y = −217） | 已改走解析闭式解（v0.12），**本轮未复测** |
+//! | `ConvexHull` × Box | GJK + EPA | ❌ 穿过地面，240 帧 @ 60Hz = 4 秒后 y = **−77.811615**、接触流形全程 **0** | ✅ **v0.21 修复**：接面结构 SAT 专路径后末态 y = **0.564604**、接触流形峰值 **4**，全程 min y 与盒对照组**逐位相同**（0.395750） |
+//! | `ConvexHull` × Sphere / `ConvexHull` × `ConvexHull` | GJK + EPA | （v0.12 未覆盖） | ❌ 未验证 —— 该路径的距离读数已知是坏的，见下方「仍未覆盖的组合」 |
 //!
 //! 球-球/球-盒的闭式解只有几行且完全精确，且 `gvpe_collision` 已经导出了
 //! 所需的 OBB 工具（`as_box` / `closest_point_on_obb`）。本模块在**帧循环侧**
@@ -30,17 +36,32 @@
 //!
 //! - **占位句柄必须改写**：`manifold_convex_hull_box` 不接 body 参数，填的是
 //!   占位句柄 `{0,0}` / `{1,0}`，由 [`hull_box`] 改写成真实句柄；
-//! - **退化 / 分离必须回落**：退化壳与 SAT 判分离都回落到既有 GJK + EPA，
-//!   避免把原本能出流形的配置退化成 `None`（回归底线，不是改进）；
-//! - **面提取在热路径上**：`convex_hull` 每对每帧重跑一次，退化与缓存的
-//!   取舍见 `KNOWN_GAPS`。
+//! - **只有退化壳回落 GJK + EPA**：Full 壳 + SAT 判分离直接返 `None`
+//!   （SAT 完备性已判决，回落只会在最热路径上白付 ~2.83 us/候选对，见
+//!   [`hull_box`] 的「何时回落，何时不回落」）；
+//! - **面提取在热路径上**：`convex_hull` 每对每子步重跑一次，且因为
+//!   `ShapeSpec::ConvexHull` 的点云是**局部空间**、每帧被 `sync_shapes`
+//!   重新投影成世界坐标，**无法跨帧缓存**。取舍见 `KNOWN_GAPS` #8。
 //!
 //! ## 仍未覆盖的组合
 //!
 //! `ConvexHull` 参与的**其余**组合（非 `Box`，例如 `ConvexHull × Sphere`、
-//! `ConvexHull × ConvexHull`）仍然回落到 GJK + EPA，而该路径**实测法向不可靠**。
-//! 本模块不假装它能用：这类组合在 `gvpe-runtime` 的 `KNOWN_GAPS` #3 里
-//! 显式记为"未验证"。**2026-10-06 修正归因**：原文把这一条归咎于「EPA 收敛性」，实测**证伪** —— 该配置下 EPA **12 轮精确收敛**（gap = 0），返回 depth 4.75 / normal -y，而 -y 正是该几何的**全局最小平移向量**（小凸包落在大盒里，沿 -y 把大盒推出去比把凸包顶起来快得多）。EPA 语义正确，是**语义本身对「静置」无用**。同一批实测确实修掉了一个真缺陷：`epa.rs` 的初始多面体曾是硬编码单位四面体（与 Minkowski 差无关），浅穿透下深度相对误差高达 65.8、法向垂直分量 0.744，已改为 GJK 终止单纯形播种并降到 3.4e-6 / 0.0026。但**那不是凸包穿地的原因**，改完凸包照样穿。要修得靠「深穿透方向偏置」这类启发式，本仓明确不做 —— 正确解法是给凸包实现解析窄相。调用方若依赖凸包接触，必须自行验证
+//! `ConvexHull × ConvexHull`）仍然回落到 GJK + EPA，而该路径**实测不可信**
+//! —— v0.21 已定位到 `gvpe-collision/src/narrow_phase.rs:281` 的 `do_line`
+//! 把未归一化的搜索方向当距离上报（实测穿透 0.10 m 的形状报出 608.4 m），
+//! 见 `gvpe-runtime` 的 `KNOWN_GAPS` #8。本模块不假装它能用：这类组合的
+//! 接触结果**未验证**。**2026-10-06 修正归因**：原文把「凸包穿地」归咎于
+//! 「EPA 收敛性」，实测**证伪** —— 该配置下 EPA **12 轮精确收敛**（gap = 0），
+//! 返回 depth 4.75 / normal -y，而 -y 正是该几何的**全局最小平移向量**（小凸包
+//! 落在大盒里，沿 -y 把大盒推出去比把凸包顶起来快得多）。EPA 语义正确，是
+//! **语义本身对「静置」无用**。同一批实测确实修掉了一个真缺陷：`epa.rs` 的
+//! 初始多面体曾是硬编码单位四面体（与 Minkowski 差无关），浅穿透下深度相对
+//! 误差高达 65.8、法向垂直分量 0.744，已改为 GJK 终止单纯形播种并降到
+//! 3.4e-6 / 0.0026。但**那不是凸包穿地的原因** —— 真因是 GJK 在点云凸包 ×
+//! 盒上误报分离、接触流形恒为 0，凸包全程自由落体（v0.21 实测：240 帧 @ 60Hz
+//! = 4 秒后 y = −77.811615，与 ½·9.8·16 = 78.4 的自由落体吻合，接触流形全程 0）。
+//! **v0.21 已用解析 SAT 路径取代该组合的 GJK 路径**，凸包静置实测末态
+//! y = 0.564604、接触流形峰值 4，与盒对照组逐位同高。
 //!
 //! 另注：`manifold_convex_hull_box` 给出的是**全局**最小平移向量，**不**修复
 //! 静置穿透（该函数的文档已明写）。本模块只保证**产出流形**，静置稳定化是
@@ -233,12 +254,24 @@ fn sphere_center_inside_box(
 /// `{0,0}` / `{1,0}`（见该函数文档）。本函数**必须**把两个句柄改写成传入的
 /// 真实 [`BodyHandle`]，否则调用方拿到的流形会指向两个不存在的 body。
 ///
-/// ## 退化 / 分离回落
+/// ## 何时回落，何时不回落
 ///
-/// 退化壳（`status != Full`）或 SAT 判分离（返 `None`）时回落到既有的
-/// [`gvpe_collision::narrow_phase_manifold`]（GJK + EPA）。**回落不可省**：
-/// 无条件替换会让原本能出流形的配置退化成 `None`。这与 `narrow_phase` 改动
-/// 前对 `ConvexHull × Box` 的行为一致（回归底线，不是改进）。
+/// **只有退化壳（`status != Full`）才回落**到既有的
+/// [`gvpe_collision::narrow_phase_manifold`]（GJK + EPA 的 argmax 隐式壳）。
+/// 实测依据：3 个共线点压进盒里时面结构路径无从下手，而 GJK + EPA 返
+/// `Some(1)` —— 回落是**那条配置唯一**能出接触的路径，删不得。
+///
+/// **Full 壳 + SAT 判分离 ⇒ 直接返 `None`，不回落。** 这条是 v0.21 的
+/// 收敛项（此前一律回落）：SAT 候选轴的完备性已被 `tests_v019` 的稠密
+/// oracle 判决，`Separated` 是权威判决；而回落要付出 `convex_hull` 的
+/// ~2.83 us（release 实测）加一次 `points.to_vec()` 分配，**且**买回的是一个
+/// 距离被放大 `|ab|²` 的 GJK 判决。宽相筛出的候选对里**不相切的占多数**，
+/// 这笔开销原本落在最热的路径上。
+///
+/// 行为变更的代价边界：`Full` 壳在 4 组配置（`cube_inside` / `tetra_thin` /
+/// `tetra_inside` / `cube_big_over`）下 GJK + EPA **全部返 `None`**，故这次收敛
+/// 不改变任何一条既有观测行为；`degenerate_hull_falls_back_to_gjk_epa_manifold`
+/// 守护退化壳回落仍然有效。
 #[must_use]
 fn hull_box(
     body_a: BodyHandle,
@@ -254,19 +287,33 @@ fn hull_box(
     }
     let obb = gvpe_collision::as_box(box_shape)?;
     let hull = gvpe_collision::convex_hull(points);
-    let analytic = if hull.status == gvpe_collision::HullStatus::Full {
-        gvpe_collision::manifold_convex_hull_box(&hull, &obb)
-    } else {
-        None
-    };
-    let Some(mut manifold) = analytic else {
-        // 退化壳 / 分离 / SAT 数值失败 ⇒ 回落既有 GJK + EPA 路径。
+    if hull.status != gvpe_collision::HullStatus::Full {
+        // 退化壳：面结构不可信，**回落是这条路径唯一能出接触的场合**
+        // （实测：3 个共线点压进盒里，GJK + EPA 的 argmax 隐式壳返 `Some(1)`，
+        // 而面结构路径无从下手）。详见函数文档「何时回落」。
         let hull_shape = Shape::ConvexHull {
             points: points.to_vec(),
         };
         return gvpe_collision::narrow_phase_manifold(body_a, body_b, &hull_shape, box_shape);
-    };
-    // 改写占位句柄 → 真实句柄（本次接入的核心断言之一）。
+    }
+    // Full 壳：SAT 判分离时**直接**返 `None`，**不**回落 GJK + EPA。
+    //
+    // 依据（v0.21 实测，非推断）：
+    // - `sat_convex_hull_box` 的候选轴完备性已由 `tests_v019::
+    //   sat_axis_set_is_complete_vs_dense_directions`（40,000 方向两阶段精修
+    //   oracle）判决：`candidate_above_sampled == 0`、稠密 argmax 与候选轴
+    //   夹角实测 < 2.0°。⇒ `Separated` 是**权威**判决，不是启发式。
+    // - 面提取是**内近似**，但顶点误差只有 `REL_EPS = 1e-6 · scale`
+    //   （`hull.rs`）—— 判分离漏掉的「薄片」在这个量级，不是厘米级。
+    // - Full 壳在 4 组配置下 GJK + EPA **全部返 `None`** ⇒ 回落从未救过
+    //   Full 壳；保留它只是让**多数不相切的候选对**白付 `convex_hull` 的
+    //   ~2.83 us（release 实测）加一次 `points.to_vec()` 分配。
+    // - 而 GJK 的距离本就不可信：`do_line` 的 `cross.cross(ab)` 从未归一化
+    //   （`gvpe-collision/src/narrow_phase.rs:281`），上报的 `distance` 被
+    //   `|ab|²` 放大 —— 实测两个穿透 0.10 m 的形状报出 608.4 m（见
+    //   `gvpe-runtime` 的 `KNOWN_GAPS` #9）。**方向是对的，量是坏的**。
+    let mut manifold = gvpe_collision::manifold_convex_hull_box(&hull, &obb)?;
+    // 改写占位句柄 → 真实句柄（v0.21 接入的核心断言之一）。
     manifold.body_a = body_a;
     manifold.body_b = body_b;
     Some(manifold)

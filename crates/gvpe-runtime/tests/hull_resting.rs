@@ -74,12 +74,16 @@ const HALF: Vec3 = Vec3::new(0.5, 0.4, 0.3);
 /// 于是两者的 `inertia_diag` **逐位相同** —— 对照组唯一的差别就是碰撞形状。
 const INERTIA_HALF: f32 = 0.5;
 
-/// 偏航角（弧度，约 30 度）。绕 y 轴，故不改变竖直方向的范围（`2 * HALF.y`）。
+/// 偏航角（弧度 = π/6 ≈ 30 度）。绕 y 轴，故不改变竖直方向的范围（`2 * HALF.y`）。
 ///
 /// **为什么绕 y 而不是绕 x/z**：那会把竖直半高从 `0.4` 变成
 /// `0.5*|sin30| + 0.3*|cos30| = 0.51`，让「起始离地间隙」随变体漂移，
 /// 削弱对照组。绕 y 时两变体的竖直半高恒为 `0.4`，几何严格可比。
-const YAW_RAD: f32 = 0.523_598_8;
+///
+/// **用常量而非字面量**：`0.5235988` 与 `FRAC_PI_6` 的 f32 位模式**逐位相同**
+/// （实测同为 `0x3F060A92`），故换用常量不改变任何本文件已记录的实测数字，
+/// 同时消掉 `clippy::approx_constant`（`correctness` 级，默认 deny）。
+const YAW_RAD: f32 = std::f32::consts::FRAC_PI_6;
 
 /// 被测体质量（千克）。
 const MASS: f32 = 1.0;
@@ -508,15 +512,11 @@ fn probe_narrow_points() {
         .expect("盒投影不应失败");
 
     let describe = |a: &CollisionShape, b: &CollisionShape| -> String {
-        match gvpe_collision::narrow_phase_manifold(
-            BodyHandle::new(0, 0),
-            BodyHandle::new(1, 0),
-            a,
-            b,
-        ) {
-            Some(m) => format!("Some({} 点)", m.len()),
-            None => "None (窄相未产出流形)".to_string(),
-        }
+        gvpe_collision::narrow_phase_manifold(BodyHandle::new(0, 0), BodyHandle::new(1, 0), a, b)
+            .map_or_else(
+                || "None (窄相未产出流形)".to_string(),
+                |m| format!("Some({} 点)", m.len()),
+            )
     };
 
     println!(
@@ -534,13 +534,23 @@ fn probe_narrow_points() {
 /// 场景 1（凸包静置）：A 类不变量。
 ///
 /// B 类（末态 y / min y = 穿地深度）**只 print**，不断言 —— 见模块文档。
-/// GJK vs EPA failure-mode split diagnostic.
 ///
 /// `narrow_phase_manifold` returns `None` for two very different reasons, and the
 /// fix lane needs to know which one fires:
-///   1. GJK wrongly reports `Separated` for an overlapping hull (detection failure), or
+///   1. GJK wrongly reports `Separated` for an overlapping hull (detection
+///      failure), or
 ///   2. GJK reports `Intersect` but EPA bails out (deep-penetration failure).
+///
 /// Both collapse to the same `None`, so the pipeline reading cannot tell them apart.
+///
+/// **判决（v0.21）**：是第 1 类 —— GJK 报 `Separated { distance: 608.4279 }`，
+/// 对两个实际穿透 0.10 m 的形状（任两点最大可达约 25 m，故该数不可能是距离）。
+/// 距离被放大 `|ab|²` 的根因见 `gvpe-runtime` 的 `KNOWN_GAPS` #9。
+///
+/// **本测试仍然有效但已不代表管线**：它直接调 `gvpe_collision::narrow_phase_manifold`，
+/// 绕过了 `gvpe_runtime::narrow::narrow_phase` 的派发表。v0.21 起
+/// `ConvexHull × Box` 在**管线里**已改走解析 SAT、不再经过 GJK；此处保留是为了
+/// 给仍未接入的 `ConvexHull × Sphere` / `ConvexHull × ConvexHull` 两条组合留证据。
 ///
 /// **B class for the hull (print only)**: asserting "hull produces no contact" would
 /// pin the known defect as a contract and turn the test red on the day it is fixed.
