@@ -126,6 +126,10 @@ pub use manifold::{
     clip_box_box_manifold, narrow_phase_manifold, ContactManifold, ContactPoint, ContactPoints,
     MAX_CONTACT_POINTS,
 };
+// v0.20：ConvexHull × Obb 多点接触流形（SAT 分离轴 + 支撑面 + 裁剪，≤ 4 点）。
+// **独立新增行**，既有 `pub use manifold::{...}` 一字未改；本原语不被任何既有
+// 窄相路径调用（窄相派发接入属 `gvpe-runtime`），**不**修复静置穿透。
+pub use manifold::manifold_convex_hull_box;
 pub use narrow_phase::{gjk, GjkResult};
 // `Obb` / `as_box` / `closest_point_on_obb` 在 `sat` 模块内已是 `pub`，此前仅
 // 未从 crate 根导出，导致下游（`gvpe-runtime` 的解析球-盒窄相）无法复用这组
@@ -148,3 +152,5 @@ mod tests_v017;
 mod tests_v018;
 #[cfg(test)]
 mod tests_v019;
+#[cfg(test)]
+mod tests_v020;
