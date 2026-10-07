@@ -174,6 +174,44 @@
   由测试 `sat_alone_does_not_fix_resting_penetration_is_still_open` 钉住。
 
 
+**凸包 x OBB 多点接触流形(v0.20,2026-10-07)
+
+`gvpe-collision` 新增 `manifold_convex_hull_box`。全仓 826 -> **837** tests。
+
+- 做法:用 `sat_convex_hull_box` 的分离轴找双方**支撑面**,把 incident 面顶点投到
+  reference 面做 Sutherland-Hodgman 裁剪,产出 ≤ `MAX_CONTACT_POINTS`(4)个接触点,
+  按位置字典序排序(既有约定)保证确定性。复用既有 `ContactPoint` / `ContactPoints` /
+  `reduce_to_max_spread`,未另造类型;裁剪缓冲是新写的 `HullPointBuf`(不复用既有
+  `PointBuf`,两条路径独立演进,「逐位基线零差异」因此可证)。
+- **强 oracle 已实测**:立方体 8 顶点喂 `convex_hull()` 得到几何上就是 OBB 的凸包,
+  其输出与既有 `clip_box_box_manifold` 的 20 个接触点在**位置 + 穿透上原始 `to_bits()`
+  差异 0 条**。法向的 20 条原始差异**全部是 IEEE 符号零**(OBB 基轴 `Vec3::X/Y/Z` 的零
+  分量恒 `+0.0`;凸包面法向 `normalize(cross(...))` 朝外定向时整体取负,零分量变 `-0.0`)。
+  对齐规则:先逐分量断言数值完全相等(保证规范化掩盖不了真实差异),再折符号零逐位比较;
+  **并且断言原始差异 > 0**,把这个已知的表示层差异钉死,不许悄悄抹平。
+  逐位一致只在两条 SAT 必然同轴的轴对齐配置下成立(旋转配置两条路径可能选到不同但同样深的
+  轴,已用容差差分测试覆盖并文档化)。
+- 斜置立方体压地面:**4 个接触点**(不是 1 个),全部共面,支撑平面最大偏差 **0e0**。
+  500 面凸包 x OBB:debug **7.243 ms/次**。退化 hull / 零体积 OBB / 非有限 / 非法基 /
+  分离 —— 全部不 panic 且有定义行为。
+- 纯新增,既有 API 的 548 行 `to_bits()` 基线差异 **0 条**。守护测试注入中点系数错误后
+  强 oracle 立刻 FAILED(20 个接触点逐位不同),复原后 11 条全绿。
+
+### 未解决(明确)
+
+- **做完这批凸包依然不会静置不穿地**。实测:0.5 半尺寸小凸包落在半尺寸 10 的大盒正中时,
+  本流形穿透 = **10.5**,与 v0.19 记录的 SAT / EPA **同一个数字** —— 量级由大盒决定。
+  **没有**加任何「偏好深穿透方向」启发式。
+- 还差三件:窄相派发接入(`gvpe-runtime` —— `narrow_phase_manifold` 对 ConvexHull x Box
+  实测 5/5 返 `None`,新原语仍是零调用状态,`body_a`/`body_b` 还是占位句柄)、
+  求解器约束行(`gvpe-constraint` 消费 `ContactManifold`)、静置稳定化。
+
+### 流程
+
+- 第一个子代理**开局即夭折**(读完文档前就崩,工作树干净、无提交)。重派时把 brief 的
+  第一段削掉(「直接动手,别通读文档」,并点名要读的具体符号)后成功。
+
+
 ### Added
 
 **关节行 warm-start(`gvpe-constraint`,v0.15 —— 关闭「关节未接 warm-start」残留)**
