@@ -269,8 +269,10 @@ fn install_stage_replaces_and_take_stage_removes() {
     assert!(sched.has_stage(StageKind::Predict));
 
     // 取出即移除：此后该槽位空缺。
-    let taken = sched.take_stage(StageKind::Predict);
-    assert!(taken.is_some(), "已安装的阶段必须能取回");
+    assert!(
+        sched.take_stage(StageKind::Predict).is_some(),
+        "已安装的阶段必须能取回"
+    );
     assert!(
         !sched.has_stage(StageKind::Predict),
         "take_stage 之后该槽位必须为空"
