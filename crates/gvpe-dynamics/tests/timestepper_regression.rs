@@ -33,6 +33,13 @@
 #![allow(clippy::doc_markdown)]
 #![allow(clippy::many_single_char_names)]
 #![allow(clippy::missing_const_for_fn)]
+// suboptimal_flops 会建议把 `1.0 + k * dt` 改写成 `k.mul_add(dt, 1.0)` —— 但 mul_add 是
+// **融合乘加**，舍入结果与被测实现 `apply_damping` 里的 `1.0 + k * dt` 不同；本测试要
+// 镜像实现的算术，改成 mul_add 就变成在比"融合 vs 非融合"，不是同一件事。故显式豁免。
+#![allow(clippy::suboptimal_flops)]
+// float_cmp：`validate_dt` 的错误回显要求**逐位**等于传入的 dt（0.0 / -1.0 / INFINITY），
+// 改成带误差容限的比较会把断言**削弱**。NaN 分支由 `v.is_nan()` 单独覆盖。
+#![allow(clippy::float_cmp)]
 
 use gvpe_core::PhysicsProfile;
 use gvpe_dynamics::{
