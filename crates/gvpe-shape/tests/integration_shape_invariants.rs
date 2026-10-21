@@ -21,6 +21,10 @@
 #![allow(unused_parens)]
 #![allow(missing_docs)]
 #![allow(clippy::float_cmp)]
+// suboptimal_flops 会建议把 `h + r * s` 改写成 `r.mul_add(s, h)` —— 但 mul_add 是
+// **融合乘加**，舍入结果与被测实现的 `h + r * s` 不同；本测试要镜像实现的算术，
+// 改成 mul_add 会让边界点的包含判定漂移。故在此显式豁免。
+#![allow(clippy::suboptimal_flops)]
 #![allow(clippy::cast_possible_wrap)]
 #![allow(clippy::cast_lossless)]
 #![allow(clippy::cast_sign_loss)]
