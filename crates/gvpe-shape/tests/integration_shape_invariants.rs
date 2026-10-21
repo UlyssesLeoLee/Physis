@@ -76,7 +76,10 @@ fn capsule_surface_points(r: f32, h: f32) -> Vec<Vec3> {
         pts.push(Vec3::new(0.0, y, r));
         pts.push(Vec3::new(-r, y, 0.0));
     }
-    let s = 0.707_106_78_f32; // sin(45°)
+    // sin(45°) = FRAC_1_SQRT_2。写常量而非字面量：clippy::approx_constant 要求用常量名，
+    // 且 0.707_106_78_f32 与 FRAC_1_SQRT_2 舍入到**同一个** f32（间距 2.98e-8，
+    // 差 1.09e-8 < 半间距），数值完全等价。
+    let s = std::f32::consts::FRAC_1_SQRT_2;
     for sign in [1.0_f32, -1.0] {
         pts.push(Vec3::new(0.0, sign * (h + r), 0.0));
         pts.push(Vec3::new(r, sign * h, 0.0));
