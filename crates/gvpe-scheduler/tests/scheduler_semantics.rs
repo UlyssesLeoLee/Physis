@@ -72,7 +72,7 @@ impl Stage for SpyStage {
         self.log.borrow_mut().push(self.kind);
         self.seen
             .borrow_mut()
-            .push(islands.iter().map(|h| h.u32).collect());
+            .push(islands.iter().map(|h| h.0).collect());
         self.out
     }
 }
