@@ -141,16 +141,32 @@ impl Mat3 {
         )
     }
 
-    /// 矩阵 × 矩阵。
+    /// 矩阵 × 矩阵（标准矩阵乘积 `self · rhs`）。
+    ///
+    /// **约定**：与 [`Mat3::mul_vec3`] 的「列向量」约定一致 —— `self · rhs` 的
+    /// 第 i 行 = `self` 的第 i 行（行向量）与 `rhs` 的**加权行和**：
+    /// `(self·rhs)[i][k] = Σ_j self[i][j] · rhs[j][k]`。
+    ///
+    /// **注意**：这个式子**不能**用 `mul_vec3` 拼出来 —— `mul_vec3` 算的是
+    /// 「行 × 向量」（`Σ_j self[k][j]·v[j]`），而这里需要的是「行向量 × 矩阵」
+    /// （`self` 的某一行与 `rhs` 的**各行**分别做内积再加权求和）。
+    /// 早先的实现把 `rhs` 的**列**喂给 `mul_vec3`，得到的其实是
+    /// `(self·rhs)` 的**列**，按行摆回去等于把乘积转置了一次。
     #[inline]
     #[must_use]
     pub fn mul_mat3(self, rhs: Self) -> Self {
+        let s = self.m;
+        let r = rhs.m;
+        // (self·rhs) 的第 i 行 = Σ_j self[i][j] · (rhs 的第 j 行)
+        let row = |si: super::Vec3| -> super::Vec3 {
+            super::Vec3::new(
+                si.x.mul_add(r[0].x, si.y.mul_add(r[1].x, si.z * r[2].x)),
+                si.x.mul_add(r[0].y, si.y.mul_add(r[1].y, si.z * r[2].y)),
+                si.x.mul_add(r[0].z, si.y.mul_add(r[1].z, si.z * r[2].z)),
+            )
+        };
         Self {
-            m: [
-                self.mul_vec3(super::Vec3::new(rhs.m[0].x, rhs.m[1].x, rhs.m[2].x)),
-                self.mul_vec3(super::Vec3::new(rhs.m[0].y, rhs.m[1].y, rhs.m[2].y)),
-                self.mul_vec3(super::Vec3::new(rhs.m[0].z, rhs.m[1].z, rhs.m[2].z)),
-            ],
+            m: [row(s[0]), row(s[1]), row(s[2])],
         }
     }
 
