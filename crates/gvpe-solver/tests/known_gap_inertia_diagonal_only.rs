@@ -57,9 +57,49 @@ fn yaw_quat() -> Quat {
     Quat::from_axis_angle(Vec3::Z, YAW_RAD)
 }
 
-/// 绕 Z 轴偏航 `YAW_DEG` 的旋转矩阵。
-fn yaw_mat() -> Mat3 {
-    Mat3::from_quat(yaw_quat())
+/// 用 `Mat3` 算「正确的」世界系逆惯量 `R · I⁻¹ · Rᵀ`。
+///
+/// **为什么逐列手算而不直接用 `Mat3::mul_mat3`**：本文件要算的是「**真值**」，
+/// 若它自己依赖另一个矩阵库函数来构造真值，那个函数一旦有偏差，真值也会跟着偏
+/// —— 这正是本文件在修 bug 之前踩到的坑：`gvpe-math` 的 `Mat3::mul_mat3` 曾返回
+/// 乘积的**转置**（已修，回归见 `gvpe-math/tests/mat3_matrix_product.rs`）。
+/// 这里只依赖 `Mat3::mul_vec3`（其「列向量」约定自洽），按列手工展开：
+///
+/// ```text
+/// (R · D · Rᵀ) 的第 j 列 = R · (I⁻¹ ⊙ (R 的第 j 行))
+/// ```
+///
+/// 其中 `Rᵀ` 的第 j 列就是 `R` 的第 j 行（`R` 行主序存储，`transpose()` 亦然）。
+fn world_inverse_inertia(local_inertia: [f32; 3], rotation: Quat) -> Mat3 {
+    let inv = [
+        1.0 / local_inertia[0],
+        1.0 / local_inertia[1],
+        1.0 / local_inertia[2],
+    ];
+    let r = Mat3::from_quat(rotation);
+
+    // `r.m[j]` 是 `R` 的第 j 行；`Rᵀ` 的第 j 列即该行。
+    let row = |j: usize| -> Vec3 {
+        match j {
+            0 => r.m[0],
+            1 => r.m[1],
+            _ => r.m[2],
+        }
+    };
+    // 第 j 列 = R · (I⁻¹ ⊙ 第 j 行)
+    let col = |j: usize| -> Vec3 {
+        let v = row(j);
+        r.mul_vec3(Vec3::new(v.x * inv[0], v.y * inv[1], v.z * inv[2]))
+    };
+
+    let c0 = col(0);
+    let c1 = col(1);
+    let c2 = col(2);
+    Mat3::new(
+        c0.x, c1.x, c2.x, //
+        c0.y, c1.y, c2.y, //
+        c0.z, c1.z, c2.z, //
+    )
 }
 
 /// 各向异性局部惯量 `[Ixx, Iyy, Izz]`（主轴 = 局部轴）。
@@ -87,21 +127,18 @@ fn angular_jacobian(r: Vec3, n: Vec3) -> Vec3 {
     r.cross(n)
 }
 
-/// 用 `Mat3` 算「正确的」世界系逆惯量 `R · I⁻¹ · Rᵀ`。
-fn world_inverse_inertia(local_inertia: [f32; 3], rotation: Quat) -> Mat3 {
-    let inv_diag = Vec3::new(
-        1.0 / local_inertia[0],
-        1.0 / local_inertia[1],
-        1.0 / local_inertia[2],
-    );
-    let r = Mat3::from_quat(rotation);
-    r.mul_mat3(Mat3::from_diagonal(inv_diag))
-        .mul_mat3(r.transpose())
-}
-
 /// 标量 `vᵀ · M · v`。
 fn quad_form(m: Mat3, v: Vec3) -> f32 {
     v.dot(m.mul_vec3(v))
+}
+
+/// `Vec3` 的逐分量位模式。
+///
+/// **为什么需要它**：`gvpe-math` **没有** `Vec3::to_bits`（实测：`crates/gvpe-math/src/`
+/// 全库无 `fn to_bits` 定义，只有 `f32::to_bits` 这个原语）。要逐位比较两个
+/// `Vec3`，只能自己把三个分量各自的 `f32::to_bits()` 收集起来。
+fn vec3_bits(v: Vec3) -> (u32, u32, u32) {
+    (v.x.to_bits(), v.y.to_bits(), v.z.to_bits())
 }
 
 #[test]
@@ -177,6 +214,15 @@ fn rotation_integration_uses_world_frame_angular_velocity() {
     // 世界系增量：`dq_world = q1 · q0⁻¹`。
     let dq_world = q1.mul(q0.conjugate());
     // body 局部系增量：`dq_body = q0⁻¹ · q1`。
+    //
+    // **符号（这里踩过一个坑）**：body 的 yaw 是 **+90°**（绕 Z 逆时针），即 body 的
+    // Y 轴指向**世界 -X**。所以「绕世界 X 轴转」这件事，在 **body 局部系**里绕的是
+    // **-Y** 轴 —— `dq_body.y` 必须是**负**的（约 -0.5·ω·dt = -0.05）。
+    //
+    // 反过来说：如果实现是右乘（把 ω 当成 body 局部系角速度），那么增量会绕
+    // **body 的 +X**（= 世界 +Y）轴，`dq_body.x` 会是 +0.05 量级且 `dq_body.y ≈ 0`。
+    // 两者的符号完全相反，所以下面这条断言足以区分「左乘（世界系角速度）」与
+    // 「右乘（body 局部系角速度）」。
     let dq_body = q0.conjugate().mul(q1);
 
     assert!(
@@ -191,10 +237,15 @@ fn rotation_integration_uses_world_frame_angular_velocity() {
         dq_world.y
     );
     assert!(
-        dq_body.y > 0.04,
-        "body 局部系增量应绕局部 X（= yaw 90° 后的世界 Y）；实测 y = {}，\
-         这是右乘解释器的特征值，用来证明两者确实不同",
+        dq_body.y < -0.04,
+        "body 局部系增量应绕 body 的 -Y（yaw +90° 时 body +Y = 世界 -X）；\
+         实测 y = {}，应为负（约 -0.05）",
         dq_body.y
+    );
+    assert!(
+        dq_body.x.abs() < 0.01,
+        "body 局部系增量不该有 x 分量（右乘才会绕 body +X）；实测 x = {}",
+        dq_body.x
     );
 }
 
@@ -270,29 +321,39 @@ fn solve_results_are_bit_identical_regardless_of_body_rotation() {
     let yawed = run(yaw_quat());
 
     assert_eq!(
-        flat.0.to_bits(),
-        yawed.0.to_bits(),
+        vec3_bits(flat.0),
+        vec3_bits(yawed.0),
         "known_gap：线速度与 yaw 无关（实测 {:?} vs {:?}）",
         flat.0,
         yawed.0
     );
     assert_eq!(
-        flat.1.to_bits(),
-        yawed.1.to_bits(),
+        vec3_bits(flat.1),
+        vec3_bits(yawed.1),
         "known_gap：角速度与 yaw 无关（实测 {:?} vs {:?}）",
         flat.1,
         yawed.1
     );
     assert_eq!(
-        flat.2.to_bits(),
-        yawed.2.to_bits(),
+        vec3_bits(flat.2),
+        vec3_bits(yawed.2),
         "known_gap：位置与 yaw 无关（实测 {:?} vs {:?}）",
         flat.2,
         yawed.2
     );
     assert_ne!(
-        flat.3.to_bits(),
-        yawed.3.to_bits(),
+        (
+            flat.3.x.to_bits(),
+            flat.3.y.to_bits(),
+            flat.3.z.to_bits(),
+            flat.3.w.to_bits()
+        ),
+        (
+            yawed.3.x.to_bits(),
+            yawed.3.y.to_bits(),
+            yawed.3.z.to_bits(),
+            yawed.3.w.to_bits()
+        ),
         "前提自检：姿态本身必须真的被积分（两个 rotation 不应逐位相同）"
     );
 }
@@ -313,7 +374,11 @@ fn anisotropic_yaw_drops_the_off_diagonal_world_inertia_terms() {
     // 非对角项 `0.32476` 被整个丢掉 ⇒ 角有效质量算错。
     let world = world_inverse_inertia(ANISO_INERTIA, yaw_quat());
 
-    // `Mat3` 是列主序：`m[列]`。
+    // `Mat3` 是**行主序**（`crates/gvpe-math/src/mat3.rs:17`：`pub m: [Vec3; 3]`，
+    // 文档明写「3 行，每行是一个 `Vec3`（行优先存储）」），所以 `m[0]` 是**第 0 行**。
+    //
+    // 注意：`R · I⁻¹ · Rᵀ` 在 `I⁻¹` 对称时**对称**，故此处行列取值相同 ——
+    // 即便把布局理解成列主序，这几个断言的数值也一样成立。但事实是行主序。
     let (c0, c1, c2) = (world.m[0], world.m[1], world.m[2]);
     assert!(
         (c0.x - 0.8125).abs() < EPS,
@@ -426,7 +491,6 @@ fn yaw_dependence_enters_through_the_contact_jacobian_not_the_inertia() {
     );
 
     // 有效质量（mass = 1 的动态体 + 静态地面）：1/m + 角项。
-    let inv_zz = 1.0 / ANISO_INERTIA[2];
     let k_flat = 1.0 + quad_form(Mat3::from_diagonal(Vec3::new(1.0, 0.25, 0.5)), j_flat);
     let k_yawed = 1.0 + quad_form(Mat3::from_diagonal(Vec3::new(1.0, 0.25, 0.5)), j_yawed);
     assert!(
