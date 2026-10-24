@@ -1,0 +1,960 @@
+{
+  "version": "v10.0",
+  "rules": [
+    {
+      "id": "RL-0001",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "OrderSubmitted"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "注文受付サービスが注文を受ける。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0002",
+      "scope": {
+        "nodeIds": [
+          "ND-0006"
+        ]
+      },
+      "when": {
+        "event": "StockCheck"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "StockSufficient",
+        "emitTo": "ND-0004",
+        "altEmit": "StockInsufficient"
+      },
+      "timeoutMs": 2000,
+      "description": "在庫判定を実行し、充足なら StockSufficient / 不足なら StockInsufficient を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0007",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "StockInsufficient"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "OrderRejected",
+        "emitTo": "ND-0004"
+      },
+      "description": "在庫不足で明示的に拒否。OrderPlaced は発行しない。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0020",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "StockSufficient"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "在庫充足で決済へ進む。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0021",
+      "scope": {
+        "nodeIds": [
+          "ND-0006"
+        ]
+      },
+      "when": {
+        "event": "StockRead"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "在庫ストア読み取り。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0003",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentRequest"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "timeoutMs": 3000,
+      "retry": {
+        "max": 2,
+        "backoffMs": [
+          500,
+          1500
+        ],
+        "origin": "PaymentRequest"
+      },
+      "description": "決済サービスが入力を受け付け、ゲートウェイへ呼び出す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0004",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "Timeout"
+      },
+      "then": {
+        "setState": "Waiting"
+      },
+      "retry": {
+        "max": 2,
+        "backoffMs": [
+          500,
+          1500
+        ],
+        "origin": "PaymentRequest"
+      },
+      "description": "ゲートウェイが応答しない。待機状態でバックオフし、リトライ回数を消化する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0005",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentFailed"
+      },
+      "then": {
+        "setState": "Waiting"
+      },
+      "retry": {
+        "max": 2,
+        "backoffMs": [
+          500,
+          1500
+        ],
+        "origin": "PaymentRequest"
+      },
+      "description": "決済失敗。有界リトライへ入る。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0029",
+      "scope": {
+        "nodeIds": [
+          "ND-0010"
+        ]
+      },
+      "when": {
+        "event": "ChargeRequest"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "PaymentCaptured",
+        "emitTo": "ND-0009"
+      },
+      "description": "ゲートウェイが課金を成功させ、結果を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0030",
+      "scope": {
+        "nodeIds": [
+          "ND-0010"
+        ]
+      },
+      "when": {
+        "event": "PaymentFailed"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "PaymentFailed",
+        "emitTo": "ND-0009"
+      },
+      "description": "ゲートウェイが課金を失敗させ、呼び出し側へ失敗を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0017",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentCaptured"
+      },
+      "then": {
+        "setState": "Completed",
+        "emit": "PaymentResult",
+        "emitTo": "ND-0004"
+      },
+      "description": "決済成功。注文側へ結果を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0018",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "PaymentResult"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "決済結果を受領。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0025",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentRetryExhausted"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "OrderCompensationRequired",
+        "emitTo": "ND-0004"
+      },
+      "description": "リトライ全滅。補償を要求する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0026",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "OrderCompensationRequired"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "OrderCompensationRequired",
+        "emitTo": "ND-0012"
+      },
+      "description": "注文側がフルフィルメントへ補償を依頼する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0006",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "OrderCompensationRequired"
+      },
+      "then": {
+        "setState": "Recovered",
+        "emit": "OrderCancelled",
+        "emitTo": "ND-0004"
+      },
+      "description": "フルフィルメントが注文を取り消し、回復状態へ。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0027",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "OrderCancelled"
+      },
+      "then": {
+        "setState": "Rejected"
+      },
+      "description": "補償完了で注文は不成立。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0008",
+      "scope": {
+        "nodeIds": [
+          "ND-0013"
+        ]
+      },
+      "when": {
+        "event": "OrderPlaced"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "OrderPlaced",
+        "emitTo": "ND-0012"
+      },
+      "description": "イベントバスが OrderPlaced を配送する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0019",
+      "scope": {
+        "nodeIds": [
+          "ND-0013"
+        ]
+      },
+      "when": {
+        "event": "PaymentCaptured"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "バスが決済成立イベントを受信。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0009",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "OrderPlaced"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "ShipmentCreated",
+        "emitTo": "ND-0014"
+      },
+      "description": "フルフィルメントが注文を処理し、発送記録を保存する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0014",
+      "scope": {
+        "nodeIds": [
+          "ND-0014"
+        ]
+      },
+      "when": {
+        "event": "ShipmentCreated"
+      },
+      "then": {
+        "setState": "Completed",
+        "emit": "ShipmentCreated",
+        "emitTo": "ND-0012"
+      },
+      "description": "発送記録が確定し、完了を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0024",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "ShipmentCreated"
+      },
+      "then": {
+        "setState": "Completed"
+      },
+      "description": "発送確定でフルフィルメント完了。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0010",
+      "scope": {
+        "nodeIds": [
+          "ND-0017"
+        ]
+      },
+      "when": {
+        "event": "RiskScoreRequest"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "timeoutMs": 2000,
+      "description": "リスク評価を実行。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0011",
+      "scope": {
+        "nodeIds": [
+          "ND-0017"
+        ]
+      },
+      "when": {
+        "event": "RiskScoreTimeout"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "FraudDegraded",
+        "emitTo": "ND-0012"
+      },
+      "description": "評価がタイムアウト。劣化イベントのみ発行し、流程は継続する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0023",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "FraudDegraded"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "劣化通知を受領してもフルフィルメントは継続。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0012",
+      "scope": {
+        "nodeIds": [
+          "ND-0015"
+        ]
+      },
+      "when": {
+        "event": "NotificationRequest"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "timeoutMs": 5000,
+      "description": "通知派発。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0022",
+      "scope": {
+        "nodeIds": [
+          "ND-0016"
+        ]
+      },
+      "when": {
+        "event": "ProviderDeliver"
+      },
+      "then": {
+        "setState": "Completed",
+        "emit": "NotificationSent",
+        "emitTo": "ND-0015"
+      },
+      "description": "外部プロバイダが配信完了。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0013",
+      "scope": {
+        "nodeIds": [
+          "ND-0015"
+        ]
+      },
+      "when": {
+        "event": "NotificationSent"
+      },
+      "then": {
+        "setState": "Completed"
+      },
+      "description": "通知完了。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    }
+  ],
+  "interventions": [
+    {
+      "id": "IV-0001",
+      "op": "DisableNode",
+      "targetId": "ND-0017",
+      "note": "リスク評価を無効化し、劣化パスと正常パスの差を観測する。"
+    },
+    {
+      "id": "IV-0002",
+      "op": "ChangeTimeout",
+      "targetId": "ND-0009",
+      "params": {
+        "timeoutMs": 1000
+      },
+      "note": "決済タイムアウトを 3000ms → 1000ms に短縮。"
+    },
+    {
+      "id": "IV-0003",
+      "op": "InsertElement",
+      "targetId": "ED-0009",
+      "element": {
+        "elementId": "XE-0001",
+        "kind": "CircuitBreaker",
+        "typedInputPorts": [
+          {
+            "name": "in",
+            "type": "PaymentAuthorization"
+          }
+        ],
+        "typedOutputPorts": [
+          {
+            "name": "out",
+            "type": "PaymentResult"
+          },
+          {
+            "name": "trip",
+            "type": "CircuitOpen"
+          }
+        ],
+        "stateMachine": {
+          "initial": "Closed",
+          "states": [
+            "Closed",
+            "Open",
+            "HalfOpen"
+          ],
+          "transitions": [
+            {
+              "from": "Closed",
+              "to": "Open",
+              "event": "FailureThresholdReached"
+            },
+            {
+              "from": "Open",
+              "to": "HalfOpen",
+              "event": "CooldownElapsed"
+            },
+            {
+              "from": "HalfOpen",
+              "to": "Closed",
+              "event": "SuccessProbe"
+            },
+            {
+              "from": "HalfOpen",
+              "to": "Open",
+              "event": "FailureProbe"
+            }
+          ]
+        },
+        "guardAst": "failures >= threshold && cooldownElapsed(now)",
+        "eventHandlers": [
+          {
+            "event": "FailureThresholdReached",
+            "setState": "Open",
+            "emit": "CircuitOpen"
+          },
+          {
+            "event": "CooldownElapsed",
+            "setState": "HalfOpen"
+          },
+          {
+            "event": "SuccessProbe",
+            "setState": "Closed"
+          }
+        ],
+        "errorRules": [
+          {
+            "on": "FailureProbe",
+            "setState": "Open"
+          }
+        ],
+        "resourceLimits": {
+          "maxConcurrent": 1,
+          "timeoutMs": 3000
+        },
+        "terminationCondition": "Open 状態で無限に再試行しない（cooldown 後に 1 回だけ half-open 遷移）"
+      },
+      "note": "決済経路にサーキットブレーカを挿入し A→X→B に再配線する。"
+    },
+    {
+      "id": "IV-0004",
+      "op": "DisableEdge",
+      "targetId": "ED-0014",
+      "note": "リスク評価呼び出しを遮断（ND-0012 → ND-0017）。"
+    },
+    {
+      "id": "IV-0005",
+      "op": "ChangeDelay",
+      "targetId": "ND-0010",
+      "params": {
+        "delayMs": 2500
+      },
+      "note": "決済応答を 2500ms 遅延させタイムアウト境界を跨ぐ。"
+    }
+  ],
+  "customElements": [
+    {
+      "elementId": "XE-0001",
+      "kind": "CircuitBreaker",
+      "typedInputPorts": [
+        {
+          "name": "in",
+          "type": "PaymentAuthorization"
+        }
+      ],
+      "typedOutputPorts": [
+        {
+          "name": "out",
+          "type": "PaymentResult"
+        },
+        {
+          "name": "trip",
+          "type": "CircuitOpen"
+        }
+      ],
+      "stateMachine": {
+        "initial": "Closed",
+        "states": [
+          "Closed",
+          "Open",
+          "HalfOpen"
+        ],
+        "transitions": [
+          {
+            "from": "Closed",
+            "to": "Open",
+            "event": "FailureThresholdReached"
+          },
+          {
+            "from": "Open",
+            "to": "HalfOpen",
+            "event": "CooldownElapsed"
+          },
+          {
+            "from": "HalfOpen",
+            "to": "Closed",
+            "event": "SuccessProbe"
+          },
+          {
+            "from": "HalfOpen",
+            "to": "Open",
+            "event": "FailureProbe"
+          }
+        ]
+      },
+      "guardAst": "failures >= threshold && cooldownElapsed(now)",
+      "eventHandlers": [
+        {
+          "event": "FailureThresholdReached",
+          "setState": "Open",
+          "emit": "CircuitOpen"
+        },
+        {
+          "event": "CooldownElapsed",
+          "setState": "HalfOpen"
+        },
+        {
+          "event": "SuccessProbe",
+          "setState": "Closed"
+        }
+      ],
+      "errorRules": [
+        {
+          "on": "FailureProbe",
+          "setState": "Open"
+        }
+      ],
+      "resourceLimits": {
+        "maxConcurrent": 1,
+        "timeoutMs": 3000
+      },
+      "terminationCondition": "Open 状態で無限に再試行しない（cooldown 後に 1 回だけ half-open 遷移）"
+    },
+    {
+      "elementId": "XE-0002",
+      "kind": "Validator",
+      "typedInputPorts": [
+        {
+          "name": "in",
+          "type": "OrderCommand"
+        }
+      ],
+      "typedOutputPorts": [
+        {
+          "name": "ok",
+          "type": "OrderCommand"
+        },
+        {
+          "name": "ng",
+          "type": "ValidationError"
+        }
+      ],
+      "stateMachine": {
+        "initial": "Idle",
+        "states": [
+          "Idle",
+          "Validating",
+          "Pass",
+          "Fail"
+        ],
+        "transitions": [
+          {
+            "from": "Idle",
+            "to": "Validating",
+            "event": "Validate"
+          },
+          {
+            "from": "Validating",
+            "to": "Pass",
+            "event": "Valid"
+          },
+          {
+            "from": "Validating",
+            "to": "Fail",
+            "event": "Invalid"
+          }
+        ]
+      },
+      "guardAst": "items.length > 0 && amount > 0",
+      "eventHandlers": [
+        {
+          "event": "Valid",
+          "setState": "Pass"
+        },
+        {
+          "event": "Invalid",
+          "setState": "Fail"
+        }
+      ],
+      "errorRules": [
+        {
+          "on": "Invalid",
+          "setState": "Fail"
+        }
+      ],
+      "resourceLimits": {
+        "timeoutMs": 500
+      },
+      "terminationCondition": "1 回の検証で Pass か Fail に必ず到達する"
+    }
+  ],
+  "scenarioDeltas": [
+    {
+      "id": "SG-0001",
+      "caseId": "CS-0007",
+      "ops": [
+        {
+          "id": "IV-0001",
+          "op": "DisableNode",
+          "targetId": "ND-0017",
+          "note": "リスク評価を無効化し、劣化パスと正常パスの差を観測する。"
+        }
+      ],
+      "rewrites": []
+    },
+    {
+      "id": "SG-0002",
+      "caseId": "CS-0006",
+      "ops": [
+        {
+          "id": "IV-0002",
+          "op": "ChangeTimeout",
+          "targetId": "ND-0009",
+          "params": {
+            "timeoutMs": 1000
+          },
+          "note": "決済タイムアウトを 3000ms → 1000ms に短縮。"
+        }
+      ],
+      "rewrites": []
+    },
+    {
+      "id": "SG-0003",
+      "caseId": "CS-0010",
+      "ops": [
+        {
+          "id": "IV-0003",
+          "op": "InsertElement",
+          "targetId": "ED-0009",
+          "element": {
+            "elementId": "XE-0001",
+            "kind": "CircuitBreaker",
+            "typedInputPorts": [
+              {
+                "name": "in",
+                "type": "PaymentAuthorization"
+              }
+            ],
+            "typedOutputPorts": [
+              {
+                "name": "out",
+                "type": "PaymentResult"
+              },
+              {
+                "name": "trip",
+                "type": "CircuitOpen"
+              }
+            ],
+            "stateMachine": {
+              "initial": "Closed",
+              "states": [
+                "Closed",
+                "Open",
+                "HalfOpen"
+              ],
+              "transitions": [
+                {
+                  "from": "Closed",
+                  "to": "Open",
+                  "event": "FailureThresholdReached"
+                },
+                {
+                  "from": "Open",
+                  "to": "HalfOpen",
+                  "event": "CooldownElapsed"
+                },
+                {
+                  "from": "HalfOpen",
+                  "to": "Closed",
+                  "event": "SuccessProbe"
+                },
+                {
+                  "from": "HalfOpen",
+                  "to": "Open",
+                  "event": "FailureProbe"
+                }
+              ]
+            },
+            "guardAst": "failures >= threshold && cooldownElapsed(now)",
+            "eventHandlers": [
+              {
+                "event": "FailureThresholdReached",
+                "setState": "Open",
+                "emit": "CircuitOpen"
+              },
+              {
+                "event": "CooldownElapsed",
+                "setState": "HalfOpen"
+              },
+              {
+                "event": "SuccessProbe",
+                "setState": "Closed"
+              }
+            ],
+            "errorRules": [
+              {
+                "on": "FailureProbe",
+                "setState": "Open"
+              }
+            ],
+            "resourceLimits": {
+              "maxConcurrent": 1,
+              "timeoutMs": 3000
+            },
+            "terminationCondition": "Open 状態で無限に再試行しない（cooldown 後に 1 回だけ half-open 遷移）"
+          },
+          "note": "決済経路にサーキットブレーカを挿入し A→X→B に再配線する。"
+        }
+      ],
+      "rewrites": [
+        {
+          "removedEdgeIds": [
+            "ED-0009"
+          ],
+          "addedEdges": [
+            {
+              "id": "ED-9001",
+              "sourceId": "ND-0009",
+              "targetId": "XE-0001",
+              "type": "Synchronous",
+              "directed": true
+            }
+          ],
+          "reason": "InsertElement: 決済経路を ND-0009 → XE-0001 に差し替え。旧 Edge は delta 内では無効化される（FactGraph では不変）。"
+        }
+      ]
+    },
+    {
+      "id": "SG-0004",
+      "caseId": "CS-0005",
+      "ops": [
+        {
+          "id": "IV-0005",
+          "op": "ChangeDelay",
+          "targetId": "ND-0010",
+          "params": {
+            "delayMs": 2500
+          },
+          "note": "決済応答を 2500ms 遅延させタイムアウト境界を跨ぐ。"
+        }
+      ],
+      "rewrites": []
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "gemarc-5d-atlas-v10",
+  "version": "10.0.0",
+  "private": true,
+  "description": "Universal GemArc 5D Design Atlas v10.0 — offline single-file interactive engineering design atlas",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "gen:models": "node tools/gen-models.mjs",
+    "verify:portable": "node tools/verify-portable.mjs",
+    "test:unit": "node tools/run-unit.mjs",
+    "test:e2e": "node tests/e2e/run-journeys.mjs",
+    "verify": "node tools/run-unit.mjs && node tools/verify-portable.mjs"
+  },
+  "dependencies": {
+    "graphology": "0.25.4",
+    "graphology-types": "0.24.8",
+    "konva": "9.3.16",
+    "three": "0.169.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.169.0",
+    "esbuild": "0.24.0",
+    "playwright": "^1.48.2",
+    "typescript": "5.6.3"
+  },
+  "license": "UNLICENSED"
+}

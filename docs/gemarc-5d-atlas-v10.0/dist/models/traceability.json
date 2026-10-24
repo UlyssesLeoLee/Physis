@@ -1,0 +1,329 @@
+{
+  "version": "v10.0",
+  "rows": [
+    {
+      "requirementId": "REQ-001",
+      "promptIds": [
+        "PR-0001"
+      ],
+      "nodeIds": [
+        "ND-0004",
+        "ND-0006",
+        "ND-0007"
+      ],
+      "edgeIds": [
+        "ED-0004",
+        "ED-0005",
+        "ED-0006",
+        "ED-0011"
+      ],
+      "screenIds": [
+        "SC-0001",
+        "SC-0002"
+      ],
+      "portIds": [
+        "PT-0004",
+        "PT-0005",
+        "PT-0006",
+        "PT-0008",
+        "PT-0009",
+        "PT-0010"
+      ],
+      "diagramIds": [
+        "DG-0001",
+        "DG-0002",
+        "DG-0003",
+        "DG-0004",
+        "DG-0005",
+        "DG-0006",
+        "DG-0007",
+        "DG-0009",
+        "DG-0010",
+        "DG-0011",
+        "DG-0012",
+        "DG-0013",
+        "DG-0014"
+      ],
+      "apiIds": [
+        "API-0001"
+      ],
+      "dbTableIds": [
+        "TB-0002"
+      ],
+      "caseIds": [
+        "CS-0001",
+        "CS-0004",
+        "CS-0014"
+      ],
+      "testIds": [
+        "TC-0001",
+        "TC-0002"
+      ]
+    },
+    {
+      "requirementId": "REQ-002",
+      "promptIds": [
+        "PR-0004"
+      ],
+      "nodeIds": [
+        "ND-0009",
+        "ND-0013",
+        "ND-0012"
+      ],
+      "edgeIds": [
+        "ED-0009",
+        "ED-0010",
+        "ED-0017",
+        "ED-0012"
+      ],
+      "screenIds": [
+        "SC-0001",
+        "SC-0002"
+      ],
+      "portIds": [
+        "PT-0012",
+        "PT-0013",
+        "PT-0014",
+        "PT-0021",
+        "PT-0022",
+        "PT-0018",
+        "PT-0019",
+        "PT-0020"
+      ],
+      "diagramIds": [
+        "DG-0001",
+        "DG-0002",
+        "DG-0003",
+        "DG-0004",
+        "DG-0006",
+        "DG-0007",
+        "DG-0010",
+        "DG-0011",
+        "DG-0012",
+        "DG-0013",
+        "DG-0014"
+      ],
+      "apiIds": [
+        "API-0002"
+      ],
+      "dbTableIds": [],
+      "caseIds": [
+        "CS-0008",
+        "CS-0009"
+      ],
+      "testIds": [
+        "TC-0003",
+        "TC-0004"
+      ]
+    },
+    {
+      "requirementId": "REQ-003",
+      "promptIds": [
+        "PR-0002"
+      ],
+      "nodeIds": [
+        "ND-0009",
+        "ND-0010",
+        "ND-0012"
+      ],
+      "edgeIds": [
+        "ED-0009",
+        "ED-0018"
+      ],
+      "screenIds": [
+        "SC-0002"
+      ],
+      "portIds": [
+        "PT-0012",
+        "PT-0013",
+        "PT-0014",
+        "PT-0015",
+        "PT-0016",
+        "PT-0018",
+        "PT-0019",
+        "PT-0020"
+      ],
+      "diagramIds": [
+        "DG-0001",
+        "DG-0002",
+        "DG-0003",
+        "DG-0004",
+        "DG-0006",
+        "DG-0007",
+        "DG-0010",
+        "DG-0011",
+        "DG-0012",
+        "DG-0013",
+        "DG-0014"
+      ],
+      "apiIds": [
+        "API-0002"
+      ],
+      "dbTableIds": [],
+      "caseIds": [
+        "CS-0005",
+        "CS-0006",
+        "CS-0010",
+        "CS-0011",
+        "CS-0012",
+        "CS-0013",
+        "CS-0015"
+      ],
+      "testIds": [
+        "TC-0005",
+        "TC-0006"
+      ]
+    },
+    {
+      "requirementId": "REQ-004",
+      "promptIds": [
+        "PR-0001"
+      ],
+      "nodeIds": [
+        "ND-0004",
+        "ND-0006",
+        "ND-0007"
+      ],
+      "edgeIds": [
+        "ED-0004",
+        "ED-0005",
+        "ED-0006",
+        "ED-0011"
+      ],
+      "screenIds": [
+        "SC-0002"
+      ],
+      "portIds": [
+        "PT-0004",
+        "PT-0005",
+        "PT-0006",
+        "PT-0008",
+        "PT-0009",
+        "PT-0010"
+      ],
+      "diagramIds": [
+        "DG-0001",
+        "DG-0002",
+        "DG-0003",
+        "DG-0004",
+        "DG-0005",
+        "DG-0006",
+        "DG-0007",
+        "DG-0009",
+        "DG-0010",
+        "DG-0011",
+        "DG-0012",
+        "DG-0013",
+        "DG-0014"
+      ],
+      "apiIds": [
+        "API-0001"
+      ],
+      "dbTableIds": [
+        "TB-0002"
+      ],
+      "caseIds": [
+        "CS-0002",
+        "CS-0003"
+      ],
+      "testIds": [
+        "TC-0002"
+      ]
+    },
+    {
+      "requirementId": "REQ-005",
+      "promptIds": [
+        "PR-0003"
+      ],
+      "nodeIds": [
+        "ND-0017",
+        "ND-0012"
+      ],
+      "edgeIds": [
+        "ED-0014"
+      ],
+      "screenIds": [
+        "SC-0002"
+      ],
+      "portIds": [
+        "PT-0027",
+        "PT-0028",
+        "PT-0018",
+        "PT-0019",
+        "PT-0020"
+      ],
+      "diagramIds": [
+        "DG-0001",
+        "DG-0002",
+        "DG-0003",
+        "DG-0004",
+        "DG-0006",
+        "DG-0007",
+        "DG-0010",
+        "DG-0011",
+        "DG-0014"
+      ],
+      "apiIds": [],
+      "dbTableIds": [],
+      "caseIds": [
+        "CS-0007"
+      ],
+      "testIds": [
+        "TC-0007"
+      ]
+    },
+    {
+      "requirementId": "REQ-006",
+      "promptIds": [
+        "PR-0005"
+      ],
+      "nodeIds": [
+        "ND-0003",
+        "ND-0004",
+        "ND-0005"
+      ],
+      "edgeIds": [
+        "ED-0003",
+        "ED-0004"
+      ],
+      "screenIds": [
+        "SC-0003"
+      ],
+      "portIds": [
+        "PT-0003",
+        "PT-0004",
+        "PT-0005",
+        "PT-0006",
+        "PT-0007"
+      ],
+      "diagramIds": [
+        "DG-0001",
+        "DG-0002",
+        "DG-0003",
+        "DG-0004",
+        "DG-0005",
+        "DG-0006",
+        "DG-0007",
+        "DG-0008",
+        "DG-0009",
+        "DG-0010",
+        "DG-0011",
+        "DG-0012",
+        "DG-0013",
+        "DG-0014"
+      ],
+      "apiIds": [
+        "API-0001"
+      ],
+      "dbTableIds": [
+        "TB-0001"
+      ],
+      "caseIds": [
+        "CS-0001"
+      ],
+      "testIds": [
+        "TC-0008"
+      ]
+    }
+  ]
+}

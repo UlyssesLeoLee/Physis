@@ -1,0 +1,156 @@
+{
+  "version": "v10.0",
+  "deltas": [
+    {
+      "id": "SG-0001",
+      "caseId": "CS-0007",
+      "ops": [
+        {
+          "id": "IV-0001",
+          "op": "DisableNode",
+          "targetId": "ND-0017",
+          "note": "リスク評価を無効化し、劣化パスと正常パスの差を観測する。"
+        }
+      ],
+      "rewrites": []
+    },
+    {
+      "id": "SG-0002",
+      "caseId": "CS-0006",
+      "ops": [
+        {
+          "id": "IV-0002",
+          "op": "ChangeTimeout",
+          "targetId": "ND-0009",
+          "params": {
+            "timeoutMs": 1000
+          },
+          "note": "決済タイムアウトを 3000ms → 1000ms に短縮。"
+        }
+      ],
+      "rewrites": []
+    },
+    {
+      "id": "SG-0003",
+      "caseId": "CS-0010",
+      "ops": [
+        {
+          "id": "IV-0003",
+          "op": "InsertElement",
+          "targetId": "ED-0009",
+          "element": {
+            "elementId": "XE-0001",
+            "kind": "CircuitBreaker",
+            "typedInputPorts": [
+              {
+                "name": "in",
+                "type": "PaymentAuthorization"
+              }
+            ],
+            "typedOutputPorts": [
+              {
+                "name": "out",
+                "type": "PaymentResult"
+              },
+              {
+                "name": "trip",
+                "type": "CircuitOpen"
+              }
+            ],
+            "stateMachine": {
+              "initial": "Closed",
+              "states": [
+                "Closed",
+                "Open",
+                "HalfOpen"
+              ],
+              "transitions": [
+                {
+                  "from": "Closed",
+                  "to": "Open",
+                  "event": "FailureThresholdReached"
+                },
+                {
+                  "from": "Open",
+                  "to": "HalfOpen",
+                  "event": "CooldownElapsed"
+                },
+                {
+                  "from": "HalfOpen",
+                  "to": "Closed",
+                  "event": "SuccessProbe"
+                },
+                {
+                  "from": "HalfOpen",
+                  "to": "Open",
+                  "event": "FailureProbe"
+                }
+              ]
+            },
+            "guardAst": "failures >= threshold && cooldownElapsed(now)",
+            "eventHandlers": [
+              {
+                "event": "FailureThresholdReached",
+                "setState": "Open",
+                "emit": "CircuitOpen"
+              },
+              {
+                "event": "CooldownElapsed",
+                "setState": "HalfOpen"
+              },
+              {
+                "event": "SuccessProbe",
+                "setState": "Closed"
+              }
+            ],
+            "errorRules": [
+              {
+                "on": "FailureProbe",
+                "setState": "Open"
+              }
+            ],
+            "resourceLimits": {
+              "maxConcurrent": 1,
+              "timeoutMs": 3000
+            },
+            "terminationCondition": "Open 状態で無限に再試行しない（cooldown 後に 1 回だけ half-open 遷移）"
+          },
+          "note": "決済経路にサーキットブレーカを挿入し A→X→B に再配線する。"
+        }
+      ],
+      "rewrites": [
+        {
+          "removedEdgeIds": [
+            "ED-0009"
+          ],
+          "addedEdges": [
+            {
+              "id": "ED-9001",
+              "sourceId": "ND-0009",
+              "targetId": "XE-0001",
+              "type": "Synchronous",
+              "directed": true
+            }
+          ],
+          "reason": "InsertElement: 決済経路を ND-0009 → XE-0001 に差し替え。旧 Edge は delta 内では無効化される（FactGraph では不変）。"
+        }
+      ]
+    },
+    {
+      "id": "SG-0004",
+      "caseId": "CS-0005",
+      "ops": [
+        {
+          "id": "IV-0005",
+          "op": "ChangeDelay",
+          "targetId": "ND-0010",
+          "params": {
+            "delayMs": 2500
+          },
+          "note": "決済応答を 2500ms 遅延させタイムアウト境界を跨ぐ。"
+        }
+      ],
+      "rewrites": []
+    }
+  ]
+}

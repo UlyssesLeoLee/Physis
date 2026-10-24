@@ -54,6 +54,12 @@ sanitizer-output/
 critcmp_out/
 bencher-output/
 
+# Node / npm dependencies and transient test build output
+# (5D Atlas v10.0 は npm 依存を持つ。node_modules を追跡すると 2700 ファイルが混入する)
+node_modules/
+.build-tests/
+npm-debug.log*
+
 # Stray cargo build/check output (failed background runs)
 check*.out.txt
 check*.err.txt

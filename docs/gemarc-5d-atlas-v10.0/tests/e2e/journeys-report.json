@@ -1,0 +1,186 @@
+{
+  "generatedAt": "2026-10-24T11:15:14.222Z",
+  "target": "file:///D:/Physis/docs/gemarc-5d-atlas-v10.0/index.html",
+  "total": 25,
+  "pass": 25,
+  "fail": 0,
+  "results": [
+    {
+      "id": "J00",
+      "title": "index.html を file:// で開く",
+      "status": "PASS",
+      "detail": "load 127ms",
+      "evidence": "file:///D:/Physis/docs/gemarc-5d-atlas-v10.0/index.html"
+    },
+    {
+      "id": "J01",
+      "title": "1D Prompt ワークスペースが開き、要件から Prompt を生成できる",
+      "status": "PASS",
+      "detail": "status=\"dimension=1D selection=none:— webgl=?\" textLen=489",
+      "evidence": null
+    },
+    {
+      "id": "J01b",
+      "title": "1D: 検証ボタンが動作する",
+      "status": "PASS",
+      "detail": "検証結果に PASS/FAIL が出力",
+      "evidence": null
+    },
+    {
+      "id": "J02",
+      "title": "2D 無限キャンバスにノード/エッジが描画され個別選択できる",
+      "status": "PASS",
+      "detail": "nodes=17 edges=25 status=\"dimension=2D selection=none:— webgl=?\"",
+      "evidence": null
+    },
+    {
+      "id": "J02b",
+      "title": "2D: ノード選択がインスペクタと状態��に連動する",
+      "status": "PASS",
+      "detail": "selection=\"selection=node:ND-0001\" inspectorLen=388",
+      "evidence": null
+    },
+    {
+      "id": "J03",
+      "title": "2D: 独立工程図が浮窓で開き、図種に応じた記号で描画される",
+      "status": "PASS",
+      "detail": "windows=1 svg=1 stereotype=true",
+      "evidence": null
+    },
+    {
+      "id": "J04",
+      "title": "3D: シーンがmountされ、WebGL 不可時は明示的に DEGRADED へ降格する",
+      "status": "PASS",
+      "detail": "canvas=1 degraded=0 status=\"dimension=3D selection=diagram:DG-0001 webgl=?\"",
+      "evidence": null
+    },
+    {
+      "id": "J05",
+      "title": "3D/2D 共通: 選択ノードに ER/UML/Sequence/API/証拠/Case が実IDで連動する",
+      "status": "PASS",
+      "detail": "ノード/関連図/Ports/接続 セクションを実IDで表示",
+      "evidence": null
+    },
+    {
+      "id": "J06",
+      "title": "4D: Case 選択でイベントトレースが生成され、时间軸に表示される",
+      "status": "PASS",
+      "detail": "events=22 cases=15 tl=\"t=111ms  event 0/22  fingerprint=3d26a4ef  PASS\" global=\"dimension=4D selection=node:ND-0001 webgl=?\"",
+      "evidence": null
+    },
+    {
+      "id": "J06b",
+      "title": "4D: Play ではなくてもイベント列が更新される",
+      "status": "PASS",
+      "detail": "再生位置が進んだ",
+      "evidence": null
+    },
+    {
+      "id": "J07",
+      "title": "5D: 干渉で A/B が再計算され、判定と FactGraph 不変が明示される",
+      "status": "PASS",
+      "detail": "verdict=DIFFERENCE factInvariant=true status=\"nodes 17 · edges 25 · ports 28 · selfLoop 0 · multiEdge 0 · \"",
+      "evidence": null
+    },
+    {
+      "id": "J08",
+      "title": "5D: InsertElement が A→B を A→X→B に実際に再配線する",
+      "status": "PASS",
+      "detail": "Edge Rewrite に再配線後の辺が記録されている",
+      "evidence": null
+    },
+    {
+      "id": "J09",
+      "title": "Prototype: 多タブ原型_gt/可視編集の Konva キャンバスが mount される",
+      "status": "PASS",
+      "detail": "subTabs=6 canvas=4",
+      "evidence": null
+    },
+    {
+      "id": "J09b",
+      "title": "Prototype: プレビューが実 DOM の入力欄/ボタンを持つ",
+      "status": "PASS",
+      "detail": "textInputs=1 selects=0 buttons=4",
+      "evidence": null
+    },
+    {
+      "id": "J10",
+      "title": "Prototype: ボタン押下で遷移が発生し Action Trace が記録される",
+      "status": "PASS",
+      "detail": "クリックで遷移/Trace が発生",
+      "evidence": null
+    },
+    {
+      "id": "J11",
+      "title": "Prototype: 設計とテストが Action 契約を一覧表示する（Stage.toJSON のみではない）",
+      "status": "PASS",
+      "detail": "actionRows=true",
+      "evidence": null
+    },
+    {
+      "id": "J12",
+      "title": "狭幅(390px): 5D 因果チェーンが閲覧可能でインスペクタを呼べる",
+      "status": "PASS",
+      "detail": "causal=true drawer=true open=true left=0 right=390 (viewport 390)",
+      "evidence": null
+    },
+    {
+      "id": "J14",
+      "title": "1D で選んだ要件が 2D に引き継がれ（継承ハイライト表示）",
+      "status": "PASS",
+      "detail": "breadcrumb=\"継承: 1D Prompt REQ-001 › 2D キャンバス 未選択\" inheritedHighlights=6",
+      "evidence": null
+    },
+    {
+      "id": "J15",
+      "title": "2D の選択がパンくずに積まれ、1D›2D の継承鎖が可視化される",
+      "status": "PASS",
+      "detail": "chain=1D›2D›3D breadcrumb=\"継承: 1D Prompt REQ-001 › 2D キャンバス Customer › 3D 空間 未選択\"",
+      "evidence": null
+    },
+    {
+      "id": "J16",
+      "title": "4D は 3D シーンの上に構築され、同一シーンで Trace を再生する",
+      "status": "PASS",
+      "detail": "canvas=1 events=22 tlStatus=true overlay=true",
+      "evidence": null
+    },
+    {
+      "id": "J17",
+      "title": "5D は A/B 2 つの 3D シーンを并列表示する",
+      "status": "PASS",
+      "detail": "canvases=2 A=true B=true htmlLen=21661 stackWrap=2 head=\"干渉  干渉は ScenarioGraphDelta として扱われます。FactGraph は不変です。  DisableNode IV-0001 ChangeTimeout IV-0002 InsertElement IV-0003 Di\"",
+      "evidence": null
+    },
+    {
+      "id": "J18",
+      "title": "2D に業務フローの演示アニメーションがあり、経路が手順どおりに提示される",
+      "status": "PASS",
+      "detail": "flowLayerElements=2 stepText=true step -1→2 advanced=true",
+      "evidence": null
+    },
+    {
+      "id": "J19",
+      "title": "パンくずのクリックで上位次元へ戻り、選択も復元される",
+      "status": "PASS",
+      "detail": "before=1D›2D after=1D status=\"dimension=1D selection=requirement:REQ-001 webgl=?\"",
+      "evidence": null
+    },
+    {
+      "id": "J20",
+      "title": "3D: 選択周辺のみが残り、無関係な対象は退避する（focus retreat）",
+      "status": "PASS",
+      "detail": "dimmed=14 focused=3",
+      "evidence": null
+    },
+    {
+      "id": "J13",
+      "title": "実行中にコンソールエラー / 未捕捉例外が発生しない",
+      "status": "PASS",
+      "detail": "consoleErrors=0 pageErrors=0",
+      "evidence": "{\"consoleErrors\":[],\"pageErrors\":[]}"
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": []
+}

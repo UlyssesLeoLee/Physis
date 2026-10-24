@@ -1,0 +1,372 @@
+{
+  "version": "v10.0",
+  "prompts": [
+    {
+      "id": "PR-0001",
+      "version": "1.2.0",
+      "objective": "REQ-001 と REQ-004 を満たす注文受付フローを実装する。入力は OrderCommand、在庫判定は StockAvailabilityCheck で行い、充足時のみ Payment を呼び、注文確定後に OrderPlaced を発行する。出力は OrderAccepted と OrderRejected。",
+      "requirementIds": [
+        "REQ-001",
+        "REQ-004"
+      ],
+      "nodeEdgeIds": [
+        "ND-0004",
+        "ND-0006",
+        "ND-0007",
+        "ED-0004",
+        "ED-0005",
+        "ED-0006",
+        "ED-0011"
+      ],
+      "caseIds": [
+        "CS-0001",
+        "CS-0002"
+      ],
+      "inputs": "OrderCommand{orderId, customerId, items[], idempotencyKey}",
+      "constraints": [
+        "在庫引当は同一トランザクション内",
+        "OrderPlaced は在庫充足後のみ"
+      ],
+      "outputs": "OrderAccepted{orderId, status} | OrderRejected{orderId, reason}",
+      "acceptance": [
+        "在庫充足で 202",
+        "在庫不足で 409",
+        "OrderPlaced は 1 回だけ"
+      ],
+      "evidenceIds": [
+        "EV-0001",
+        "EV-0004"
+      ],
+      "revisions": [
+        {
+          "version": "1.0.0",
+          "at": "2026-10-22T00:00:00+09:00",
+          "objective": "初期版：注文受付の最低限の流れ。",
+          "note": "在庫判定と決済の境界が未定義。"
+        },
+        {
+          "version": "1.1.0",
+          "at": "2026-10-22T00:30:00+09:00",
+          "objective": "在庫判定を Payment より前に分離。",
+          "note": "REQ-004 を反映。"
+        },
+        {
+          "version": "1.2.0",
+          "at": "2026-10-22T01:00:00+09:00",
+          "objective": "現在版：冪等キーと発行条件を明記。",
+          "note": "REQ-002 を反映。"
+        }
+      ]
+    },
+    {
+      "id": "PR-0002",
+      "version": "1.1.0",
+      "objective": "REQ-003 を満たす決済タイムアウト処理。有界リトライ (max=2, backoff 500/1500ms) を行い、全滅時は FulfilmentService への cancel 補償を起動する。リトライは冪等キーで保護する。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "nodeEdgeIds": [
+        "ND-0009",
+        "ND-0010",
+        "ND-0012",
+        "ED-0009",
+        "ED-0018"
+      ],
+      "caseIds": [
+        "CS-0006",
+        "CS-0010",
+        "CS-0012"
+      ],
+      "inputs": "PaymentAuthorization{orderId, amount, idempotencyKey}",
+      "constraints": [
+        "リトライ上限 2",
+        "補償は元 Edge を残したまま別 Edge として発行"
+      ],
+      "outputs": "PaymentResult{status: Captured|Failed|Compensated}",
+      "acceptance": [
+        "タイムアウトで Failed",
+        "補償イベントが 1 件"
+      ],
+      "evidenceIds": [
+        "EV-0003"
+      ],
+      "revisions": [
+        {
+          "version": "1.0.0",
+          "at": "2026-10-22T00:00:00+09:00",
+          "objective": "単発タイムアウト処理。",
+          "note": "補償なし。"
+        },
+        {
+          "version": "1.1.0",
+          "at": "2026-10-22T01:10:00+09:00",
+          "objective": "有界リトライと補償を追加。",
+          "note": "REQ-003 を反映。"
+        }
+      ]
+    },
+    {
+      "id": "PR-0003",
+      "version": "1.0.0",
+      "objective": "REQ-005 に従い、FraudScorer の timeout を Degraded として扱い、注文処理を停止せず FraudDegraded イベントのみを発行する。",
+      "requirementIds": [
+        "REQ-005"
+      ],
+      "nodeEdgeIds": [
+        "ND-0017",
+        "ND-0012",
+        "ED-0014"
+      ],
+      "caseIds": [
+        "CS-0007"
+      ],
+      "inputs": "ScoringInput{orderId, amount}",
+      "constraints": [
+        "Fail-Open（劣化許容）"
+      ],
+      "outputs": "RiskScore{score, degraded}",
+      "acceptance": [
+        "timeout でも注文は Failed にならない"
+      ],
+      "evidenceIds": [
+        "EV-0003"
+      ],
+      "revisions": [
+        {
+          "version": "1.0.0",
+          "at": "2026-10-22T01:20:00+09:00",
+          "objective": "初版。",
+          "note": "DEC-0003 を反映。"
+        }
+      ]
+    },
+    {
+      "id": "PR-0004",
+      "version": "1.0.0",
+      "objective": "REQ-002 を満たす冪等な決済処理。同一 Idempotency-Key の再送は 1 度だけ課金し、2 回目の応答は PaymentResult(duplicate=true) とする。重複 Delivery と順序不同は受信側で保留し、正しい順序で状態遷移を 1 回だけ適用する。",
+      "requirementIds": [
+        "REQ-002"
+      ],
+      "nodeEdgeIds": [
+        "ND-0009",
+        "ND-0013",
+        "ND-0012",
+        "ED-0009",
+        "ED-0010",
+        "ED-0017",
+        "ED-0012"
+      ],
+      "caseIds": [
+        "CS-0008",
+        "CS-0009"
+      ],
+      "inputs": "PaymentAuthorization{orderId, amount, idempotencyKey}",
+      "constraints": [
+        "冪等キーは必須",
+        "バスは At-Least-Once、受信側で状態転移を冪等化"
+      ],
+      "outputs": "PaymentResult{status: Captured|Failed, duplicate: boolean}",
+      "acceptance": [
+        "同一キーの再送で課金は 1 回",
+        "重複 Delivery は 1 回だけ適用",
+        "順序不同は保留後に順序適用"
+      ],
+      "evidenceIds": [
+        "EV-0001",
+        "EV-0003"
+      ],
+      "revisions": [
+        {
+          "version": "1.0.0",
+          "at": "2026-10-22T07:00:00+09:00",
+          "objective": "初版。",
+          "note": "REQ-002 を反映。"
+        }
+      ]
+    },
+    {
+      "id": "PR-0005",
+      "version": "1.0.0",
+      "objective": "REQ-006 を満たす注文履歴照会。GET /v1/orders/{orderId} が ScreenState を返し、利用者は自分の注文状態と履歴を時刻付きで参照できる。",
+      "requirementIds": [
+        "REQ-006"
+      ],
+      "nodeEdgeIds": [
+        "ND-0003",
+        "ND-0004",
+        "ND-0005",
+        "ED-0003",
+        "ED-0004"
+      ],
+      "caseIds": [
+        "CS-0001"
+      ],
+      "inputs": "OrderId{orderId}",
+      "constraints": [
+        "他利用者の注文は参照不可（authZ: customer:order:read）"
+      ],
+      "outputs": "OrderStatus{orderId, status, history[]}",
+      "acceptance": [
+        "注文状態と履歴が取得できる",
+        "状態は設計上の ScreenState と一致"
+      ],
+      "evidenceIds": [
+        "EV-0001",
+        "EV-0004"
+      ],
+      "revisions": [
+        {
+          "version": "1.0.0",
+          "at": "2026-10-22T07:10:00+09:00",
+          "objective": "初版。",
+          "note": "REQ-006 を反映。"
+        }
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "intent": "利用者は商品を選んで注文を確定できる。",
+      "measurableAcceptance": [
+        "POST /orders が 202 を返し OrderPlaced イベントが 1 件記録される",
+        "在庫不足時は 409 が返る"
+      ],
+      "nonGoals": [
+        "予約販売の在庫引当は対象外"
+      ],
+      "provenance": "atlas-authored (no upstream requirement doc)",
+      "evidenceIds": [
+        "EV-0001"
+      ],
+      "affectedDimensions": [
+        "1D",
+        "2D",
+        "3D",
+        "4D",
+        "5D",
+        "Prototype"
+      ],
+      "linkedTestIds": [
+        "TC-0001",
+        "TC-0002"
+      ]
+    },
+    {
+      "id": "REQ-002",
+      "intent": "決済は冪等に処理され、重複請求が発生しない。",
+      "measurableAcceptance": [
+        "同一 idempotency key の再送は 1 回のみ課金される",
+        "2 回目の応答は PaymentResult(duplicate=true)"
+      ],
+      "nonGoals": [
+        "部分.capture の分割請求は対象外"
+      ],
+      "provenance": "atlas-authored (no upstream requirement doc)",
+      "evidenceIds": [
+        "EV-0001"
+      ],
+      "affectedDimensions": [
+        "2D",
+        "3D",
+        "4D",
+        "5D"
+      ],
+      "linkedTestIds": [
+        "TC-0003",
+        "TC-0004"
+      ]
+    },
+    {
+      "id": "REQ-003",
+      "intent": "決済ゲートウェイがタイムアウトした場合、有界のリトライで回復する。",
+      "measurableAcceptance": [
+        "タイムアウト後 max=2 回リトライする",
+        "全滅時は補償イベントが 1 件発生する"
+      ],
+      "nonGoals": [
+        "手動再実行 UI は対象外"
+      ],
+      "provenance": "atlas-authored (no upstream requirement doc)",
+      "evidenceIds": [
+        "EV-0003"
+      ],
+      "affectedDimensions": [
+        "4D",
+        "5D"
+      ],
+      "linkedTestIds": [
+        "TC-0005",
+        "TC-0006"
+      ]
+    },
+    {
+      "id": "REQ-004",
+      "intent": "在庫不足時は在庫を引当せず、注文を明示的に拒否する。",
+      "measurableAcceptance": [
+        "stockSufficient=false で 409 が返る",
+        "OrderPlaced は発行されない"
+      ],
+      "nonGoals": [
+        "欠品時の代替提案は対象外"
+      ],
+      "provenance": "atlas-authored (no upstream requirement doc)",
+      "evidenceIds": [
+        "EV-0001"
+      ],
+      "affectedDimensions": [
+        "2D",
+        "4D",
+        "Prototype"
+      ],
+      "linkedTestIds": [
+        "TC-0002"
+      ]
+    },
+    {
+      "id": "REQ-005",
+      "intent": "リスク評価が利用できない場合も注文処理は継続する（劣化）。",
+      "measurableAcceptance": [
+        "Fraud Scorer timeout で注文は Failed にならない",
+        "FraudDegraded イベントが記録される"
+      ],
+      "nonGoals": [
+        "リスクスコアによる自動拒否は対象外"
+      ],
+      "provenance": "atlas-authored (no upstream requirement doc)",
+      "evidenceIds": [
+        "EV-0003"
+      ],
+      "affectedDimensions": [
+        "4D",
+        "5D"
+      ],
+      "linkedTestIds": [
+        "TC-0007"
+      ]
+    },
+    {
+      "id": "REQ-006",
+      "intent": "利用者は自分の注文履歴を参照できる。",
+      "measurableAcceptance": [
+        "GET /orders/{id} が ScreenState を返す",
+        "注文状態遷移が画面に反映される"
+      ],
+      "nonGoals": [
+        "PDF 発行は対象外"
+      ],
+      "provenance": "atlas-authored (no upstream requirement doc)",
+      "evidenceIds": [
+        "EV-0007"
+      ],
+      "affectedDimensions": [
+        "1D",
+        "3D",
+        "Prototype"
+      ],
+      "linkedTestIds": [
+        "TC-0008"
+      ]
+    }
+  ]
+}

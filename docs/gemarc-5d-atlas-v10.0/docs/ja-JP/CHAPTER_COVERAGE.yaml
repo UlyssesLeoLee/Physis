@@ -1,0 +1,43 @@
+# 日本 IPA 共通フレーム / 非機能要求グレード 等の参照適用範囲
+# 公式の固定テンプレートまたは公式認証を主張するものではない。
+reference:
+  name: "IPA 共通フレーム（参照）"
+  stance: "審査の観点として参照する。公式の固定テンプレートではない。"
+  nonfunctional_grade:
+    source: "非機能要求グレード（参照）"
+    applied_to: ["12_operations.md", "14_test_design.md"]
+    note: "数値目標が未確定のものは TBD とし、確定手順を記録する。"
+chapters:
+  - file: "00_requirements.md"
+  - file: "01_glossary.md"
+  - file: "02_architecture.md"
+  - file: "03_detailed_design.md"
+  - file: "04_screen_design.md"
+  - file: "05_screen_transition.md"
+  - file: "06_data_model.md"
+  - file: "07_api.md"
+  - file: "08_sequence.md"
+  - file: "09_er.md"
+  - file: "10_state.md"
+  - file: "11_security.md"
+  - file: "12_operations.md"
+  - file: "13_deployment.md"
+  - file: "14_test_design.md"
+  - file: "15_case_list.md"
+  - file: "16_traceability.md"
+  - file: "17_decisions.md"
+tbd_conditions:
+  - id: "TBD-001"
+    topic: "NFR の数値目標"
+    reason: "入力要件と実測環境が無いため"
+    owner: "Tech Lead"
+    acceptance_plan: "stage 環境で計測し p95/p99 を記録して確定"
+  - id: "TBD-002"
+    topic: "観測バックエンドの選定"
+    reason: "product_to_design.integrations が空"
+    owner: "SRE Lead"
+    acceptance_plan: "3 本柱の実装時に確定"
+evidence:
+  source: "本図集内のモデル（models/*.json）と E2E 実測結果（tests/e2e/journeys-report.json）"
+  authored_by_atlas: true
+  external_facts: 0

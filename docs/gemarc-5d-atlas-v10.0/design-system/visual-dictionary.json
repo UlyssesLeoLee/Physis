@@ -1,0 +1,45 @@
+{
+  "gemstoneRoles": {
+    "Actor": "放射圆形",
+    "Input": "水滴切割",
+    "Processor": "六棱柱",
+    "Decision": "双锥八面体",
+    "Storage": "阶梯矩形",
+    "Message": "橄榄梭形",
+    "Interface": "三角晶体",
+    "Security": "盾形",
+    "Agent": "五角晶体",
+    "Composition": "皇冠晶体",
+    "Output": "梯形切割"
+  },
+  "exclusiveSemantics": {
+    "shape": "功能角色",
+    "color": "业务领域",
+    "facet": "角色子类",
+    "ring": "运行状态",
+    "size": "有证据的数量指标",
+    "edge_style": "工程关系",
+    "animation": "事件/时间",
+    "causal_overlay": "A/B 分歧或合流"
+  },
+  "ringStates": [
+    "Idle",
+    "Running",
+    "Waiting",
+    "Completed",
+    "Failed",
+    "Recovered",
+    "Unknown"
+  ],
+  "labelModes": [
+    "Smart",
+    "All",
+    "RelatedOnly"
+  ],
+  "labelPriority": [
+    "Selected",
+    "DirectlyRelated",
+    "Context",
+    "Unrelated"
+  ]
+}

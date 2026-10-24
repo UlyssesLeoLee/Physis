@@ -1,0 +1,48 @@
+{
+  "version": "v10.0",
+  "note": "canonical_engineering_model のレコード型。実装状態は Implemented/Designed/Inferred/Absent。",
+  "records": [
+    "SourceRevision",
+    "Evidence",
+    "Requirement",
+    "Prompt",
+    "Decision",
+    "Node",
+    "Edge",
+    "Port",
+    "Container",
+    "Diagram",
+    "Screen",
+    "Component",
+    "Workflow",
+    "StateMachine",
+    "EventRule",
+    "EventTrace",
+    "Case",
+    "Intervention",
+    "ScenarioGraphDelta",
+    "CausalExplanation",
+    "Test"
+  ],
+  "graphRequirements": [
+    "MultiEdge",
+    "SelfLoop",
+    "Directed",
+    "Undirected",
+    "TypedPorts",
+    "StableIDs",
+    "SubgraphProjection",
+    "Cycles",
+    "DependencyPaths",
+    "ImpactTraversal"
+  ],
+  "splitModels": [
+    "FactGraph",
+    "DiagramModel",
+    "SpatialProjection",
+    "RuntimeSnapshot",
+    "EventQueue",
+    "ScenarioGraphDelta",
+    "VisualState"
+  ]
+}
