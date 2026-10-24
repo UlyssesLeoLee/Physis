@@ -1,0 +1,21 @@
+[package]
+name = "gvpe-trace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "Physis 5D 追踪闭环工具：设计文档 ↔ 代码 ↔ 测试 的可机检连通性门禁（per GVPE-DOC-60）"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "gvpe-trace"
+path = "src/main.rs"
+
+[dependencies]

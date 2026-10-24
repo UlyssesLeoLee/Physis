@@ -132,9 +132,9 @@ gvpe-vector extracts PhysicsSignature from a SimulationState snapshot
 
 ## 11. 关联文档
 
-- `docs/02_physics_ontology.md`（GVPE-DOC-02）§20：物理签名的本体定义
-- `docs/13_3dgs_future_design.md`（GVPE-DOC-13）：3DGS 物理反演闭环、Comparison/Optimization 仲裁
-- `docs/04_architecture.md`（GVPE-DOC-04）§4.3/§4.4：Compiler 介导的 Graph/Vector 边界
+- `docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02）§20：物理签名的本体定义
+- `docs/05_future/13_3dgs_future_design.md`（GVPE-DOC-13）：3DGS 物理反演闭环、Comparison/Optimization 仲裁
+- `docs/01_architecture/04_architecture.md`（GVPE-DOC-04）§4.3/§4.4：Compiler 介导的 Graph/Vector 边界
 
 ## 12. 明确不决策项
 

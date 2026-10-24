@@ -415,9 +415,10 @@ fn sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box() {
 
     let shape_a = Shape::ConvexHull { points: cloud };
     let shape_b = shape_of(&obb);
+    let gjk_result = gjk(&shape_a, &shape_b);
     assert!(
-        matches!(gjk(&shape_a, &shape_b), GjkResult::Intersect),
-        "兜底路径的 GJK 必须判相交"
+        matches!(gjk_result, GjkResult::Intersect),
+        "兜底路径的 GJK 必须判相交，实测 {gjk_result:?}"
     );
     let epa_info = epa(&shape_a, &shape_b).expect("重叠的凸包 × 盒必须产出穿透信息");
     assert_close(
@@ -535,9 +536,11 @@ fn convex_hull_is_a_closed_surface_with_euler_characteristic_two() {
     assert_eq!(v, 8, "立方体凸包应有 8 个顶点");
     assert_eq!(f, 12, "立方体凸包应有 12 个三角面（6 面 × 2 三角）");
     assert_eq!(e, 18, "立方体凸包应有 18 条唯一边（12 棱 + 6 对角）");
+    // Euler 特征数：`V - E + F = 2`（闭合凸曲面）。
+    // （实测 V=8 / E=18 / F=12 ⇒ 8 - 18 + 12 = 2 ✓）
     assert_eq!(
-        v + 2,
-        e + f,
+        v as i64 - e as i64 + f as i64,
+        2,
         "凸包表面不是闭合曲面：V = {v}，E = {e}，F = {f}"
     );
 }

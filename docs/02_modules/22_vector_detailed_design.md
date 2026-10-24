@@ -172,9 +172,9 @@ fn fused_similarity(a: &PhysicsSignature, b: &PhysicsSignature, w: &SignatureWei
 
 ## 12. 关联文档
 
-- 上游：`docs/00_vision.md` §0.5、`docs/02_modules/11_vector_design.md`、`docs/02_modules/17_detailed_design.md` §12。
+- 上游：`docs/00_foundation/00_vision.md` §0.5、`docs/02_modules/11_vector_design.md`、`docs/04_detailed_design/17_detailed_design.md` §12。
 - 平级：`docs/02_modules/23_energy_wave_field_process_algorithms.md`（能量/波/场/工艺运行期算法，签名提取的子签名消费者）。
-- 下游：`docs/02_modules/13_3dgs_future_design.md` §13.3（Hypothesis→Simulation→Comparison 回路消费 `RetrievalCandidate`）。
+- 下游：`docs/05_future/13_3dgs_future_design.md` §13.3（Hypothesis→Simulation→Comparison 回路消费 `RetrievalCandidate`）。
 
 ## 13. 审批签字
 

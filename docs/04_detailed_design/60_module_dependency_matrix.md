@@ -3,6 +3,14 @@
 > **用途**：17 个 crate 的完整依赖图、各 crate 职责、允许/禁止的依赖关系、编译期不变式。
 > **对应工作流步骤**：42 プログラム構造設計、43 モジュール設計 → `28_workflow.md` §10.4 步 42/43。
 > **关联**：`GVPE-DOC-04` §4.1-§4.3（crate map + 依赖方向）；`GVPE-DOC-26` §18.6（crate 拓扑）；`28_workflow.md` §10.4 步 42/43。
+>
+> **crate 数量口径（2026-10-24 澄清）**：本文件描述的是**目标拓扑**（17 个 crate），
+> 其中 `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` 四个
+> **尚未落地**（见 `Cargo.toml` 里被注释掉的 workspace 成员）。
+> **当前实际落地 15 个 crate**（`crates/` 下）+ 1 个工具层 crate（`tools/gvpe-trace`，
+> 不参与仿真空间，见 `docs/07_traceability/TRACEABILITY.md`）。
+> 「17」与「15」不是矛盾，是**目标 vs 现状**两个口径；引用本文件谈现状时以
+> `Cargo.toml` 为准。
 
 ## 0. 元数据
 
@@ -22,9 +30,10 @@
 
 | 空间 | crates | 数据面 |
 |---|---|---|
-| **仿真空间**（Data Plane） | `gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe-collision`, `gvpe-dynamics`, `gvpe-constraint`, `gvpe-solver`, `gvpe-island`, `gvpe-scheduler`, `gvpe-runtime`, `gvpe-ffi` | 实时热路径 |
+| **仿真空间**（Data Plane） | `gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe-collision`, `gvpe-dynamics`, `gvpe-constraint`, `gvpe-solver`, `gvpe-island`, `gvpe-scheduler`, `gvpe-runtime`, `gvpe-ffi`, `gvpe-mock`, `gvpe-it` | 实时热路径 |
 | **向量空间** | `gvpe-vector` | 1-30Hz / 事件触发 |
 | **图谱空间** | `gvpe-graph`, `gvpe-compiler`, `gvpe-inference`, `gvpe-3dgs` | 离线 / 低频 |
+| **工具层**（不进仿真空间） | `gvpe-trace` | 离线：设计文档 ↔ 代码 ↔ 测试 的追踪闭环门禁 |
 
 ### 1.2 依赖方向（机械可验证，`AC-02`）
 
@@ -69,6 +78,21 @@
 - (opt) = 可选依赖（feature-gated）；
 - 空 = 无直接依赖（可能间接依赖，须 `cargo tree` 验证）。
 
+> **表外补充（2026-10-24）**：上表按「目标拓扑」的 17 crate 建模，未列
+> `gvpe-mock` / `gvpe-it`（集成测试工具链）与 `gvpe-trace`（工具层门禁）。
+> 它们的实际依赖边：
+>
+> - `gvpe-mock` → `gvpe-ffi`（`mock` feature）、`gvpe-core`、`gvpe-math`
+> - `gvpe-it` → `gvpe-core`、`gvpe-math`、`gvpe-ffi`（`mock` feature）、
+>   `gvpe-solver`、`gvpe-dynamics`、`gvpe-collision`、**`gvpe-runtime`**
+>   （2026-10-24 为 5D 因果实验台 `causal.rs` 引入：需要帧循环入口
+>   `World::step` 与 `WorldConfig` 旋钮）
+> - `gvpe-trace` → **无 workspace 内依赖**（零外部依赖，仅 `std`）——
+>   工具层，不参与仿真空间，故不受 AC-02 约束
+>
+> 这三条边同样受 AC-02 约束（`gvpe-mock` / `gvpe-it` 均在 §8.1 的自动派生
+> 清单内）。
+
 ## 3. 各 crate 职责
 
 | Crate | 职责 | 关键类型 | 不允许 |
@@ -85,6 +109,8 @@
 | `gvpe-scheduler` | work-stealing 任务调度 | `Scheduler`, `JobDag`, `JobNode` | ... |
 | `gvpe-runtime` | 帧循环 / 生命周期 | `World::step` / `BodyDesc` / `ShapeSpec` / `StepStats` | ... |
 | `gvpe-ffi` | C ABI 表面 | `extern "C"` 函数 / `#[repr(C)]` 类型 | ... |
+| `gvpe-mock` | C ABI 契约 mock 钩子 | mock feature 下的 4 个钩子 | ... |
+| `gvpe-it` | 跨 crate 集成测试 + 5D 因果实验台 | `InvariantChecker` / `causal::compare` | ... |
 | `gvpe-vector` | Physics Signature 多向量空间 | `VectorIndex`, `PhysicsSignature` | gvpe-solver 等实时 crate（`VEC-001`） |
 | `gvpe-graph` | 物理知识图谱存储 | `GraphStore`, `NodeKind` (closed enum) | 实时 crate（`GPH-003`） |
 | `gvpe-compiler` | Graph/Vector → `PhysicsProfile` 编译 | `PhysicsCompiler` trait, `compile()` | （唯一可跨空间依赖的 crate） |
@@ -208,13 +234,23 @@ pub struct Runtime {
 
 ### 8.1 `cargo tree` 阻断（`AC-02`）
 
+crate 清单**从 `Cargo.toml` 的 workspace 成员自动派生**，不再手维护 ——
+手维护清单已经漂移过三次（本文件、PR job、full job 各一份且互不相同），
+漏掉的 crate 违反 AC-02 时 CI 不会报。
+
 ```bash
-cargo tree -p gvpe-core -p gvpe-collision -p gvpe-dynamics \
-  -p gvpe-constraint -p gvpe-solver -p gvpe-island \
-  -p gvpe-scheduler -p gvpe-runtime \
+SIM_CRATES=$(sed -n '/^\[workspace\]/,/^]/p' Cargo.toml \
+  | grep -oE '"crates/[a-z0-9_-]+"' | tr -d '"' | sed 's|^crates/||' \
+  | grep -Ev '^gvpe-(graph|vector|compiler|inference|3dgs)$' \
+  | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && printf -- '-p %s ' "$c"; done)
+cargo tree --all-features $SIM_CRATES \
   | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)' \
   && { echo "AC-02 violation"; exit 1; } || echo "AC-02 OK"
 ```
+
+- 派生规则：workspace 成员里位于 `crates/` 下的、且不属于图谱空间的 crate
+  （`gvpe-graph` 自身是被禁依赖方；`tools/` 下的是工具层，不参与仿真空间）；
+- `--all-features` 比默认 feature 集**更严**：能抓出被可选 feature 藏起来的依赖。
 
 CI 必跑（依 `28_workflow.md` §11.2 + `39_release_checklist.md` §1.5）。
 

@@ -1,6 +1,6 @@
 //! `gvpe-ffi`: Physis C ABI surface。
 //!
-//! 依据 `ROADMAP.md` §5.3（v0.9 FFI 最小集 + v0.10 增量）+ `GVPE-DOC-10`
+//! 依据仓库根 `README.md` §Roadmap（v0.9 FFI 最小集 + v0.10 增量）+ `GVPE-DOC-10`
 //! （跨引擎集成规范）+ `docs/v0.10_development_plan.md` §5.3 T10 / T11 / T14。
 //!
 //! ## 设计原则（per `GVPE-DOC-10`）
@@ -75,7 +75,7 @@
 //! **solver / 接触约束接入留 v0.11** —— 本轮 body 之间不互相碰撞,
 //! [`gvpe_ffi_collision_query`] 是只读查询入口,不参与 [`gvpe_ffi_step`] 的推进。
 //!
-//! ## 不做（per `ROADMAP.md` §2.3 + `GVPE-DOC-10`）
+//! ## 不做（per 仓库根 `README.md` §Roadmap + `GVPE-DOC-10`）
 //!
 //! - 不写引擎 wrapper（binding 留给各引擎侧仓库
 //!   `gvpe-unity` / `gvpe-unreal` / `gvpe-godot`,post-MVP 规划）。
@@ -83,7 +83,7 @@
 //!   + [`GvpeQuery`] / [`GvpeCollisionResult`] / [`GvpeStepParams`]
 //!   + 本轮新增的 [`GvpeBodyDesc`] / [`GvpeVelocity`]）。
 //! - **不做逐体批量交换接口**（`GVPE-DOC-10` §10.3 要求批量数据交换走批量入口）。
-//!   本 crate 现有 13 个入口全是**逐体**形态:场景构建 / 稀疏访问用得上,
+//!   本 crate 现有 18 个入口全是**逐体**形态:场景构建 / 稀疏访问用得上,
 //!   但每帧全量状态搬运需要后续补批量入口（本轮不实现）。
 //!
 //! ## C 头文件
@@ -115,6 +115,16 @@
 //!   - 输出指针指向至少 1 个目标结构体大小的有效内存。
 //!   - 调用方负责线程安全（本 crate 不内置锁; 调用方需保证单个 runtime
 //!     不跨线程并发调用）。
+//!
+//! ## 已知缺口（`KNOWN_GAPS`）— DDD Review 必查
+//!
+//! | # | 缺口 | 状态 | 现状 / 证据 | 计划 |
+//! |---|---|---|---|---|
+//! | 1 | **`BodyState` 与 `World` 的 body 是两份存储** | **开放** | 本 crate 维护自己的 `BodyState` 表，每步对 `World` 做一次 `O(n)` 位置 / 速度镜像（见 `GvpeRuntime` 的 `world` 字段注释）。`gvpe_ffi_body_get_*` 读的是 `BodyState` | 长期方案是让 `World` 成为唯一真值存储（`gvpe_ffi_body_get_*` 直读它）。当前镜像保证 C 端读到的值与内部一致，代价是每帧一次 `O(n)` 拷贝 |
+//! | 2 | **无逐体批量交换接口** | **开放** | `GVPE-DOC-10` §10.3 要求批量数据交换走批量入口；本 crate 现有 18 个入口全是**逐体**形态（场景构建 / 稀疏访问用得上，但每帧全量状态搬运需要后续补批量入口） | 补 `gvpe_ffi_body_get_transforms_bulk` 一类的批量入口 |
+//! | 3 | **release 未启用 `panic = "abort"`** | **开放** | Cargo stable 不支持 per-package panic override（需 nightly `-Z profile-rustflags`），本 crate 沿用 workspace 根 `[profile.release]` 的 `panic = "unwind"`；`catch_unwind` 包裹所有 `extern "C"` 入口作为主屏障 | 切到 nightly / 引入 build script 设置 RUSTFLAGS 时再启用 abort 模式 |
+//! | 4 | **关节的 C ABI 覆盖不完整** | **部分关闭** | 关节入口已存在且可用：`gvpe_ffi_add_joint` / `gvpe_ffi_remove_joint` / `gvpe_ffi_joint_count`（`GvpeJointDesc` 覆盖球窝 / 距离 / 固定三种）。**未覆盖**：关节规格的批量读写、关节预热冲量的导入 | 视集成方实际需求补齐 |
+//! | 5 | **引擎 wrapper 不在本 crate** | **明确不做** | binding 留给各引擎侧仓库（`gvpe-unity` / `gvpe-unreal` / `gvpe-godot`，post-MVP 规划） | 不在本 crate 范围内 |
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]

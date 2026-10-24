@@ -127,7 +127,7 @@ fn broad_phase(bodies: &[Aabb]) -> Vec<(BodyIndex, BodyIndex)>
 
 ## 11. 关联文档
 
-- 上游：`docs/00_vision/00_vision.md`（GVPE-DOC-00），`docs/01_architecture/04_architecture.md`（GVPE-DOC-04），`docs/01_architecture/02_physics_ontology.md`（GVPE-DOC-02）
+- 上游：`docs/00_foundation/00_vision.md`（GVPE-DOC-00），`docs/01_architecture/04_architecture.md`（GVPE-DOC-04），`docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02）
 - 下游：`docs/02_modules/07_solver_design.md`（GVPE-DOC-07），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09）
 - 平行引用：`docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05），`docs/01_architecture/08_memory_design.md`（GVPE-DOC-08）
 

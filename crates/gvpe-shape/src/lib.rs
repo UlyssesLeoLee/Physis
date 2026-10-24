@@ -1,8 +1,8 @@
 //! `gvpe-shape`：基础 + 凸形状描述、AABB 计算、Shape 抽象、ShapeHandle 共享。
 //!
-//! 依据 `GVPE-DOC-21` §1（基础 shape 详细设计）与 `GVPE-DOC-20`（高级 shape 详细设计）的分工：
+//! 依据 `GVPE-DOC-64` §1（基础 shape 详细设计）与 `GVPE-DOC-20`（高级 shape 详细设计）的分工：
 //!
-//! - 本 crate（`GVPE-DOC-21`）覆盖 **基础形状** `Sphere` / `Box3` / `Capsule` / `Plane` / `ConvexHull` 5 种，
+//! - 本 crate（`GVPE-DOC-64`）覆盖 **基础形状** `Sphere` / `Box3` / `Capsule` / `Plane` / `ConvexHull` 5 种，
 //!   提供 `Shape` trait + `ShapeHandle`（`Arc<dyn Shape>` 共享）+ 局部坐标 `Aabb` 计算。
 //! - 高级形状 `TriangleMesh` / `Heightfield` / `Compound` 及其 BVH 在 `GVPE-DOC-20` 详细设计。
 //!
@@ -28,7 +28,7 @@
 //! ## 与 gvpe-core 的关系
 //!
 //! `gvpe-core::ShapeDesc` 是**占位 enum**（仅 MVP 三种，见 `crates/gvpe-core/src/descriptor.rs:15` 注释），
-//! 待本 crate 稳定后由 gvpe-core 反向依赖并 re-export 完整版（详见 `GVPE-DOC-21` §6 关联需求）。
+//! 待本 crate 稳定后由 gvpe-core 反向依赖并 re-export 完整版（详见 `GVPE-DOC-64` §6 关联需求）。
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]

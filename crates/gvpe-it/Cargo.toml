@@ -29,6 +29,8 @@ gvpe-ffi  = { workspace = true, features = ["mock"] }
 gvpe-solver    = { workspace = true }
 gvpe-dynamics  = { path = "../gvpe-dynamics", version = "0.1.0" }
 gvpe-collision = { path = "../gvpe-collision", version = "0.1.0" }
+# 5D 因果实验台（causal.rs）需要帧循环入口与 `WorldConfig` 旋钮。
+gvpe-runtime   = { path = "../gvpe-runtime", version = "0.1.0" }
 bytemuck = { workspace = true }
 thiserror = { workspace = true }
 

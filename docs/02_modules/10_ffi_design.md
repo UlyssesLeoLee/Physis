@@ -126,9 +126,9 @@ void gvpe_get_body_states(GvpeContext* ctx, const uint32_t* handles, size_t coun
 
 ## 11. 关联文档
 
-- `docs/05_runtime_design.md`（GVPE-DOC-05）§5.4：运行时描述符的形状定义
-- `docs/01_requirements.md`（GVPE-DOC-01）FR-005：唯一 ABI 表面约束
-- `docs/15_testing_strategy.md`（GVPE-DOC-15）：绑定层端到端验证策略
+- `docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05）§5.4：运行时描述符的形状定义
+- `docs/00_foundation/01_requirements.md`（GVPE-DOC-01）FR-005：唯一 ABI 表面约束
+- `docs/03_cross_cutting/15_testing_strategy.md`（GVPE-DOC-15）：绑定层端到端验证策略
 
 ## 12. 审批签字
 

@@ -11,7 +11,7 @@
 //!
 //! [`ConvexHull::new`] 调用 `validate_convex` 校验输入点集是否真的"凸"——MVP 实现：
 //! 点数 < 4（3 = 三角形，2 = 线段，1 = 点，0 = 退化）一律拒收，返回 [`ConvexError::TooFewPoints`]。
-//! **真正的凸性校验**（半空间交集、QHull 算法等）超出 MVP 范围——见 `GVPE-DOC-21` §已知缺口。
+//! **真正的凸性校验**（半空间交集、QHull 算法等）超出 MVP 范围——见 `GVPE-DOC-64` §已知缺口。
 //!
 //! ## 与 GJK 关系
 //!

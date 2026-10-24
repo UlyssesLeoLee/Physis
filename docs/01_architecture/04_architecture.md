@@ -191,9 +191,9 @@ graph TB
 
 ## 11. 关联文档
 
-- 上游：`docs/00_vision.md`（GVPE-DOC-01），`docs/01_architecture/02_physics_ontology.md`（GVPE-DOC-02），`docs/01_architecture/03_graph_schema.md`（GVPE-DOC-03）
-- 下游：`docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05），`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/02_modules/07_solver_design.md`（GVPE-DOC-07），`docs/01_architecture/08_memory_design.md`（GVPE-DOC-08），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/01_architecture/10_ffi_design.md`（GVPE-DOC-10），`docs/01_architecture/11_vector_design.md`（GVPE-DOC-11），`docs/00_vision/12_energy_wave_field_design.md`（GVPE-DOC-12），`docs/00_vision/13_3dgs_future_design.md`（GVPE-DOC-13），`docs/00_vision/16_dependency_license.md`（GVPE-DOC-16）
-- 平行引用：`docs/01_requirements.md`（GVPE-DOC-01 中需求章节）
+- 上游：`docs/00_foundation/00_vision.md`（GVPE-DOC-01），`docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02），`docs/01_architecture/03_graph_schema.md`（GVPE-DOC-03）
+- 下游：`docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05），`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/02_modules/07_solver_design.md`（GVPE-DOC-07），`docs/01_architecture/08_memory_design.md`（GVPE-DOC-08），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/02_modules/10_ffi_design.md`（GVPE-DOC-10），`docs/02_modules/11_vector_design.md`（GVPE-DOC-11），`docs/02_modules/12_energy_wave_field_design.md`（GVPE-DOC-12），`docs/05_future/13_3dgs_future_design.md`（GVPE-DOC-13），`docs/03_cross_cutting/16_dependency_license.md`（GVPE-DOC-16）
+- 平行引用：`docs/00_foundation/01_requirements.md`（GVPE-DOC-01 中需求章节）
 
 ## 12. 审批签字
 

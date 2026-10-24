@@ -116,9 +116,9 @@ struct EnergyLedger {   // not populated in MVP; the type exists so Solver can b
 
 ## 11. 关联文档
 
-- `docs/01_requirements.md`（GVPE-DOC-01）§11：MVP 范围排除
-- `docs/02_physics_ontology.md`（GVPE-DOC-02）§10–§13、§26：本体与“无破坏性迁移”约束
-- `docs/04_architecture.md`（GVPE-DOC-04）§4.5：模块拓扑与扩展点位置
+- `docs/00_foundation/01_requirements.md`（GVPE-DOC-01）§11：MVP 范围排除
+- `docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02）§10–§13、§26：本体与“无破坏性迁移”约束
+- `docs/01_architecture/04_architecture.md`（GVPE-DOC-04）§4.5：模块拓扑与扩展点位置
 
 ## 12. 本次明确非目标
 

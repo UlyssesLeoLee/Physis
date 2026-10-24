@@ -128,10 +128,10 @@ Hypothesis --TESTED_BY--> Simulation --PRODUCES--> SimulationState
 
 ## 11. 关联文档
 
-- `docs/01_requirements.md`（GVPE-DOC-01）§11、NG2、AC-01/02/03
-- `docs/02_physics_ontology.md`（GVPE-DOC-02）§18、§26
-- `docs/04_architecture.md`（GVPE-DOC-04）§4.3：Compiler 介导边界
-- `docs/11_vector_design.md`（GVPE-DOC-11）：提取边界与签名类型
+- `docs/00_foundation/01_requirements.md`（GVPE-DOC-01）§11、NG2、AC-01/02/03
+- `docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02）§18、§26
+- `docs/01_architecture/04_architecture.md`（GVPE-DOC-04）§4.3：Compiler 介导边界
+- `docs/02_modules/11_vector_design.md`（GVPE-DOC-11）：提取边界与签名类型
 
 ## 12. 明确不规定项
 

@@ -17,7 +17,7 @@
 //! ## 未来
 //!
 //! - `Pool<T>` 可考虑 `crossbeam` 替代（依 `GVPE-DOC-26` §18.6.2 评估）；
-//! - `Slab<T>` 的 `Drop` 策略需评估（见 `GVPE-DOC-08` §2.3）。
+//! - `Slab<T>` 的 `Drop` 策略需评估（见 `GVPE-DOC-08` §2 数据模型）。
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]

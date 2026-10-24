@@ -1,6 +1,6 @@
 //! `Slab<T>`：带世代的对象池（use-after-free 检测）。
 //!
-//! 依据 `GVPE-DOC-08` §2.3。
+//! 依据 `GVPE-DOC-08` §8.2（分配策略：Slab 条目）。
 
 use thiserror::Error;
 

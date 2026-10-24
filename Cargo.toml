@@ -24,6 +24,8 @@ members = [
     # "crates/gvpe-inference",
     # "crates/gvpe-3dgs",
     # 全部 17 个 crate 计划在 M2-M4 里程碑逐步加入（见 36_project_plan.md）
+    # 工具层（不参与仿真空间）：5D 追踪闭环门禁
+    "tools/gvpe-trace",
 ]
 exclude = [
     "target",

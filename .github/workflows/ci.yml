@@ -93,6 +93,28 @@ jobs:
       - name: Test (PR — no default features)
         run: cargo test --workspace --no-default-features
 
+      # ==========================================================================
+      # 5D 追踪闭环门禁 (per GVPE-DOC-60 的 traceability 维度)
+      #
+      # 设计文档（`GVPE-DOC-xx`）↔ 代码 ↔ 测试 的连通性是**可机检**的：
+      # 悬空编号、编号撞号、断链、章节失锚、失效路径都会被这条门禁拦下。
+      # 它补的是 CI 里原有的空缺 —— 原有 8 道门禁全都在查"代码是否正确"，
+      # 没有任何一道在查"文档与代码是否还对得上"。
+      #
+      # 第二步额外验证**入库的追踪矩阵是最新的**：矩阵是生成物，手改会被
+      # diff 出来。这让矩阵不可能与代码悄悄脱节。
+      # ==========================================================================
+      - name: 5D 追踪闭环门禁 (gvpe-trace)
+        run: |
+          cargo run -p gvpe-trace -- check --repo .
+          cargo run -p gvpe-trace -- report --repo . --out /tmp/TRACEABILITY.md
+          diff -u docs/07_traceability/TRACEABILITY.md /tmp/TRACEABILITY.md \
+            || { echo "::error::追踪矩阵已过期，请运行 cargo run -p gvpe-trace -- report"; exit 1; }
+          cargo run -p gvpe-trace -- index --repo . --out /tmp/README.md
+          diff -u docs/README.md /tmp/README.md \
+            || { echo "::error::文档索引已过期，请运行 cargo run -p gvpe-trace -- index"; exit 1; }
+        shell: bash
+
       # examples/rust 是**独立** workspace(自带空 `[workspace]` 表),不属于本
       # workspace 的成员,所以上面的 `--workspace` 系列命令不会覆盖它。
       # 这里显式跑一遍,防止 README 里的"怎么用"示例随 crate 演进而腐坏。
@@ -105,20 +127,26 @@ jobs:
         run: |
           mkdir -p artifacts
           cargo tree --workspace --no-dedupe --format "{p} {f}" > artifacts/cargo-tree.txt
-          # 核心 crate 必须不依赖 Graph / Vector / Compiler / Inference / 3DGS
-          cargo tree \
-            -p gvpe-core \
-            -p gvpe-memory \
-            -p gvpe-math \
-            --no-default-features \
-            | tee artifacts/cargo-tree-core.txt
-          if cargo tree \
-             -p gvpe-core \
-             -p gvpe-memory \
-             -p gvpe-math \
-             --no-default-features \
-             | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
-            echo "::error::AC-02 violation: core crates depend on Graph/Vector/Compiler/Inference/3DGS"
+          # AC-02：仿真空间 crate 不得依赖 Graph / Vector / Compiler / Inference / 3DGS。
+          #
+          # crate 清单**从 Cargo.toml 的 workspace 成员自动派生**，不再手维护。
+          # 手维护清单已经漂移过：PR job 只查 3 个 crate、full job 漏了
+          # `gvpe-constraint` 与 `gvpe-runtime` —— 也就是说这两个 crate 当时可以
+          # 违反 AC-02 而 CI 不报。
+          # 派生规则：workspace 成员里位于 `crates/` 下的、且不属于图谱空间的 crate
+          # （`gvpe-graph` 自身是被禁依赖方，不在检查范围内；`tools/` 下的是工具层）。
+          #
+          # `--all-features`：比默认 feature 集**更严** —— 能抓出被可选 feature
+          # 藏起来的依赖（例如某 crate 把 gvpe-graph 挂在非默认 feature 后面）。
+          # 旧实现只查默认 feature 集，会漏掉这一类。
+          SIM_CRATES=$(sed -n '/^\[workspace\]/,/^]/p' Cargo.toml \
+            | grep -oE '"crates/[a-z0-9_-]+"' | tr -d '"' | sed 's|^crates/||' \
+            | grep -Ev '^gvpe-(graph|vector|compiler|inference|3dgs)$' \
+            | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && printf -- '-p %s ' "$c"; done)
+          echo "AC-02 检查范围: $SIM_CRATES"
+          cargo tree --all-features $SIM_CRATES | tee artifacts/cargo-tree-sim.txt
+          if cargo tree --all-features $SIM_CRATES | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
+            echo "::error::AC-02 violation: 仿真空间 crate 依赖了 Graph/Vector/Compiler/Inference/3DGS"
             exit 1
           fi
           echo "AC-02 OK"
@@ -208,11 +236,16 @@ jobs:
           # workspace 成员自身也打印成一行(`gvpe-graph v0.1.0 (...)`),该行必然被
           # 下面的 grep 命中 → 自 gvpe-graph 加入 workspace 起,这条检查恒为红。
           # 正确做法是显式列出仿真空间的 crate(排除 graph 自身)再检查其依赖边。
-          if cargo tree \
-             -p gvpe-math -p gvpe-core -p gvpe-memory -p gvpe-shape \
-             -p gvpe-collision -p gvpe-dynamics -p gvpe-solver -p gvpe-scheduler \
-             -p gvpe-ffi -p gvpe-mock -p gvpe-it -p gvpe-island \
-             | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
+          #
+          # 清单**从 Cargo.toml 自动派生**(不再手维护):手维护清单漏过
+          # `gvpe-constraint` 与 `gvpe-runtime` —— 这两个 crate 当时违反 AC-02
+          # 也不会让 CI 变红。
+          SIM_CRATES=$(sed -n '/^\[workspace\]/,/^]/p' Cargo.toml \
+            | grep -oE '"crates/[a-z0-9_-]+"' | tr -d '"' | sed 's|^crates/||' \
+            | grep -Ev '^gvpe-(graph|vector|compiler|inference|3dgs)$' \
+            | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && printf -- '-p %s ' "$c"; done)
+          echo "AC-02 检查范围: $SIM_CRATES"
+          if cargo tree --all-features $SIM_CRATES | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
             echo "::error::AC-02 violation: 仿真空间 crate 依赖了 Graph/Vector/Compiler/Inference/3DGS"
             exit 1
           fi

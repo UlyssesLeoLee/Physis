@@ -184,8 +184,8 @@ REQUIRED:   Graph → Physics Compiler → Compact Runtime Descriptor
 
 ## 11. 关联文档
 
-- 上游：`docs/00_vision.md`（GVPE-DOC-01），`docs/01_architecture/02_physics_ontology.md`（GVPE-DOC-02），`docs/00_vision/16_dependency_license.md`（GVPE-DOC-16，待定）
-- 下游：`docs/01_architecture/04_architecture.md`（GVPE-DOC-04），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/00_vision/13_3dgs_future_design.md`（GVPE-DOC-13）
+- 上游：`docs/00_foundation/00_vision.md`（GVPE-DOC-01），`docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02），`docs/03_cross_cutting/16_dependency_license.md`（GVPE-DOC-16，待定）
+- 下游：`docs/01_architecture/04_architecture.md`（GVPE-DOC-04），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/05_future/13_3dgs_future_design.md`（GVPE-DOC-13）
 - 平行引用：`docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05），`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/02_modules/07_solver_design.md`（GVPE-DOC-07）
 
 ## 12. 审批签字

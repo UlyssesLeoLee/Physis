@@ -109,7 +109,7 @@
   - `GVPE-DOC-17` ~ `GVPE-DOC-25`（详细设计）
   - `GVPE-DOC-26` `docs/03_cross_cutting/26_tech_selection.md`（技术选型基线）
 - **下游（被消费于）**：
-  - `GVPE-DOC-17` §18 详细设计在每个子系统实现前应对照本文件，关闭对应 Blocker / High 项；
+  - `GVPE-DOC-17`（详细设计）在每个子系统实现前应对照本文件，关闭对应 Blocker / High 项；
   - 实施期 `issue tracker` 应以本文件为顶层 issue 模板。
 
 ## 7. 关联文档
@@ -137,10 +137,10 @@
 |---|---|---|---|---|---|---|---|---|
 | QA-D-01 | Blocker | D | `GVPE-DOC-04` §4.4 规定 `gvpe-runtime` 永不直接或间接 import `gvpe-graph` / `gvpe-vector`（`AC-02`），但 `gvpe-compiler` 是**唯一**可依赖两者的 crate；需在 workspace 拓扑与 `Cargo.toml` 中**机械化**强制此约束（`cargo tree` artifact 已在 `GVPE-DOC-26` §18.12.1 列入 CI 步骤，但仍需 dev-loop 中的快速校验脚本）。 | 编译期类型层 | 编写一个 `xtask`（或 `cargo alias`），每次 `cargo build` 前运行 `cargo tree` 并 grep 验证。 | Open | 架构师 | `D-04 §4.4`, `AC-02` |
 | QA-D-02 | Blocker | D | `GVPE-DOC-03` §1 规定 PKG、Runtime Constraint Graph、Execution Graph 三类图**严格分离**——但**共享什么、不共享什么**仅给出原则，未给出共享语法的禁止清单。需明确："PKG 的 `NodeKind` 枚举**绝不**被 Runtime Constraint Graph 的 `ConstraintRow` 引用，即使二者在工作流上是上下游"——以免实现期通过 `pub use` 间接拉通。 | 类型层 / crate 边界 | 在 `gvpe-core` 定义 `marker trait` 区分三类图身份；`xtask` 验证。 | Open | 架构师 | `D-03 §1` |
-| QA-D-03 | Blocker | D | `GVPE-DOC-11` §11.6 规定的"多向量物理签名"是**类型层面**区分（`GVPE-VEC-002`）——但**组合查询**（如同时按 material + motion 检索）的 API 形状未冻结：是 `SignatureQuery::And(MaterialFilter, MotionFilter)` 闭 enum，还是位掩码，还是 typestate？需在 `gvpe-vector` 首行代码前确定。 | 公共 API 形状 | spike：在 `gvpe-vector` 写 2-3 个候选 API 草稿，让集成方对比选择。 | Open | `gvpe-vector` 负责人 | `D-11 §11.6`, `R-VEC-002` |
+| QA-D-03 | Blocker | D | `GVPE-DOC-11` §11.1 规定的"多向量物理签名"是**类型层面**区分（`GVPE-VEC-002`）——但**组合查询**（如同时按 material + motion 检索）的 API 形状未冻结：是 `SignatureQuery::And(MaterialFilter, MotionFilter)` 闭 enum，还是位掩码，还是 typestate？需在 `gvpe-vector` 首行代码前确定。 | 公共 API 形状 | spike：在 `gvpe-vector` 写 2-3 个候选 API 草稿，让集成方对比选择。 | Open | `gvpe-vector` 负责人 | `D-11 §11.1`, `R-VEC-002` |
 | QA-D-04 | Blocker | D | `GVPE-DOC-21` §2 关闭了 `ONT-ISS-001`（graph write guard），但**其它 10 类**本体混淆（`D-02 §Review` 中列出的 11 类）目前**仅**逐项审过，**未**在代码层做硬性 guard；建议至少在 `gvpe-graph` / `gvpe-compiler` 中加编译期 / 运行期检查覆盖至少"类别混淆"与"过程 vs 实体混淆"两类。 | 本体完整性 | spike：列出 11 类混淆的"代码可检测"子集，写防御代码。 | Open | 架构师 + 本体负责人 | `D-02 §Review`, `AC-04` |
 | QA-D-05 | High | D | `GVPE-DOC-04` §4.7 规定 `PhysicsLOD` 在 `RuntimeDescriptor` 中**预留**（`R-FR-007`），但 MVP 硬编码 `Lod0Full`——预留字段的**类型层默认**与**未来填充路径**未说明：是"用 `Option<LodSelector>` 留空"还是"用 `LodSelector::Full` 占位 + 注释"? | 公共 API 形状 | 在 `GVPE-DOC-17` §1.3 落实为具体字段定义。 | Open | 架构师 | `D-04 §4.7`, `R-FR-007` |
-| QA-D-06 | High | D | `GVPE-DOC-12` §12.6 与 `D-23` 给出 energy / wave / field / process 的 schema 与 feature-gated 数值算法，但**何时激活**、**与求解器主循环的接入点**未给出：feature flag 命名（`feature = "energy-conservation"` 等）、`compile()` 阶段的介入点、运行时 cost 表达——需要 `GVPE-DOC-17` 补充。 | 子系统集成 | 在 `GVPE-DOC-17` §18 增补一节"feature-gated 子系统接入矩阵"。 | Open | 架构师 | `D-12`, `D-23` |
+| QA-D-06 | High | D | `GVPE-DOC-12` §12.6 与 `D-23` 给出 energy / wave / field / process 的 schema 与 feature-gated 数值算法，但**何时激活**、**与求解器主循环的接入点**未给出：feature flag 命名（`feature = "energy-conservation"` 等）、`compile()` 阶段的介入点、运行时 cost 表达——需要 `GVPE-DOC-17` 补充。 | 子系统集成 | 在 `GVPE-DOC-17` 增补一节"feature-gated 子系统接入矩阵"。 | Open | 架构师 | `D-12`, `D-23` |
 | QA-D-07 | High | D | `GVPE-DOC-13` §13 规定 3DGS 仅占位（`NG2`），但**占位的接口形状**与**未来 `gvpe-inference` 的边界**是模糊的：MVP 中 `gvpe-3dgs` crate 是否应仅是空 stub + `compile_error!`？还是给一个最小 trait？ | crate 拓扑 | 决定 stub 形态，列入 `GVPE-DOC-26` §6 表格备注。 | Open | 架构师 | `D-13 §13`, `NG2` |
 | QA-D-08 | High | D | `GVPE-DOC-24` §24 给出 Fluid / FEM 接口预留（`ShapeDesc::FluidRegion`），但**与 MVP 求解器的边界**——`CompileError::UnsupportedModel` 何时抛、是编译期还是运行期——未细化。 | 错误模型 | 决定 `CompileError` 变体何时填充，列入 `GVPE-DOC-17` §13 错误模型。 | Open | 架构师 | `D-24` |
 | QA-D-09 | High | D | `GVPE-DOC-08` §8.2 给出 arena / pool / slab 三种分配器，**但**对"何时用哪种"的选择规则未给出（虽然 §3 提及"帧内临时 = arena；固定大小复用 = pool；带世代 = slab"）。需要写一份"分配器选择决策表"作为开发者参考。 | 实施期 API 选型 | 在 `GVPE-DOC-08` 增补决策表；或在 `GVPE-DOC-17` §2.1-§2.3 用注释体现。 | Open | `gvpe-memory` 负责人 | `D-08` |
@@ -149,7 +149,7 @@
 | QA-D-12 | Medium | D | `GVPE-DOC-22` §22 规定"deterministic V1 签名提取"（`GVPE-DOC-22` 的核心承诺），但**"deterministic" 的边界**需明确：跨平台（Win/Linux/macOS）位级一致？还是仅同平台同 build 一致？前者是 `R-NFR-001` 全文兑现；后者是 MVP 现实。 | 性能 vs 一致性 | 在 `GVPE-DOC-22` 加段落明确；同步 `R-NFR-001` 实现范围。 | Open | `gvpe-vector` 负责人 | `D-22`, `R-NFR-001` |
 | QA-D-13 | Medium | D | `GVPE-DOC-19` §19 规定 XPBD Gen 2 与 SI Gen 1 在 `ConstraintRow.compliance` 字段上兼容，但**两种求解器的 trait 抽象**未给出：是 `trait Solver { fn step(...); }` 一个 trait + 两种 impl，还是分 `SequentialImpulseSolver` / `XpbdSolver` 两条线？ | 公共 API 形状 | spike：在 `GVPE-DOC-17` §6 / §7 决定 trait 形状。 | Open | `gvpe-solver` 负责人 | `D-19 §19` |
 | QA-D-14 | Medium | D | `GVPE-DOC-18` §18 规定 `JointRow` 分解为 `ConstraintRow`，但**关节生命周期**与**求解器内部岛的拆分**关系未细化：固定关节的两个 body 必须在同一岛？断开关节时岛的拆分如何收敛？ | 子系统行为 | 在 `GVPE-DOC-18` 增补岛屿收敛规则小节。 | Open | `gvpe-constraint` 负责人 | `D-18` |
-| QA-D-15 | Medium | D | `GVPE-DOC-17` §17.3（broad phase SAP）使用 insertion sort 假设"前帧顺序近似"，但**冷启动 / 物体突然大量生成**时该假设崩坏——退化策略是 fallback 到完全 sort？还是允许 worst-case O(n²)？ | 性能 vs 实现复杂度 | 决定退化策略，写入 `GVPE-DOC-17` §3.2。 | Open | `gvpe-collision` 负责人 | `D-17 §3.2` |
+| QA-D-15 | Medium | D | `GVPE-DOC-17` §3.2（broad phase SAP）使用 insertion sort 假设"前帧顺序近似"，但**冷启动 / 物体突然大量生成**时该假设崩坏——退化策略是 fallback 到完全 sort？还是允许 worst-case O(n²)？ | 性能 vs 实现复杂度 | 决定退化策略，写入 `GVPE-DOC-17` §3.2。 | Open | `gvpe-collision` 负责人 | `D-17 §3.2` |
 | QA-D-16 | Medium | D | `GVPE-DOC-02` §18 给出 `Process`（熔化、凝固等）本体，但**过程状态机**与求解器主循环的同步：是否每帧 query 状态？还是事件触发？与 feature gate 关系？ | 子系统集成 | 写入 `GVPE-DOC-23` 的 worked example。 | Open | 本体 + 求解器负责人 | `D-02 §18`, `D-23` |
 | QA-D-17 | Low | D | `GVPE-DOC-04` §4.2 给出三大空间到模块的映射，但**`gvpe-compiler` 内部子模块**（`compile()` / `validate()` / `lower()` 等）未规划子模块布局。 | 代码组织 | 由 `gvpe-compiler` 负责人在 spike 阶段决定。 | Open | `gvpe-compiler` 负责人 | `D-04 §4.2` |
 | QA-D-18 | Low | D | `GVPE-DOC-21` §21 规定"ontology-mirroring closed `NodeKind` enum"——新增本体类别时**需要 Rust 编译器参与**（每个新 NodeKind 变体都是 enum 变体）。该约束是否过强？是否提供 `#[non_exhaustive]` 逃生口？ | 演化路径 | spike：评估 `#[non_exhaustive]` 与 closed enum 的取舍。 | Open | `gvpe-graph` 负责人 | `D-21 §21` |
@@ -233,7 +233,7 @@
 |---|---|---|---|---|---|---|---|---|
 | QA-Q-01 | Blocker | Q | **确定性回放 harness 何时落地**（`R-NFR-001` / `AC-01`）：自研 determinism harness 是 MVP gate，但需要 spike：先选 1-2 个最小场景，把回放跑通，再扩展。 | 验收 | spike：1 个场景跑通。 | Open | QA 负责人 | `R-NFR-001`, `AC-01` |
 | QA-Q-02 | Blocker | Q | **`cargo tree` 的 artifact 验证**（`AC-02`）：CI 上捕获 `cargo tree` 输出到 artifact，code review 检查。但**何时**触发 review？每次 PR？只在合并前？ | 验收 | 决策：每次 PR 跑 + 增量 diff。 | Open | 构建维护者 | `AC-02` |
-| QA-Q-03 | High | Q | **测试覆盖率基线**：MVP 完成时整体测试覆盖率目标（行覆盖率 80%？分支 70%？）未设定。 | 质量 | 决策；列入 `GVPE-DOC-15` §15 量化。 | Open | QA 负责人 | `D-15` |
+| QA-Q-03 | High | Q | **测试覆盖率基线**：MVP 完成时整体测试覆盖率目标（行覆盖率 80%？分支 70%？）未设定。 | 质量 | 决策；列入 `GVPE-DOC-15` §13.1 量化。 | Open | QA 负责人 | `D-15` |
 | QA-Q-04 | High | Q | **Solver 单元测试的"正确性参考"**：自研 SI 没有金标准。需要：(1) 对照 Bullet / PhysX 行为；(2) 对照 Box2D 经典 demo（如 stacked boxes）。 | 正确性 | 编写对照 test（仅对比行为不嵌入第三方库）。 | Open | `gvpe-solver` 负责人 | `D-07` |
 | QA-Q-05 | High | Q | **CI 时间预算**：完整 CI 跑多久算合格？单 PR 反馈 < 10 min？ | 反馈速度 | 实测。 | Open | 构建维护者 | `QA-T-05` |
 | QA-Q-06 | High | Q | **nightly CI / main 分支 CI 区别**：PR 跑什么、main 跑什么、release 跑什么？分层策略。 | CI 资源 | 写分层 workflow。 | Open | 构建维护者 | `D-26 §18.12.1` |

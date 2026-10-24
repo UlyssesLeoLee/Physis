@@ -122,10 +122,10 @@ step(dt) budget @ 60Hz = 16.6ms
 
 ## 11. 关联文档
 
-- `docs/00_vision.md`（GVPE-DOC-00）§0.3：仿真空间 60–240Hz 的总目标
-- `docs/01_requirements.md`（GVPE-DOC-01）GVPE-PERF-001/002
-- `docs/05_runtime_design.md`（GVPE-DOC-05）§5.5：运行时各阶段拆解
-- `docs/15_testing_strategy.md`（GVPE-DOC-15）§15.4：基准套件落点
+- `docs/00_foundation/00_vision.md`（GVPE-DOC-00）§0.3：仿真空间 60–240Hz 的总目标
+- `docs/00_foundation/01_requirements.md`（GVPE-DOC-01）GVPE-PERF-001/002
+- `docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05）§5.5：运行时各阶段拆解
+- `docs/03_cross_cutting/15_testing_strategy.md`（GVPE-DOC-15）§13.1：基准套件落点
 
 ## 12. 基准测试套件强制要求（喂给 `15_testing_strategy.md`）
 

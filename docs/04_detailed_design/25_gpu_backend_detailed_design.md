@@ -154,9 +154,9 @@ GPU 浮点归约顺序与 CPU 不保证位一致，跨 GPU 厂商也不保证—
 
 ## 12. 关联文档
 
-- 上游：`docs/01_architecture/04_architecture.md` §4.3（单向依赖规则）、§4.6（GPU 兼容性约束）、`docs/02_modules/17_detailed_design.md` §4.1（`BodyStateSoA`）、§6（`solve_island`）、§7（Union-Find `build_islands`）、`docs/00_vision/00_vision.md` §0.3（跨引擎兼容性）、`docs/02_modules/10_ffi_design.md`（主机集成面）、`docs/02_modules/16_dependency_license.md`（库选型纪律）。
+- 上游：`docs/01_architecture/04_architecture.md` §4.3（单向依赖规则）、§4.6（GPU 兼容性约束）、`docs/04_detailed_design/17_detailed_design.md` §4.1（`BodyStateSoA`）、§6（`solve_island`）、§7（Union-Find `build_islands`）、`docs/00_foundation/00_vision.md` §0.3（跨引擎兼容性）、`docs/02_modules/10_ffi_design.md`（主机集成面）、`docs/03_cross_cutting/16_dependency_license.md`（库选型纪律）。
 - 平级：`docs/02_modules/22_vector_detailed_design.md`、`docs/02_modules/23_energy_wave_field_process_algorithms.md`（同属"非 MVP crate、接口预留"类）。
-- 下游：`docs/02_modules/05_runtime_design.md` §5.3（DeterminismMode 表）。
+- 下游：`docs/01_architecture/05_runtime_design.md` §5.3（DeterminismMode 表）。
 
 ## 13. 审批签字
 

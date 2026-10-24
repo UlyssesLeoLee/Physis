@@ -122,8 +122,8 @@
 
 ## 11. 关联文档
 
-- `docs/01_requirements.md`（GVPE-DOC-01）GVPE-LIC-001、GVPE-PROHIBIT 系列
-- `docs/03_graph_schema.md`（GVPE-DOC-03）§1.A（后端选型）、§6（查询模式，决定手写回退的可行性）
+- `docs/00_foundation/01_requirements.md`（GVPE-DOC-01）GVPE-LIC-001、GVPE-PROHIBIT 系列
+- `docs/01_architecture/03_graph_schema.md`（GVPE-DOC-03）§1.A（后端选型）、§6（查询模式，决定手写回退的可行性）
 
 ## 12. 审批签字
 

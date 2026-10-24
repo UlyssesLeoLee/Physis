@@ -114,11 +114,11 @@
 
 ## 11. 关联文档
 
-- `docs/01_requirements.md`（GVPE-DOC-01）：验收标准 AC-01/02/03、GVPE-FR-001
-- `docs/02_physics_ontology.md`（GVPE-DOC-02）§Review、ONT-ISS-001
-- `docs/03_graph_schema.md`（GVPE-DOC-03）§6：图谱查询模式（影响夹具设计）
-- `docs/05_runtime_design.md`（GVPE-DOC-05）§5.3：Fast Mode 形态
-- `docs/14_performance_budget.md`（GVPE-DOC-14）§14.5：基准套件落点
+- `docs/00_foundation/01_requirements.md`（GVPE-DOC-01）：验收标准 AC-01/02/03、GVPE-FR-001
+- `docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02）§Review、ONT-ISS-001
+- `docs/01_architecture/03_graph_schema.md`（GVPE-DOC-03）§6：图谱查询模式（影响夹具设计）
+- `docs/01_architecture/05_runtime_design.md`（GVPE-DOC-05）§5.3：Fast Mode 形态
+- `docs/03_cross_cutting/14_performance_budget.md`（GVPE-DOC-14）§14.5：基准套件落点
 
 ## 12. 明确非目标
 

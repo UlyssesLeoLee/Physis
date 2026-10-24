@@ -1,0 +1,499 @@
+# GVPE 5D 调优报告 — 用 Universal GemArc 5D Design Atlas v10.0 审并改进本仓代码
+
+> 手写报告（**非**生成物）。生成物是同目录下的 `TRACEABILITY.md`。
+>
+> 2026-10-24 · 执行者：Mavis（接手 agent）· 分支 `tune/5d-traceability`（基于 `dev` @ `7bab166`）
+
+---
+
+## 0. 一句话结论
+
+以 v10 图集的 5D 方法论（canonical model / 维度继承链 / traceability 矩阵 /
+确定性事件引擎 / 4 道机器门禁 + 变异测试）审 GVPE 后：
+
+- **新增 1 个门禁工具**（`tools/gvpe-trace`，9 条规则），把「设计文档 ↔ 代码 ↔ 测试」
+  的连通性从**散文约定**变成**机器可校验**；
+- **实测发现并修复 76 处真实缺陷**（61 处断链 + 2 处编号撞号 + 12 处章节失锚 +
+  1 处 CI 红灯），门禁从 70 个 error 收敛到 **0**；
+- **新增 5D 因果实验台**（`crates/gvpe-it/src/causal.rs`），首次把
+  「改了 X 会怎样」变成可执行、可定位的实验；
+- 门禁本身**以变异测试自证有效**（13/13，含真实仓库金丝雀），不是「测试通过」
+  当作「测试有效」。
+
+**遗留的红**：本分支有 **3 个测试仍为红**，全部**先于本轮存在**（`dev` HEAD
+自带）：GJK 在「凸包 × 盒 重叠」上判分离而 SAT 专路判重叠（两条窄相路径结论
+相反，§4A.2）、关节 warm-start 冲量**错位一位**（§4A.3）、自由落体线速度偏离
+闭式解约 50.5 倍（§4A.4）。三条都属其他车道的在制品范围，本轮**如实落档未
+越界修改**。本轮修掉了同批里的第 4 条（Euler 断言写错，§4A.1）。
+
+**本轮自身的验证状态**：`gvpe-trace` 39 个测试（26 单测 + 13 变异自证）全绿；
+`gvpe-it` 61 个测试全绿（含 5 个因果实验台用例）；`gvpe-trace check` **0 error**；
+本轮**新增/改动**的 crate 在 `cargo clippy -p gvpe-trace -p gvpe-it --all-features
+--all-targets -- -D warnings` 下**零告警**（工作区其余 crate 的 clippy 状态
+未被本轮改动触及）。
+
+---
+
+## 1. 目标与范围
+
+### 1.1 「当前的代码」指什么
+
+本仓根目录 `D:\Physis` 处于 **detached HEAD**（`bf5e3fd`），那是 5D 图集 v10.0
+的提交线，**不是**引擎本体。引擎本体（GVPE，Rust 物理引擎）的活跃开发在
+**`dev` 分支**：
+
+| 证据 | 值 |
+|---|---|
+| `git branch -vv` | `dev 7bab166 [origin/dev: ahead 125]` |
+| `dev` 工作树 | `C:/Users/leo19/orca/workspaces/Physis/dev`（被其他 worktree 检出） |
+| `dev` 规模 | 15 个 crate / 130 个 `.rs` / 2 126 KB |
+| detached HEAD 规模 | 78 个 `.rs` / 579 KB（`main` 基点 `72ac7a8`） |
+| `dev` 最近提交 | `merge(v0.22-reg-runtime)` / `merge(v0.22-reg-solver)` / `merge(v0.22-reg-foundation)` |
+
+因此本轮工作的对象是 **`dev` 分支的 GVPE 本体**，不是图集自身。
+
+### 1.2 隔离
+
+仓库已有 4 个 v0.22 回归 worktree（`reg-collision` / `reg-foundation` /
+`reg-runtime` / `reg-solver`）在跑。为避免与在制品重叠，本轮另开车道：
+
+- 分支 `tune/5d-traceability`（从 `dev` 切出）
+- 工作树 `D:\Physis\.worktrees\tune-5d`
+
+**未改动** `main` / `dev` / 任何既有 worktree，**未 push**。
+
+---
+
+## 2. 方法论对位：v10 有什么，GVPE 缺什么
+
+v10 图集的方法论内核与 GVPE 现状的逐项对位：
+
+| v10 方法论要素 | GVPE 现状（审计前） | 本轮处置 |
+|---|---|---|
+| **canonical model**（单一真源） | 65 份设计文档全是手写 Markdown；`KNOWN_GAPS` 表散在 7 个 crate 的 `lib.rs` 文档注释里，**3 种异质格式**、状态词不统一 | 缺口表补齐 `gvpe-ffi`（见 §4.3）；「单一真源」的完整改造**未做**（见 §7） |
+| **traceability 矩阵**（真 ID、双向、可机检） | `GVPE-DOC-xx` 编号体系已存在，118 处代码引用；但**从未被机器检查**。编号撞号、链接失效、章节失锚全靠人工评审偶然发现 | **新增 `gvpe-trace` 门禁 + 追踪矩阵生成器**（§3） |
+| **维度继承链**（1D→5D 可导航） | 无 | 未做（见 §7） |
+| **确定性事件引擎** | GVPE 的**强项**：DEC-006 无条件确定性、逐位 golden 回归、proptest | 保持；新增因果实验台把确定性变成**可对比的实验**（§5） |
+| **5D 因果实验**（A/B 分支 + 首分歧定位） | **完全没有**。所有「改了 X 会更稳 / 可能改变结果」都是散文 | **新增因果实验台**（§5） |
+| **机器门禁 + 变异测试** | CI 有 8+ 道门禁（fmt / clippy / MSRV×3 / test×2 / deny / tree×2 / cross-platform），**全在查「代码是否正确」，没有一道在查「文档与代码是否还对得上」** | **新增 1 道追踪门禁 + 变异自证**（§3、§6） |
+
+---
+
+## 3. 交付物 A：`tools/gvpe-trace` — 5D 追踪闭环门禁
+
+### 3.1 位置与形态
+
+新增 workspace 成员 `tools/gvpe-trace`（**工具层**，不参与仿真空间，不进
+AC-02 检查范围），零外部依赖（仅 `std`），编译 ~3 s。
+
+```
+tools/gvpe-trace/
+  src/model.rs      数据模型 + 9 条规则定义
+  src/doc_index.rs  文档索引（编号 ↔ 文件 ↔ 章节号）
+  src/scan.rs       引用扫描（全称 / 简称 / 链接 / 章节锚点）
+  src/rules.rs      规则判定
+  src/fix.rs        失效路径的自动修复规划与落盘
+  src/report.rs     追踪矩阵（Markdown / JSON）+ 文档索引渲染
+  src/main.rs       CLI
+  tests/gate_mutation.rs  门禁自证（13 个用例）
+```
+
+### 3.2 9 条规则
+
+| 规则 | 名称 | 级别 | 含义 |
+|---|---|---|---|
+| T1 | `dangling-doc-id` | error | 代码引用了现行世代不存在的文档编号 |
+| T2 | `duplicate-doc-id` | error | 现行世代同一编号对应多个文件 → 引用无法唯一定位 |
+| T3 | `broken-anchor-link` | error | 链接目标不存在，或目标编号与引用编号不符 |
+| T4 | `missing-section` | error | 引用的 `§N.M` 在目标文档无对应标题 |
+| T5 | `archive-id-leak` | error | 编号只在归档世代存在 → 现行代码指向了已归档文档 |
+| T6 | `orphan-doc` | warning | 设计类文档从未被任何实现代码引用 |
+| T7 | `id-case-inconsistency` | warning | 同一编号出现大小写不一致的写法 |
+| T8 | `archive-id-collision` | warning | 同一编号跨世代撞号 |
+| T9 | `broken-doc-path` | error | 反引号里写的 `docs/...md` 路径不存在 |
+
+### 3.3 三个「不好做但必须做对」的判定
+
+**① 编号的三种写法。** 本仓的文档编号在代码/文档里有三种形式，工具必须都认：
+全称 `GVPE-DOC-07`；简称 `D-07`（**只在反引号内**——这是本仓区分「文档号
+`D-02`」与「QA 条目号 `QA-D-02`」的判别依据，后者从不加反引号）；
+链接式 `[`GVPE-DOC-07`](...)`（额外携带目标路径，可唯一定位）。
+
+**② 章节锚点的归属。** 一行里常有多个 ID 与多个 `§` 锚点。归属规则是
+**「就近且中间无句读」**：ID 与锚点之间出现句号 / 分号 / 表格竖线，锚点就
+**不再**属于那个 ID。典型场景是 QA 登记册的一行里先引 ID、讲一整句、最后才说
+「见 §14」——那个 §14 讲的是**本文件**的章节。没有这条规则，本仓一半以上的
+`§` 引用都会被误挂。
+
+**③ 章节号的层级推导。** 文档用 `#### A. 物理知识图谱` 这种字母子标题，
+代码里引的是 `§6.1.A`。索引器按标题层级把字母标题拼到父级章节号上
+（`### 6.1` + `#### A.` → `6.1.A`），锚点才可机检。
+
+### 3.4 CLI
+
+```bash
+cargo run -p gvpe-trace -- check        # 门禁：有 error 级发现则退出码 1
+cargo run -p gvpe-trace -- report       # 生成 docs/07_traceability/TRACEABILITY.md
+cargo run -p gvpe-trace -- index        # 生成 docs/README.md（文档索引）
+cargo run -p gvpe-trace -- matrix       # JSON 追踪矩阵
+cargo run -p gvpe-trace -- fix-paths    # 规划失效路径修复（默认预览）
+cargo run -p gvpe-trace -- fix-paths --apply
+```
+
+`fix-paths` 的修复依据是**文件名唯一性**（失效路径的末段文件名在 `docs/` 下
+恰好对应一个真实文件），候选集**排除归档世代**——归档件不是有效目标，否则
+`docs/README.md` 会被误映射到 `docs/archive/README.md`（这个误判在开发中
+真实发生过一次，被修掉）。
+
+---
+
+## 4. 交付物 B：实测发现并修复的缺陷
+
+以下每一条都有**取证位置**与**复验方式**。修复前门禁报 70 个 error，修复后 0。
+
+### 4.1 追踪链断裂（61 处）
+
+**症状**：文档重组进分类子目录（`docs/00_foundation/` … `docs/06_process/`）后，
+**交叉引用里的路径从未跟着更新**。
+
+**取证**（修复前，61 处）：`docs/01_architecture/03_graph_schema.md:187`
+写着 `docs/00_vision.md`（实际在 `docs/00_foundation/00_vision.md`）、
+`docs/00_vision/16_dependency_license.md`（实际在 `docs/03_cross_cutting/`）、
+`docs/02_modules/17_detailed_design.md`（实际在 `docs/04_detailed_design/`）……
+
+**修复**：`gvpe-trace fix-paths --apply` 按文件名唯一性机械修复 **24 条路径**
+（改动 17 份文档 / 56 处），其余 3 条人工处理（见 §4.5）。
+
+**复验**：T9 从 61 → 0。
+
+### 4.2 编号撞号（2 组，已改号）
+
+**症状**：`GVPE-DOC-13` 与 `GVPE-DOC-21` 各自对应**两份**现行文档，两份文档
+的元数据表都自报同一个编号。
+
+| 编号 | 撞号的两份文档 | 实际被引用的含义（统计） |
+|---|---|---|
+| 13 | `13_v0.8_api_surface.md` / `13_3dgs_future_design.md` | 几乎全部引用指向 **3dgs**（`00_vision` / `01_requirements` / `03_graph_schema` / `04_architecture` / `11_vector_design` / `22_vector_detailed_design` / `26_tech_selection` / `28_workflow`） |
+| 21 | `21_shape_basic_design.md` / `21_graph_compiler_detailed_design.md` | 文档引用指向 **graph_compiler**（`02_physics_ontology` / `23_energy_wave` / `24_fluid_fem` / `26_tech_selection` / `27_qa_register` / `28_workflow`），**代码**引用指向 **shape_basic**（`gvpe-shape` 4 处） |
+
+**危害是实打实的**：`gvpe-shape/src/lib.rs:3` 写「依据 `GVPE-DOC-21` §1（基础
+shape 详细设计）」，而 `27_qa_register.md:141` 写「`GVPE-DOC-21` §2 关闭了
+`ONT-ISS-001`（graph write guard）」——**同一个编号指向两份毫不相干的文档**。
+任何「按编号查文档」的工具（含本仓自己的 `28_workflow.md` 文档索引表）都只能
+二选一。
+
+**修复**：以 `28_workflow.md` 的**官方索引表**为准（`GVPE-DOC-13` = 3dgs、
+`GVPE-DOC-21` = graph_compiler），把两份「占用」编号的文档改号：
+
+- `13_v0.8_api_surface.md` → `63_v0.8_api_surface.md`（GVPE-DOC-63）
+- `21_shape_basic_design.md` → `64_shape_basic_design.md`（GVPE-DOC-64）
+
+并同步更新全部引用（`gvpe-shape` 4 处代码注释 + `v0.10_development_plan.md` 6 处）。
+
+**复验**：T2 从 2 → 0；编号总数从 63（去重后）→ 65（去重后），**与文件数一致**。
+
+### 4.3 章节锚点失锚（12 处）
+
+`§N.M` 形式的引用指向目标文档里**不存在**的标题。逐条核验后全部为真缺陷：
+
+| 位置 | 原引用 | 修正 | 理由 |
+|---|---|---|---|
+| `crates/gvpe-graph/src/lib.rs:21` | `GVPE-DOC-03` §5.3 | §5 前提与约束第 3 条 | 「持久层选型待定」在 §5 前提与约束 |
+| `crates/gvpe-memory/src/lib.rs:20` | `GVPE-DOC-08` §2.3 | §2 数据模型 | §2.3 不存在；Slab 释放语义在 §2 |
+| `crates/gvpe-memory/src/slab.rs:3` | `GVPE-DOC-08` §2.3 | §8.2 | §8.2 分配策略表含 Slab 条目 |
+| `docs/03_cross_cutting/14_performance_budget.md:128` | `GVPE-DOC-15` §15.4 | §13.1 | 基准套件落点在测试层级表 |
+| `docs/03_cross_cutting/27_qa_register.md:140` | `GVPE-DOC-11` §11.6（×2） | §11.1 | doc 11 正文只到 §11.5 |
+| `docs/03_cross_cutting/27_qa_register.md:236` | `GVPE-DOC-15` §15 | §13.1 | 同上 |
+| `docs/03_cross_cutting/27_qa_register.md:152` | `GVPE-DOC-17` §17.3 | §3.2 | doc 17 的 SAP 在 §3.2（该行末列本就写 `D-17 §3.2`） |
+| `docs/03_cross_cutting/27_qa_register.md:112` | `GVPE-DOC-17` §18 | （去掉章节号） | doc 17 无 §18 |
+| `docs/03_cross_cutting/27_qa_register.md:143` | `GVPE-DOC-17` §18 | （去掉章节号） | 同上 |
+| `docs/06_process/28_workflow.md:922` | `D-11 §11.6` | `D-11 §11.1` | 同 doc 11 |
+| `docs/06_process/28_workflow.md:406` | 流程定义 §11.35 | 加「本文件」标记 | 该 §11.35 指工作流自身（该章节存在） |
+
+**根因**：本仓各设计文档**正文的章节编号体系互不统一** —— doc 15 用 13.x、
+doc 17 用 1–14、doc 02 用 1–26、doc 19 用 19.x、doc 26 用 18.x。引用方
+（QA 登记册）有时写「`GVPE-DOC-17` §17.3」（全局章号），有时写
+「`GVPE-DOC-17` §3.2」（文档内章号），**同一份文件里两种写法混用**。
+本轮只把**引用侧**改到指向真实章节；**编号体系统一**未做（见 §7）。
+
+**复验**：T4 从 12 → 0。
+
+### 4.4 代码 / CI 层的真实缺陷
+
+| # | 缺陷 | 取证 | 修复 |
+|---|---|---|---|
+| 1 | **CI 必红**：`constraint_rows_regression.rs` 有未使用导入（`JointLambdas` / `build_contact_rows_into` / `build_joint_rows_into`）与未使用变量 `a`。CI 的 `RUSTFLAGS: "-D warnings"` + `clippy --all-targets` 会直接失败 | `cargo clippy -p gvpe-constraint --all-features --all-targets` → 2 warnings | 删除 3 个未使用导入；`a` → `_a` |
+| 2 | **AC-02 门禁清单漂移**：PR job 只查 3 个 crate，full job 查 13 个但**漏了 `gvpe-constraint` 与 `gvpe-runtime`** —— 这两个 crate 当时违反 AC-02（依赖 Graph/Vector/…）CI 也不会报 | `.github/workflows/ci.yml:115-120` 与 `:213-217` 的硬编码 `-p` 列表 | 清单**改为从 `Cargo.toml` 的 workspace 成员自动派生**（`sed`+`grep`+`[ -f crates/$c/Cargo.toml ]` 过滤未落地成员），排除图谱空间与 `tools/`。手维护清单不可能再漂移 |
+| 3 | **缺口登记悬空**：`gvpe-ffi/src/lib.rs:664` 写「见本文件末尾 `KNOWN_GAPS` #1」，但该文件**根本没有 KNOWN_GAPS 表** | `grep KNOWN_GAPS crates/gvpe-ffi/src/lib.rs` → 仅此 1 处 | 补齐 `gvpe-ffi` 的 `KNOWN_GAPS` 表（5 条，全部有实现/文档依据） |
+| 4 | **缺口登记失真**：`gvpe-runtime` KNOWN_GAPS #1 称「**未覆盖**：C ABI 侧尚无关节入口（`gvpe-ffi` 本批未动）」，但 `gvpe_ffi_add_joint` / `gvpe_ffi_remove_joint` / `gvpe_ffi_joint_count` **已完整实现**（含 kind 归一化与参数校验） | `crates/gvpe-ffi/src/lib.rs` 的 `pub extern "C" fn gvpe_ffi_add_joint` 实现体 | 改为「C ABI 侧已有关节入口，但批量读写与预热冲量导入未覆盖（见 `gvpe-ffi` `KNOWN_GAPS` #4）」 |
+| 5 | **陈旧事实**：`gvpe-ffi` 文档称「现有 13 个入口」，实际 18 个；且 `## 不做（per ROADMAP.md §2.3）` 指向仓库里**不存在**的 `ROADMAP.md`（路线图实际在仓库根 `README.md` §Roadmap） | `grep '^pub extern "C" fn ' crates/gvpe-ffi/src/lib.rs` → 18；`ROADMAP.md` 在仓库根不存在 | 13 → 18；`ROADMAP.md §2.3` → 仓库根 `README.md` §Roadmap（`gvpe-ffi` 与 `v0.10_development_plan.md` 各一处） |
+| 6 | **口径混淆**：`60_module_dependency_matrix.md` 声明「17 个 crate」，而 workspace 实际 15 个 + 1 工具 crate；文中还列了 4 个不存在的 crate | `Cargo.toml` workspace 成员 vs 文档 §1.1 / §3 | 加「**目标拓扑 17 vs 现状 15+1**」的口径澄清段；不改正文设计（那 4 个 crate 是 post-MVP 预留） |
+
+### 4.5 3 处需人工判断的路径
+| 失效路径 | 处置 |
+|---|---|
+| `docs/README.md` | **新建**（工具生成）：`cargo run -p gvpe-trace -- index` 产出按分类目录分组的文档索引，含「代码引用数」列与未引用标记 |
+| `docs/ROADMAP.md` | **改指**仓库根 `README.md` §Roadmap（路线图实际在那里） |
+| `docs/06_process/FAQ.md` | **新建**：10 条集成方高频问题，答案全部来自本仓代码与文档并注明出处（`gvpe-it/src/scenario.rs` 的「v0.9 缺 `gvpe_ffi_add_body`」、`WorldConfig::warm_start` 的实测结论、`deterministic` 是占位开关、C ABI 关节入口现状、关节行每子步从零构建、无 CCD、配置旋钮默认值、发散守卫 / 限速、确定性守护测试位置、文档索引位置） |
+
+---
+
+## 4A. 审计中撞见的**既有**缺陷（先于本轮存在）
+
+`dev` HEAD（`7bab166`）本身就带着 **3 个失败测试**，`cargo test --workspace
+--all-features` 在 `dev` 上就是红的。本轮处理：一条修掉（明确的测试断言笔误），
+两条**不动**（属其他车道在制品 / 数值算法级改动），如实落档。
+
+> **本轮改动未引入任何失败**：本轮对 `crates/gvpe-constraint/tests/
+> constraint_rows_regression.rs` 的改动只有「删 3 个 clippy 判定为未使用的导入」
+> 与「另一个测试里的 `a` → `_a`」（`cargo clippy` 原报 `unused_imports` /
+> `unused_variables`），不涉及失败用例所调用的任何符号；`gvpe-dynamics` 与
+> `gvpe-collision` 的失败用例所在文件本轮只改了断言表达式与诊断消息。
+
+### 4A.1 已修：凸包 Euler 特征数断言写错
+
+`crates/gvpe-collision/tests/narrow_phase_regression.rs` 的
+`convex_hull_is_a_closed_surface_with_euler_characteristic_two` 断言
+`v + 2 == e + f`（实测 `10 == 30` → 红）。但闭合凸曲面的 Euler 公式是
+`V - E + F = 2`，实测 `8 - 18 + 12 = 2` ✓ —— **几何是对的，断言写错了**。
+
+修复：改为 `v as i64 - e as i64 + f as i64 == 2`。
+
+> 注：`dev` 工作树里另有一份**未提交**的同款修改（属于 `reg-collision` 车道），
+> 内容与本修复一致，合并不会冲突。
+
+### 4A.2 未修：GJK 在「凸包 × 盒 重叠」上判分离，而 SAT 路径判重叠
+
+**症状**（实测，带诊断信息的断言输出）：
+
+```
+sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box
+  兜底路径的 GJK 必须判相交，实测 Separated { distance: 1.5,
+    normal_a_to_b: Vec3 { x: -0.33333334, y: 0.6666667, z: 0.6666667 } }
+```
+
+**关键矛盾**：同一对几何体，**SAT 专路**（`sat_convex_hull_box`）报
+`Overlapping` 且深度与 EPA 一致（该断言通过），**GJK 兜底路**却报 `Separated`。
+两条窄相路径对同一对形状**结论相反**。
+
+**观察到的线索**：
+- 返回的 `distance = 1.5` 恰是**两形状中心距**（OBB 中心 x=1.5，凸包中心在原点），
+  说明 GJK 的搜索**几乎没有推进**就终止了；
+- `narrow_phase.rs:153-158` 的「support 点已在单纯形内 → 判分离」早退分支
+  疑似有缺陷：标准 GJK 里 support 点重复恰恰意味着**原点在单纯形内**（即相交），
+  直接返回 `Separated` 会把相交判成分离；
+- `narrow_phase.rs:186` 迭代上限也是「保守返回分离」。
+
+**为什么本轮不修**：
+1. 该文件属 `reg-collision` 车道（`D:\Physis\.worktrees\reg-collision`），
+   `dev` 工作树里已有该车道**未提交**的诊断性改动（给断言消息补上实际返回值）——
+   本轮把同一处诊断也补进了本分支（内容一致，合并不冲突），但**不重复实现**它的修复；
+2. 修 GJK 需要逐行核对 `do_simplex` 的单纯形退化处理与终止判据，属于数值
+   算法级改动；**在没有独立验证的情况下改它，比留着它更危险**。
+
+**影响面**：只在「点云凸包 × 盒」且走 GJK/EPA 兜底路时触发；SAT 专路优先，
+故窄相主路径不受影响。但这确实是一条**两条路径结论相反**的真实缺陷。
+
+**建议**：单开一条车道（或并入 `reg-collision`）复现并修 `narrow_phase.rs` 的
+GJK 早退分支；修完应补一条「SAT 与 GJK 对同一对形状结论一致」的守护测试。
+
+### 4A.3 未修：关节 warm-start 冲量错位（实际 5，期望 4）
+
+**症状**（实测）：
+
+```
+crates/gvpe-constraint/tests/constraint_rows_regression.rs:67
+  known_gap_duplicate_joint_specs_share_one_warm_start_key
+  后写入的冲量胜出: 实际 5，期望 4，容差 0.000001
+```
+
+**含义**：该用例往 `JointWarmStartCache` 连写两条**内容相同**的关节规格，
+先写 `[1,2,3]`、再写 `[4,5,6]`。按「后写入胜出」，每个关节行读到的 `lambda`
+应是**最后写入那条的第 0 个分量 = 4.0**；实测读到的是 **5.0** —— 即**第 1 个
+分量**。这是**分量错位一位**的迹象，不是精度问题。
+
+**为什么本轮不修**：它在 `gvpe-constraint` 车道（`D:\Physis\.worktrees\
+reg-collision` 之外的约束层）内，且修复需要先判定「错位」发生在
+**缓存写入**、**键→行映射**还是**行→lambda 分量**哪一层 —— 这需要专门的
+复现与守护用例，超出本轮（追踪方法论）范围。
+
+**建议**：单开车道，用一条最小用例钉住「键 → 行 → lambda 分量」的对应关系。
+
+### 4A.4 未修：自由落体线速度严重偏离闭式解（实际 -495.40，期望 -9.81）
+
+**症状**（实测）：
+
+```
+crates/gvpe-dynamics/tests/timestepper_regression.rs:58
+  free_fall_matches_discrete_semi_implicit_closed_form
+  第 N 步的线速度: 实际 -495.4049，期望 -9.809999，容差 0.001
+```
+
+**含义**：半隐式 Euler 的闭式解是 `v_n = n·g·dt`。期望值 `-9.81`（= `g·dt`，
+即第 1 步），实测 `-495.40`，**约为期望的 50.5 倍**，且方向一致。量级差得
+这么大，指向**步长累乘 / 步数**层面（例如把 `dt` 当成了累计时间、或步数用了
+不同的约定），而不是浮点精度。
+
+**为什么本轮不修**：`gvpe-dynamics` 属 `reg-solver` / `reg-runtime` 车道范围，
+且这是**物理数值正确性**问题 —— 在没有独立推导闭式解并逐位核对之前动手，
+风险大于收益。
+
+**建议**：单开车道，先用「1 步 / 2 步 / N 步」的闭式解逐位对照定位偏差来源。
+
+---
+
+## 4B. 自审（self-review）中发现并修掉的问题
+
+交付前的自审（按「假设自己写错了」逐条透镜）发现 3 处问题，全部当场修掉：
+
+| # | 问题 | 性质 | 处置 |
+|---|---|---|---|
+| 1 | **CI 的 AC-02 检查丢了 feature 组合覆盖**。旧 PR job 用 `--no-default-features` 查 3 个 crate，新实现只查默认 feature 集 —— 覆盖**回退**了（`--no-default-features` 在检出能力上是默认集的子集，但它覆盖了「另一个 feature 组合」这一维度） | 真回退 | 改为 `--all-features`：比默认集**更严**，能抓出被可选 feature 藏起来的依赖。已实测：当前树上无误报（exit 0），且 grep 对真实的 `gvpe-graph` 行确实命中 |
+| 2 | **`60_module_dependency_matrix.md` §8.1 仍写着旧的硬编码 crate 清单** —— 正是本轮修掉的那类漂移。同一件事当时有**三份互不相同的清单**（本文档 / PR job / full job） | 文档↔实现漂移 | §8.1 改写为与实现**逐字一致**的派生脚本，并说明派生规则与 `--all-features` 的理由 |
+| 3 | **本轮新增的 `gvpe-it → gvpe-runtime` 依赖边没被记录进模块依赖矩阵**（在一部专门讲追踪的提交里引入追踪漂移） | 自相矛盾 | §3 补 `gvpe-mock` / `gvpe-it` 行；§2 表后补「表外补充」段，逐条列出 `gvpe-mock` / `gvpe-it` / `gvpe-trace` 的实际依赖边（含本次新增的那条及其引入原因） |
+
+自审还做了这些**实证**（不是"看一遍觉得没问题"）：
+
+- **CI 片段真跑一遍**：用 Git Bash 实际执行了本轮写进 `ci.yml` 的两段 shell
+  ——AC-02 清单派生出 **14 个 crate**（含旧硬编码清单漏掉的 `gvpe-constraint`
+  与 `gvpe-runtime`）、当前树无误报、grep 对真 `gvpe-graph` 行确实命中；
+  `gvpe-trace` 那一段（gate + 两次 diff）也实跑通过：
+  `REPORT DIFF: OK` / `INDEX DIFF: OK`。
+- **生成物无机器特定内容**：全量扫描 `TRACEABILITY.md` / `docs/README.md`，
+  绝对路径 / 盘符 / `/tmp/` 命中数 **0** —— 否则 CI 的 diff 会在别的机器上
+  恒红。
+- **FAQ 事实抽查**：`warm_start_toggle_does_not_change_results` 确实存在于
+  `crates/gvpe-runtime/src/tests.rs:756`；两个 golden 测试文件确实存在。
+- **无调试残留**：新代码里 `dbg!` / `TODO` / `todo!` / `unimplemented!` 命中 0
+  （`XXX` 的命中是占位符判定逻辑本身，`eprintln!` 的命中是 CLI 错误输出）。
+
+---
+
+
+---
+
+## 5. 交付物 C：5D 因果实验台
+
+### 5.1 为什么需要
+
+「把 X 改了会怎样？」是 5D 体系里因果实验的核心问法。在本仓历史里，这类问题
+一直被**散文**回答：「改 X 会更稳 / 更软 / 可能改变结果」——没有可执行的观测
+手段，于是「改不改」变成了口味之争。
+
+### 5.2 形态
+
+`crates/gvpe-it/src/causal.rs`（~400 行）：
+
+- `Scenario` —— 只描述**初值**（位置 / 形状 / 质量），不描述运动；
+- `compare(scenario, baseline, variant, dt, frames)` —— 同一场景、两组
+  `WorldConfig`、同样帧数，**逐帧逐体**比较；
+- `DivergenceReport` —— **首个分歧帧**、**首个分歧 body**、最大位置 / 线速度 /
+  角速度偏差、是否**逐位完全一致**、分歧采样。
+
+逐位比较用 `f32::to_bits()`（能区分 `0.0` 与 `-0.0`），不是容差比较 —— 容差
+比较会把「浮点末位不同」判成一致，从而掩盖真正的分歧。
+
+### 5.3 实测结论（5 个测试全绿）
+
+| 实验 | 结论 |
+|---|---|
+| 同配置 vs 同配置 | 逐位一致（阴性对照） |
+| `warm_start: true` vs `false`（240 帧） | **逐位完全一致** —— 这把 `WorldConfig::warm_start` 文档里「本字段不改变任何求解结果」那句断言**实测**了一遍。测试写成绊线：一旦 warm-start 真的开始生效，测试会红，那正是需要重新走一次拍板的信号 |
+| `substeps: 1` vs `2`（60 帧） | **分歧**，且能**定位**首个分歧帧（不是只给「有差异」） |
+| `max_speed: None` vs `Some(1.0)`（120 帧） | **分歧** —— 把「限速会静默改变动量」这句文档断言量化出来 |
+
+---
+
+## 6. 交付物 D：门禁自证（变异测试）
+
+**「测试通过」不等于「测试有效」。** 一条永远返回 PASS 的规则也能让「所有测试
+通过」成立。因此 `tools/gvpe-trace/tests/gate_mutation.rs` 对每条规则**注入一个
+已知缺陷**，断言门禁确实变红：
+
+- **合成仓库**：9 条规则各一个用例 + 1 个**阴性对照**（干净仓库必须 0 error，
+  否则「能报错」可能只是「什么都报」）；
+- **反向用例**：占位符路径（`docs/reviews/<评审类型>/DR-XXX.md`）不得被判为
+  断链；
+- **真实仓库金丝雀**：把本仓真实内容复制到临时目录，注入一个悬空编号
+  （`GVPE-DOC-4242`），断言门禁变红 —— 证明规则在真实文档密度下同样有效；
+- **真实仓库现状断言**：真实内容必须 0 error —— 这条让「门禁全绿」有意义。
+
+**结果：13/13 通过**（加上库内 26 个单测，共 39 个）。
+
+---
+
+## 7. 交付物 E：CI 接入
+
+`.github/workflows/ci.yml` 的 `pr-checks` job 新增一道门禁：
+
+```yaml
+- name: 5D 追踪闭环门禁 (gvpe-trace)
+  run: |
+    cargo run -p gvpe-trace -- check --repo .
+    cargo run -p gvpe-trace -- report --repo . --out /tmp/TRACEABILITY.md
+    diff -u docs/07_traceability/TRACEABILITY.md /tmp/TRACEABILITY.md || exit 1
+    cargo run -p gvpe-trace -- index --repo . --out /tmp/README.md
+    diff -u docs/README.md /tmp/README.md || exit 1
+```
+
+两道 diff 让**入库的生成物不可能与代码悄悄脱节**（手改矩阵会被 diff 出来）。
+
+它补的是 CI 里的空缺：原有 8 道门禁全在查「代码是否正确」，**没有一道在查
+「文档与代码是否还对得上」**。
+
+---
+
+## 8. 遗留与未做（诚实清单）
+
+| 项 | 状态 | 原因 |
+|---|---|---|
+| 设计文档**正文章节编号体系统一** | **未做** | 影响 10+ 份文档的正文重编号。本轮只把引用侧改到指向真实章节 |
+| `KNOWN_GAPS` 缺口登记的**单一真源** | **未做** | 现状是 8 个 crate 各一张表、3 种异质格式（`gvpe-island` 无状态列、`gvpe-dynamics` 是无状态编号列表）。本轮只补齐了缺失的 `gvpe-ffi` 表并修正了一条失真声明 |
+| 需求 ID（`GVPE-FR-*` / `GVPE-NFR-*`）的**代码侧引用覆盖率** | **仍为 2/20 = 10%** | 1D→5D 的需求层断链。本轮工具只覆盖「文档 ID ↔ 代码」这一层；需求 ID 体系是更大的工程 |
+| `AC-01` ~ `AC-04` 的**可验证化** | **未做** | AC-03 指向的 `gvpe-compiler` crate 不存在；AC-04 是纯文档评审 |
+| **维度继承链**（1D→2D→3D→4D→5D 可导航） | **未做** | v10 的核心交互能力，GVPE 侧需要一个前端才有意义 |
+| 归档世代（`docs/archive/`，13 份）与现行世代的**编号撞号** | **仅警告，未消除** | 13 个编号跨世代重号。门禁把它报成 T8 warning；消除它需要给归档件改号或引入世代前缀，是一次独立的归档治理 |
+| T6 孤立文档（20 份设计文档无代码引用） | **仅警告** | 多数是 post-MVP 设计与过程文档（如 `59_algorithm_pseudocode_atlas.md` 自述「用类 Python 伪代码，不直接可执行」）。需要产品/架构判定哪些该落到代码 |
+| `docs/07_traceability/TRACEABILITY.md` 的**生成物入版本控制** | 已入库，且 CI 用 diff 守住 | — |
+| **GJK 在「凸包 × 盒 重叠」上判分离**（先于本轮存在的真实缺陷） | **未修，已落档** | 属 `reg-collision` 车道在制品；数值算法级改动不宜在无独立验证时动手（§4A.2） |
+| **关节 warm-start 冲量错位一位**（先于本轮存在） | **未修，已落档** | 属 `gvpe-constraint` 车道；需先定位错位发生在写入 / 键→行映射 / 行→分量哪一层（§4A.3） |
+| **自由落体线速度偏离闭式解 50.5 倍**（先于本轮存在） | **未修，已落档** | 属 `gvpe-dynamics` 车道；物理数值正确性问题需独立推导闭式解后动手（§4A.4） |
+
+---
+
+## 9. 复现命令
+
+```bash
+cd D:\Physis\.worktrees\tune-5d
+$env:PATH = 'C:\Users\leo19\AppData\Local\Codex\cargo-1.99.0\bin;' + $env:PATH
+
+# 门禁（0 error → 退出码 0）
+cargo run -p gvpe-trace -- check --repo .
+
+# 门禁自证（39 个测试）
+cargo test -p gvpe-trace
+
+# 因果实验台（5 个测试）
+cargo test -p gvpe-it causal
+
+# 全量
+cargo clippy --workspace --all-features --all-targets -- -D warnings
+cargo test --workspace --all-features
+```
+
+---
+
+## 10. 与 v10 图集的关系
+
+本轮**没有**改动 v10 图集本身（它在 `docs/atlas-v10` 分支上，与 `dev` 无交集）。
+本轮做的是**把 v10 的方法论落到 GVPE 上**：
+
+| v10 概念 | 本轮在 GVPE 的落地 |
+|---|---|
+| traceability 矩阵（真 ID、双向、机检） | `gvpe-trace` 的 9 条规则 + 生成的 `TRACEABILITY.md` |
+| 4 道机器门禁 | 新增第 9 道（追踪闭环）+ 变异自证 |
+| 变异测试（门禁必须能失败） | `tests/gate_mutation.rs` 13 个用例 + 真实仓库金丝雀 |
+| 5D 因果实验 | `crates/gvpe-it/src/causal.rs` |
+| 确定性纪律 | 逐位比较（`f32::to_bits()`），沿用 DEC-006 |
+| canonical model（单一真源） | 部分落地（生成物 + CI diff），缺口登记的单一真源**未做** |
+| 维度继承链 | **未做** |

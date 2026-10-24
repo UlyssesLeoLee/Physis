@@ -142,8 +142,8 @@ warm-start (use previous lambda) → N × GS sweep over rows → project impulse
 
 ## 11. 关联文档
 
-- 上游：`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/01_architecture/04_architecture.md`（GVPE-DOC-04），`docs/01_architecture/02_physics_ontology.md`（GVPE-DOC-02）
-- 下游：`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/00_vision/14_performance_budget.md`（GVPE-DOC-14）
+- 上游：`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/01_architecture/04_architecture.md`（GVPE-DOC-04），`docs/00_foundation/02_physics_ontology.md`（GVPE-DOC-02）
+- 下游：`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/03_cross_cutting/14_performance_budget.md`（GVPE-DOC-14）
 
 ## 12. 审批签字
 

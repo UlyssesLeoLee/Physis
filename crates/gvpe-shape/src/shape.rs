@@ -1,6 +1,6 @@
 //! `Shape` trait + `ShapeType` enum + `ShapeHandle`。
 //!
-//! 详见 `GVPE-DOC-21` §2（形状抽象设计）。
+//! 详见 `GVPE-DOC-64` §2（形状抽象设计）。
 //!
 //! ## 设计取舍
 //!

@@ -139,8 +139,8 @@ Apply Forces → Broad Phase → Narrow Phase → Contact Generation
 ## 11. 关联文档
 
 - 上游：`docs/01_architecture/04_architecture.md`（GVPE-DOC-04）
-- 下游：`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/02_modules/07_solver_design.md`（GVPE-DOC-07），`docs/01_architecture/08_memory_design.md`（GVPE-DOC-08），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/00_vision/14_performance_budget.md`（GVPE-DOC-14）
-- 平行引用：`docs/01_architecture/03_graph_schema.md`（GVPE-DOC-03），`docs/00_vision/00_vision.md`（GVPE-DOC-00）
+- 下游：`docs/02_modules/06_collision_design.md`（GVPE-DOC-06），`docs/02_modules/07_solver_design.md`（GVPE-DOC-07），`docs/01_architecture/08_memory_design.md`（GVPE-DOC-08），`docs/01_architecture/09_parallel_design.md`（GVPE-DOC-09），`docs/03_cross_cutting/14_performance_budget.md`（GVPE-DOC-14）
+- 平行引用：`docs/01_architecture/03_graph_schema.md`（GVPE-DOC-03），`docs/00_foundation/00_vision.md`（GVPE-DOC-00）
 
 ## 12. 审批签字
 

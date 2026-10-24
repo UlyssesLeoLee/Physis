@@ -47,6 +47,7 @@
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]
 
+pub mod causal;
 pub mod fixture;
 pub mod invariant;
 pub mod physics_fixture;

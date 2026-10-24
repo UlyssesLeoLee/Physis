@@ -256,9 +256,9 @@ fn tick_melting(
 
 ## 12. 关联文档
 
-- 上游：`docs/02_modules/12_energy_wave_field_design.md`（接缝与钩子定义）、`docs/02_physics_ontology/02_physics_ontology.md` §10–§13（schema 守恒关系）、§25（DISSIPATES_TO 因果链）。
+- 上游：`docs/02_modules/12_energy_wave_field_design.md`（接缝与钩子定义）、`docs/00_foundation/02_physics_ontology.md` §10–§13（schema 守恒关系）、§25（DISSIPATES_TO 因果链）。
 - 平级：`docs/02_modules/22_vector_detailed_design.md`（向量空间签名提取器，间接消费者）。
-- 下游：`docs/02_modules/17_detailed_design.md` §4.2（integrate 调用现场）、§6（摩擦行耗散累计）、`docs/02_modules/21_graph_compiler_detailed_design.md` §21.3（受保护写入路径）。
+- 下游：`docs/04_detailed_design/17_detailed_design.md` §4.2（integrate 调用现场）、§6（摩擦行耗散累计）、`docs/04_detailed_design/21_graph_compiler_detailed_design.md` §21.3（受保护写入路径）。
 
 ## 13. 审批签字
 

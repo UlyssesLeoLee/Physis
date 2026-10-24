@@ -48,11 +48,11 @@ use core::cmp::Ordering;
 
 use gvpe_collision::{ContactManifold, ContactPoint};
 use gvpe_constraint::{
-    build_contact_rows_into, build_frame_rows, build_frame_rows_with_warm, build_joint_row,
-    build_joint_rows_into, build_joint_rows_into_with_warm, canonicalize_joint_specs,
+    build_frame_rows, build_frame_rows_with_warm, build_joint_row,
+    build_joint_rows_into_with_warm, canonicalize_joint_specs,
     canonicalize_manifolds, compare_joint_specs, compare_manifolds, BodyFrames, ContactAnchors,
     ContactConfig, ContactConstraint, ContactKey, FrameWarmStart, JointConfig, JointKey, JointKind,
-    JointLambdas, JointSpec, JointWarmStartCache, WarmStartCache, MAX_JOINT_ROWS, ROWS_PER_CONTACT,
+    JointSpec, JointWarmStartCache, WarmStartCache, MAX_JOINT_ROWS, ROWS_PER_CONTACT,
 };
 use gvpe_core::BodyHandle;
 use gvpe_math::{Quat, Vec3};
@@ -765,7 +765,7 @@ fn shuffled_inputs_yield_identical_frame_rows() {
 /// 缺 body 的流形 / 关节必须被跳过并计数，不得 panic。
 #[test]
 fn missing_bodies_are_skipped_and_counted() {
-    let (slab, a, b) = slab_with_two_bodies();
+    let (slab, _a, b) = slab_with_two_bodies();
     let missing = body(999);
     let manifold =
         ContactManifold::single(missing, b, point(Vec3::new(0.5, 0.0, 0.0), Vec3::Y, 0.01));

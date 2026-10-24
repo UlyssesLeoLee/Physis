@@ -120,9 +120,9 @@ enum MechanicalBehaviorHint {
 
 ## 12. 关联文档
 
-- 上游：`docs/02_modules/19_softbody_xpbd_design.md` §19.6（明确点名本缺口但刻意不设计）、`docs/02_physics_ontology/02_physics_ontology.md` §4（`MechanicalBehavior` 定义）。
+- 上游：`docs/02_modules/19_softbody_xpbd_design.md` §19.6（明确点名本缺口但刻意不设计）、`docs/00_foundation/02_physics_ontology.md` §4（`MechanicalBehavior` 定义）。
 - 平级：`docs/02_modules/23_energy_wave_field_process_algorithms.md`（同属「范围外但有文档」类）。
-- 下游：`docs/02_modules/21_graph_compiler_detailed_design.md` §21.4（`compile()` 显式失败信号）。
+- 下游：`docs/04_detailed_design/21_graph_compiler_detailed_design.md` §21.4（`compile()` 显式失败信号）。
 
 ## 13. 审批签字
 

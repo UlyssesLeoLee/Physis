@@ -403,7 +403,7 @@ DDD Review(步骤 52)可直接打回。
 | 120 | 维护 | 变更管理 | 変更管理 | Change | （PR + review + merge） | 📋 | 流程定义见 §11.32。 |
 | 121 | 维护 | 构成管理 | 構成管理 | CM | （git + tag + crates.io） | 📋 | 流程定义见 §11.33。 |
 | 122 | 维护 | Patch 适用 | パッチ適用 | Patch | （semver patch） | 📋 | 流程定义见 §11.34。 |
-| 123 | 维护 | 脆弱性对应 | 脆弱性対応 | Vulnerability | （RUSTSEC + `cargo deny` + `cargo audit`） | ✅ | 漏洞响应在 `GVPE-DOC-26` §QA-T-08 + 流程定义 §11.35。 |
+| 123 | 维护 | 脆弱性对应 | 脆弱性対応 | Vulnerability | （RUSTSEC + `cargo deny` + `cargo audit`） | ✅ | 漏洞响应在 `GVPE-DOC-26` §QA-T-08 + 流程定义（本文件 §11.35）。 |
 | 124 | 维护 | 改修 | 改修 | Maintenance | （PR 流程） | 📋 | 流程定义见 §11.36。 |
 | 125 | 维护 | 紧急改修 | 緊急改修 | Hotfix | （hotfix 分支流程） | 📋 | 流程定义见 §11.37。 |
 | 126 | 维护 | 回归测试 | リグレッションテスト | Regression | `GVPE-DOC-15` §6 | ✅ | 回归测试在 15 号。 |
@@ -919,7 +919,7 @@ DDD Review(步骤 52)可直接打回。
 | DEC-005 | 核心 crate panic 政策 | **panic = bug**（视为代码错误，CI 测试覆盖）；冷路径（场景加载 / 配置解析）允许 panic；FFI 边界 `catch_unwind` + `panic = "abort"` | `D-26 §18.7.1`, `D-26 §18.8` | QA-F-02, QA-F-03 |
 | DEC-004 | C ABI 版本号机制 | `extern "C" fn gvpe_abi_version() -> u32`，返回 `GVPE_ABI_VERSION` 编译期常量；集成方启动时检查 | `D-10 §10` | QA-F-01 |
 | DEC-003 | CCD MVP 范围 | **推迟到 Phase 2**；MVP 仅离散 broad + narrow phase | `D-18 §18`, `D-13 §13` | QA-I-04 |
-| DEC-002 | `PhysicsSignature` 组合查询 API 形状 | 闭 enum `SignatureQuery`，变体 `And(Vec<SubQuery>)` / `Or(Vec<SubQuery>)` / `Not(Box<SubQuery>)` / 子类型 `SubQuery::Material(...)` 等；类型层 `#[non_exhaustive]` | `D-11 §11.6` | QA-D-03, QA-VEC-002 |
+| DEC-002 | `PhysicsSignature` 组合查询 API 形状 | 闭 enum `SignatureQuery`，变体 `And(Vec<SubQuery>)` / `Or(Vec<SubQuery>)` / `Not(Box<SubQuery>)` / 子类型 `SubQuery::Material(...)` 等；类型层 `#[non_exhaustive]` | `D-11 §11.1` | QA-D-03, QA-VEC-002 |
 | DEC-001 | MSRV 首发版本 | **1.75.0**（stable，patch 锁定），`rust-toolchain.toml` 同步 —— **2026-10-06 修订为 `1.98.1`**，见 §16.3 变更记录 `DEC-001-R1` | `D-26 §18.2.1` | QA-T-06, QA-T-13 |
 
 ### 16.2 决策详情
