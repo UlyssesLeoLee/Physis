@@ -298,7 +298,13 @@ pub fn render_index(analysis: &Analysis) -> String {
         entries.sort_by_key(|e| e.id);
         for entry in entries {
             let count = code_counts.get(&entry.id).copied().unwrap_or(0);
-            let marker = if count == 0 { " ⚠ 未被代码引用" } else { "" };
+            // 「未被代码引用」的标记只对**设计语料**有意义（与规则 T6 同口径）：
+            // 流程 / 模板类文档本就不该被代码引用，标出来只是噪声。
+            let marker = if count == 0 && crate::rules::is_design_corpus(&entry.path) {
+                " ⚠ 未被代码引用"
+            } else {
+                ""
+            };
             let _ = writeln!(
                 out,
                 "| GVPE-DOC-{:02} | [`{}`]({}) | {}{} | {} |",

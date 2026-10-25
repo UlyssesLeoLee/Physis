@@ -71,39 +71,40 @@
 
 | 编号 | 文档 | 标题 | 代码引用 |
 |---|---|---|---|
-| GVPE-DOC-13 | [`13_3dgs_future_design.md`](docs/05_future/13_3dgs_future_design.md) | GVPE — 3DGS 物理反演未来设计（基本設計書） ⚠ 未被代码引用 | 0 |
+| GVPE-DOC-13 | [`13_3dgs_future_design.md`](docs/05_future/13_3dgs_future_design.md) | GVPE — 3DGS 物理反演未来设计（基本設計書） | 0 |
 
 ## `docs/06_process/`
 
 | 编号 | 文档 | 标题 | 代码引用 |
 |---|---|---|---|
-| GVPE-DOC-28 | [`28_workflow.md`](docs/06_process/28_workflow.md) | GVPE — 工程工作流基线（基本設計書） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-29 | [`29_unit_test_spec_template.md`](docs/06_process/29_unit_test_spec_template.md) | 单元测试规格书模板（Unit Test Spec Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-30 | [`30_integration_test_spec_template.md`](docs/06_process/30_integration_test_spec_template.md) | 集成测试规格书模板（Integration Test Spec Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-31 | [`31_pilot_integration_agreement.md`](docs/06_process/31_pilot_integration_agreement.md) | 集成方 Pilot 协议模板（Integration Partner Pilot Agreement） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-32 | [`32_system_test_spec_template.md`](docs/06_process/32_system_test_spec_template.md) | 系统测试规格书模板（System Test Spec Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-33 | [`33_typical_game_scenarios.md`](docs/06_process/33_typical_game_scenarios.md) | 典型游戏场景库（Typical Game Scenarios） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-34 | [`34_uat_plan_template.md`](docs/06_process/34_uat_plan_template.md) | 验收测试计划模板（UAT Plan Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-35 | [`35_uat_spec_template.md`](docs/06_process/35_uat_spec_template.md) | 验收测试规格书模板（UAT Spec Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-36 | [`36_project_plan.md`](docs/06_process/36_project_plan.md) | GVPE 项目计划（Project Plan） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-37 | [`37_pr_template.md`](docs/06_process/37_pr_template.md) | Pull Request 模板（PR Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-38 | [`38_code_review_checklist.md`](docs/06_process/38_code_review_checklist.md) | Code Review 详细清单（Code Review Checklist） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-39 | [`39_release_checklist.md`](docs/06_process/39_release_checklist.md) | Release Checklist(发布检查清单) ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-40 | [`40_postmortem_template.md`](docs/06_process/40_postmortem_template.md) | 事故复盘模板（Postmortem Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-41 | [`41_design_review_template.md`](docs/06_process/41_design_review_template.md) | 设计评审模板（Design Review Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-42 | [`42_change_request_form.md`](docs/06_process/42_change_request_form.md) | 变更请求单（Change Request Form, CR） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-43 | [`43_hypercare_plan_template.md`](docs/06_process/43_hypercare_plan_template.md) | Hypercare 计划模板（Hypercare Plan Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-44 | [`44_hotfix_runbook.md`](docs/06_process/44_hotfix_runbook.md) | Hotfix Runbook（紧急修复操作手册） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-45 | [`45_retrospective_template.md`](docs/06_process/45_retrospective_template.md) | 回顾模板（Retrospective / KPT Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-46 | [`46_closure_report_template.md`](docs/06_process/46_closure_report_template.md) | 项目完成报告 / 收尾报告模板（Closure Report Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-47 | [`47_kt_plan_template.md`](docs/06_process/47_kt_plan_template.md) | 知识移交计划模板（Knowledge Transfer Plan Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-48 | [`48_acceptance_certificate_template.md`](docs/06_process/48_acceptance_certificate_template.md) | 验收证书模板（Acceptance Certificate Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-49 | [`49_meeting_notes_template.md`](docs/06_process/49_meeting_notes_template.md) | 会议纪要模板（Meeting Notes Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-50 | [`50_status_report_template.md`](docs/06_process/50_status_report_template.md) | 状态报告模板（Status Report Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-51 | [`51_wbs_template.md`](docs/06_process/51_wbs_template.md) | WBS 模板（Work Breakdown Structure Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-52 | [`52_security_advisory_response.md`](docs/06_process/52_security_advisory_response.md) | 安全公告响应程序（Security Advisory Response Procedure） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-53 | [`53_test_summary_report_template.md`](docs/06_process/53_test_summary_report_template.md) | 测试总结报告模板（Test Summary Report Template） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-54 | [`54_qa_audit_report_template.md`](docs/06_process/54_qa_audit_report_template.md) | 质量审计报告模板（QA Audit Report Template） ⚠ 未被代码引用 | 0 |
+| GVPE-DOC-28 | [`28_workflow.md`](docs/06_process/28_workflow.md) | GVPE — 工程工作流基线（基本設計書） | 0 |
+| GVPE-DOC-29 | [`29_unit_test_spec_template.md`](docs/06_process/29_unit_test_spec_template.md) | 单元测试规格书模板（Unit Test Spec Template） | 0 |
+| GVPE-DOC-30 | [`30_integration_test_spec_template.md`](docs/06_process/30_integration_test_spec_template.md) | 集成测试规格书模板（Integration Test Spec Template） | 0 |
+| GVPE-DOC-31 | [`31_pilot_integration_agreement.md`](docs/06_process/31_pilot_integration_agreement.md) | 集成方 Pilot 协议模板（Integration Partner Pilot Agreement） | 0 |
+| GVPE-DOC-32 | [`32_system_test_spec_template.md`](docs/06_process/32_system_test_spec_template.md) | 系统测试规格书模板（System Test Spec Template） | 0 |
+| GVPE-DOC-33 | [`33_typical_game_scenarios.md`](docs/06_process/33_typical_game_scenarios.md) | 典型游戏场景库（Typical Game Scenarios） | 0 |
+| GVPE-DOC-34 | [`34_uat_plan_template.md`](docs/06_process/34_uat_plan_template.md) | 验收测试计划模板（UAT Plan Template） | 0 |
+| GVPE-DOC-35 | [`35_uat_spec_template.md`](docs/06_process/35_uat_spec_template.md) | 验收测试规格书模板（UAT Spec Template） | 0 |
+| GVPE-DOC-36 | [`36_project_plan.md`](docs/06_process/36_project_plan.md) | GVPE 项目计划（Project Plan） | 0 |
+| GVPE-DOC-37 | [`37_pr_template.md`](docs/06_process/37_pr_template.md) | Pull Request 模板（PR Template） | 0 |
+| GVPE-DOC-38 | [`38_code_review_checklist.md`](docs/06_process/38_code_review_checklist.md) | Code Review 详细清单（Code Review Checklist） | 0 |
+| GVPE-DOC-39 | [`39_release_checklist.md`](docs/06_process/39_release_checklist.md) | Release Checklist(发布检查清单) | 0 |
+| GVPE-DOC-40 | [`40_postmortem_template.md`](docs/06_process/40_postmortem_template.md) | 事故复盘模板（Postmortem Template） | 0 |
+| GVPE-DOC-41 | [`41_design_review_template.md`](docs/06_process/41_design_review_template.md) | 设计评审模板（Design Review Template） | 0 |
+| GVPE-DOC-42 | [`42_change_request_form.md`](docs/06_process/42_change_request_form.md) | 变更请求单（Change Request Form, CR） | 0 |
+| GVPE-DOC-43 | [`43_hypercare_plan_template.md`](docs/06_process/43_hypercare_plan_template.md) | Hypercare 计划模板（Hypercare Plan Template） | 0 |
+| GVPE-DOC-44 | [`44_hotfix_runbook.md`](docs/06_process/44_hotfix_runbook.md) | Hotfix Runbook（紧急修复操作手册） | 0 |
+| GVPE-DOC-45 | [`45_retrospective_template.md`](docs/06_process/45_retrospective_template.md) | 回顾模板（Retrospective / KPT Template） | 0 |
+| GVPE-DOC-46 | [`46_closure_report_template.md`](docs/06_process/46_closure_report_template.md) | 项目完成报告 / 收尾报告模板（Closure Report Template） | 0 |
+| GVPE-DOC-47 | [`47_kt_plan_template.md`](docs/06_process/47_kt_plan_template.md) | 知识移交计划模板（Knowledge Transfer Plan Template） | 0 |
+| GVPE-DOC-48 | [`48_acceptance_certificate_template.md`](docs/06_process/48_acceptance_certificate_template.md) | 验收证书模板（Acceptance Certificate Template） | 0 |
+| GVPE-DOC-49 | [`49_meeting_notes_template.md`](docs/06_process/49_meeting_notes_template.md) | 会议纪要模板（Meeting Notes Template） | 0 |
+| GVPE-DOC-50 | [`50_status_report_template.md`](docs/06_process/50_status_report_template.md) | 状态报告模板（Status Report Template） | 0 |
+| GVPE-DOC-51 | [`51_wbs_template.md`](docs/06_process/51_wbs_template.md) | WBS 模板（Work Breakdown Structure Template） | 0 |
+| GVPE-DOC-52 | [`52_security_advisory_response.md`](docs/06_process/52_security_advisory_response.md) | 安全公告响应程序（Security Advisory Response Procedure） | 0 |
+| GVPE-DOC-53 | [`53_test_summary_report_template.md`](docs/06_process/53_test_summary_report_template.md) | 测试总结报告模板（Test Summary Report Template） | 0 |
+| GVPE-DOC-54 | [`54_qa_audit_report_template.md`](docs/06_process/54_qa_audit_report_template.md) | 质量审计报告模板（QA Audit Report Template） | 0 |
+| GVPE-DOC-65 | [`65_wbs_5d_baseline.md`](docs/06_process/65_wbs_5d_baseline.md) | 5D 追踪闭环落地 WBS（Work Breakdown Structure） | 0 |
 
 ## 相关产物
 

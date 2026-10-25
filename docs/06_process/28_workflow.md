@@ -762,6 +762,10 @@ DDD Review(步骤 52)可直接打回。
 - **分解粒度**：每个 crate = 一个 work package；crate 内每个模块 = 一个 work item；
 - **跟踪**：GitHub Projects 或等价工具；
 - **更新频率**：每周。
+- **本仓 WBS 实例**：`docs/06_process/65_wbs_5d_baseline.md`（`WBS-001`，
+  Phase 1 稳态化 · 5D 追踪闭环落地与质量基线修复）。
+  该实例的 L2 是**工作流包**而非 crate（该阶段不新增 crate），偏离模板之处已在
+  其 §2 写明理由；**通用 MVP WBS（按 crate 分解）仍是空白**，登记为其 1.6.4。
 
 ### 11.42 进度管理（133）
 
