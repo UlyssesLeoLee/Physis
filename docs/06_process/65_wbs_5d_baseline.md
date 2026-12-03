@@ -210,6 +210,16 @@
   **修掉 2 个会让 CI 必红的缺陷**（生成物含平台原生路径分隔符；新文件未过 rustfmt）；
   **因果实验台的 warm-start 绊线从「恒真」改为「有前提、有对照」**。
 - 🔴 失败测试由 **3 条降为 1 条**（仅 GJK，已交出可复现机制）。
+- 🔴 **1.1.1（合入 `dev`）暂缓**：2026-12-03 实测，`dev` 工作树里有**别的会话正在作业**
+  （两个文件在 1 分钟前刚被改动，且有 cargo / git 进程在跑），
+  `git merge` 会以「local changes would be overwritten」拒绝。
+  **该工作树的未提交改动不是本轮的在制品，不应由本轮代为 stash / 提交 / 丢弃。**
+  待其空闲后执行（**已实测为快进、可无冲突**）：
+  `git -C <dev 工作树> merge --ff-only tune/5d-traceability`
+  （`dev` 是 `tune/5d-traceability` 的祖先；dev 工作树里未提交的
+  `crates/gvpe-collision/tests/narrow_phase_regression.rs` 与本分支版本**逐字节相同**
+  （同为 blob `04be73e`），`crates/gvpe-memory/tests/integration_allocator_limits.rs`
+  本分支未触及 ⇒ 两者都不构成冲突源）。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 
