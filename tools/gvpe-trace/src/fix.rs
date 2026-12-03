@@ -43,7 +43,8 @@ impl PathRepair {
 /// **恰好**对应一个真实文件，则该文件就是正确目标；0 个或多个候选都
 /// 不自动修（避免把引用改到一个「看起来像」的文件上）。
 #[must_use]
-pub fn plan_repairs(analysis: &Analysis) -> Vec<PathRepair> {    let mut by_basename: BTreeMap<String, Vec<String>> = BTreeMap::new();
+pub fn plan_repairs(analysis: &Analysis) -> Vec<PathRepair> {
+    let mut by_basename: BTreeMap<String, Vec<String>> = BTreeMap::new();
     collect_markdown(
         &analysis.repo_root.join("docs"),
         &analysis.repo_root,
@@ -70,11 +71,7 @@ pub fn plan_repairs(analysis: &Analysis) -> Vec<PathRepair> {    let mut by_base
     grouped
         .into_iter()
         .map(|(broken, occurrences)| {
-            let basename = broken
-                .rsplit('/')
-                .next()
-                .unwrap_or(&broken)
-                .to_string();
+            let basename = broken.rsplit('/').next().unwrap_or(&broken).to_string();
             let correct = match by_basename.get(&basename) {
                 Some(candidates) if candidates.len() == 1 => Some(candidates[0].clone()),
                 _ => None,

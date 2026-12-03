@@ -75,6 +75,24 @@ pub struct DocPathRef {
     pub path: String,
 }
 
+/// 一次 Markdown 相对链接引用（形如 `[文字](../foo/bar.md)`）。
+///
+/// # 为什么单独建模
+///
+/// 链接目标**不带文档编号**时（T3 看不见）也**不在反引号里**时（T9 看不见），
+/// 断链就完全逃出了门禁的视野。见 [`crate::model::Rule::BrokenMarkdownLink`]。
+#[derive(Debug, Clone)]
+pub struct LinkRef {
+    /// 引用所在文件（相对仓库根）。
+    pub file: PathBuf,
+    /// 引用所在行号（1 起）。
+    pub line: usize,
+    /// 链接原文（相对**引用所在文件**）。
+    pub target: String,
+    /// 解析后的目标路径（相对仓库根）。
+    pub resolved: PathBuf,
+}
+
 /// 一个**无归属**的章节锚点。
 ///
 /// 出现了 `§N`，但它既不紧邻任何文档 ID、也不是显式自引用 ——
@@ -98,6 +116,8 @@ pub struct ScanResult {
     pub doc: Vec<Reference>,
     /// 文档路径引用（两类来源都有）。
     pub doc_paths: Vec<DocPathRef>,
+    /// Markdown 相对链接引用（规则 T10 的输入）。
+    pub markdown_links: Vec<LinkRef>,
     /// 无归属的章节锚点个数（出现了 `§N`，但既不紧邻文档 ID、也不是自引用）。
     pub unanchored_anchors: usize,
     /// 无归属的章节锚点明细。
@@ -132,7 +152,10 @@ pub fn scan_repo(
             let mut files = Vec::new();
             collect_files(&dir, &mut files)?;
             for file in files {
-                let ext = file.extension().and_then(std::ffi::OsStr::to_str).unwrap_or("");
+                let ext = file
+                    .extension()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .unwrap_or("");
                 if ext != "rs" && ext != "toml" {
                     continue;
                 }
@@ -143,10 +166,9 @@ pub fn scan_repo(
                 result.code.extend(references);
                 result.unanchored_anchors += loose.len();
                 result.loose_anchors.extend(loose);
-                result.doc_paths.extend(scan_doc_paths(
-                    &fs::read_to_string(&file)?,
-                    &rel,
-                ));
+                result
+                    .doc_paths
+                    .extend(scan_doc_paths(&fs::read_to_string(&file)?, &rel));
             }
         }
     }
@@ -172,6 +194,10 @@ pub fn scan_repo(
             result
                 .doc_paths
                 .extend(scan_doc_paths(&fs::read_to_string(&file)?, &rel));
+            // Markdown 相对链接（T10）：断链类缺陷的最后一道网。
+            result
+                .markdown_links
+                .extend(scan_markdown_links(&fs::read_to_string(&file)?, &rel));
         }
     }
     Ok(result)
@@ -307,9 +333,7 @@ pub fn scan_text_with_self(
                 // §1.A 即本文档）」会被误判为指向当前文档。
                 if contains_self_marker(&gap) && !gap.contains("docs/") {
                     is_self = true;
-                    chosen = Some(
-                        self_doc_id.map_or((index, hit.id), |self_id| (index, self_id)),
-                    );
+                    chosen = Some(self_doc_id.map_or((index, hit.id), |self_id| (index, self_id)));
                     break;
                 }
                 if !contains_terminator(&gap) {
@@ -346,9 +370,9 @@ pub fn scan_text_with_self(
 
     // 合并自引用锚点：并入同文件同行同编号的引用；没有就新建一条。
     for ((id, line_no), sections) in self_sections {
-        let existing = out.iter_mut().find(|r| {
-            r.doc_id == id && r.file == rel && r.line == line_no
-        });
+        let existing = out
+            .iter_mut()
+            .find(|r| r.doc_id == id && r.file == rel && r.line == line_no);
         match existing {
             Some(reference) => reference.sections.extend(sections),
             None => out.push(Reference {
@@ -371,6 +395,96 @@ pub fn scan_text(content: &str, rel: &Path, origin: Origin) -> Vec<Reference> {
     scan_text_with_self(content, rel, origin, None).0
 }
 
+/// 扫描 Markdown 相对链接（`[文字](目标.md)`）。
+///
+/// # 判定口径
+///
+/// - 只看**相对**链接：绝对 URL（`http(s):` / `mailto:`）与纯锚点
+///   （`#章节`）一律跳过 —— 它们不指向仓库内文件。
+/// - 只看指向 **`.md`** 的目标：文档链接是本工具的管辖范围；图片等
+///   其它资源类型不在其列（避免噪声）。
+/// - `#片段` 后缀先剥掉再判存在性（`foo.md#§3` 的目标是 `foo.md`）。
+/// - **目标按「引用所在文件的目录」解析** —— 这正是 Markdown 渲染器的行为，
+///   也是链接失效最常见的原因（把仓库根相对路径写进了子目录里的文件）。
+#[must_use]
+pub fn scan_markdown_links(content: &str, rel: &Path) -> Vec<LinkRef> {
+    let mut out = Vec::new();
+    let base = rel.parent().unwrap_or_else(|| Path::new(""));
+    for (idx, line) in content.lines().enumerate() {
+        let code_spans = backtick_spans(line);
+        for (target, at) in link_targets(line) {
+            // **代码块里的方括号不是链接**：文档里大量用 `` `[文字](目标.md)` ``
+            // 这种写法来**举例说明**链接语法 —— 那不是链接，是文字。
+            if code_spans
+                .iter()
+                .any(|(start, end)| at > *start && at < *end)
+            {
+                continue;
+            }
+            let Some(clean) = target.split('#').next() else {
+                continue;
+            };
+            if clean.is_empty() || !clean.to_ascii_lowercase().ends_with(".md") {
+                continue;
+            }
+            let resolved = base.join(clean);
+            out.push(LinkRef {
+                file: rel.to_path_buf(),
+                line: idx + 1,
+                target: clean.to_string(),
+                resolved,
+            });
+        }
+    }
+    out
+}
+
+/// 取出本行里所有 Markdown 链接的目标（`[文字](目标)` 的「目标」部分）
+/// 及其**位置**（圆括号那一段的字节偏移），位置用于判断它是否落在代码块里。
+///
+/// 手写扫描而不是用正则：仓库里有大量中文，且链接文字里可能带 `]`，
+/// 正则的贪婪/惰性匹配在这里容易踩坑。实现口径与 `CommonMark` 的
+/// 「行内链接」一致：取「方括号 + 圆括号」之间的**最短配对**。
+fn link_targets(line: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b']' && bytes[i + 1] == b'(' {
+            let at = i;
+            // 跳过可选的标题部分：`](target "title")`
+            let mut j = i + 2;
+            let start = j;
+            let mut depth = 1usize;
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if j < bytes.len() && j > start {
+                let raw = line[start..j].trim();
+                // 去掉可能存在的标题：`path "title"`
+                let target = raw.split_whitespace().next().unwrap_or("");
+                if !target.is_empty() {
+                    out.push((target.to_string(), at));
+                }
+            }
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 /// 扫描反引号内的文档路径引用。
 #[must_use]
 pub fn scan_doc_paths(content: &str, rel: &Path) -> Vec<DocPathRef> {
@@ -380,7 +494,13 @@ pub fn scan_doc_paths(content: &str, rel: &Path) -> Vec<DocPathRef> {
             let content_span = &line[start..end];
             for token in content_span.split_whitespace() {
                 let token = token.trim_matches(|c: char| {
-                    c == ',' || c == ';' || c == '，' || c == '；' || c == '。' || c == '（' || c == '）'
+                    c == ','
+                        || c == ';'
+                        || c == '，'
+                        || c == '；'
+                        || c == '。'
+                        || c == '（'
+                        || c == '）'
                 });
                 if token.starts_with("docs/") && token.to_ascii_lowercase().ends_with(".md") {
                     out.push(DocPathRef {
@@ -645,8 +765,10 @@ mod tests {
             Origin::Code,
         );
         assert_eq!(refs.len(), 2);
-        let by_id: BTreeMap<u32, Vec<String>> =
-            refs.iter().map(|r| (r.doc_id, r.sections.clone())).collect();
+        let by_id: BTreeMap<u32, Vec<String>> = refs
+            .iter()
+            .map(|r| (r.doc_id, r.sections.clone()))
+            .collect();
         assert_eq!(
             by_id.get(&3).map(Vec::as_slice),
             Some(&["9.1".to_string()][..])
@@ -719,8 +841,10 @@ mod tests {
             Origin::Doc,
             Some(26),
         );
-        let by_id: BTreeMap<u32, Vec<String>> =
-            refs.iter().map(|r| (r.doc_id, r.sections.clone())).collect();
+        let by_id: BTreeMap<u32, Vec<String>> = refs
+            .iter()
+            .map(|r| (r.doc_id, r.sections.clone()))
+            .collect();
         assert_eq!(
             by_id.get(&26).map(Vec::as_slice),
             Some(&["18.13".to_string()][..])
@@ -748,7 +872,9 @@ mod tests {
         assert_eq!(loose.len(), 1);
         assert_eq!(loose[0].section, "14");
         assert!(
-            !refs.iter().any(|r| r.doc_id == 26 && r.sections.iter().any(|s| s == "14")),
+            !refs
+                .iter()
+                .any(|r| r.doc_id == 26 && r.sections.iter().any(|s| s == "14")),
             "§14 不得挂到 D-26 上"
         );
     }

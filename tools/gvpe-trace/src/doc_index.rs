@@ -211,10 +211,7 @@ impl DocIndex {
 
     /// 现行世代的全部条目（按编号、再按路径排序）。
     pub fn current_entries(&self) -> Vec<&DocEntry> {
-        self.current
-            .values()
-            .flatten()
-            .collect::<Vec<_>>()
+        self.current.values().flatten().collect::<Vec<_>>()
     }
 
     /// 归档世代的全部条目。
@@ -249,7 +246,14 @@ impl DocIndex {
 
 /// 计算 `path` 相对 `root` 的路径，失败返回 `None`。
 ///
-/// 输出统一用 `/` 分隔，避免 Windows 上 `\` 与 `/` 混用导致的比较失败。
+/// # 分隔符
+///
+/// 返回的是**原生 `PathBuf`**（Windows 上是 `\`、Linux 上是 `/`）——
+/// 注释里原先写「输出统一用 `/` 分隔」是**不成立的**：`PathBuf::push`
+/// 走的是平台分隔符。
+///
+/// 因此**凡是把它渲染成文本的地方，一律走 [`crate::model::slash_path`]**；
+/// 需要做**比较**时（例如 [`DocIndex::by_path`]），两侧都归一化成 `/` 再比。
 #[must_use]
 pub fn rel_path(root: &Path, path: &Path) -> Option<PathBuf> {
     let rel = path.strip_prefix(root).ok()?;
@@ -328,16 +332,31 @@ mod tests {
         assert_eq!(parse_doc_id("07_solver_design.md"), Ok(7));
         assert_eq!(parse_doc_id("00_vision.md"), Ok(0));
         assert_eq!(parse_doc_id("21_shape_basic_design.md"), Ok(21));
-        assert_eq!(parse_doc_id("README.md"), Err(IdParseError::NoNumericPrefix));
-        assert_eq!(parse_doc_id("TRACEABILITY.md"), Err(IdParseError::NoNumericPrefix));
+        assert_eq!(
+            parse_doc_id("README.md"),
+            Err(IdParseError::NoNumericPrefix)
+        );
+        assert_eq!(
+            parse_doc_id("TRACEABILITY.md"),
+            Err(IdParseError::NoNumericPrefix)
+        );
     }
 
     #[test]
     fn heading_section_extracts_leading_number() {
-        assert_eq!(heading_section("6. 系统架构 / 模块设计").as_deref(), Some("6"));
-        assert_eq!(heading_section("6.1 第一世代（MVP）").as_deref(), Some("6.1"));
+        assert_eq!(
+            heading_section("6. 系统架构 / 模块设计").as_deref(),
+            Some("6")
+        );
+        assert_eq!(
+            heading_section("6.1 第一世代（MVP）").as_deref(),
+            Some("6.1")
+        );
         assert_eq!(heading_section("0. 文档元数据").as_deref(), Some("0"));
-        assert_eq!(heading_section("7.1 Generation 1 (MVP)").as_deref(), Some("7.1"));
+        assert_eq!(
+            heading_section("7.1 Generation 1 (MVP)").as_deref(),
+            Some("7.1")
+        );
         assert_eq!(heading_section("正文"), None);
         assert_eq!(heading_section(""), None);
     }

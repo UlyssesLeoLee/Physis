@@ -208,6 +208,55 @@ fn t9_detects_broken_doc_path() {
 }
 
 #[test]
+fn t10_detects_broken_markdown_link() {
+    // T10：Markdown 相对链接的目标不存在。
+    //
+    // 这一类缺陷 T3 / T9 都看不见（链接文字是文件名 ⇒ 没有编号；
+    // 目标在圆括号里 ⇒ 不在反引号里），所以必须有自己的变异用例。
+    let root = mini_repo("t10");
+    fs::write(
+        root.join("docs/00_foundation/01_requirements.md"),
+        "# 需求\n\n## 0. 元数据\n\n见 [不存在的文档](99_不存在.md)。\n",
+    )
+    .expect("写文件失败");
+    assert_rule_fires(&root, Rule::BrokenMarkdownLink);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn t10_ignores_placeholder_markdown_link() {
+    // 反向用例：占位符链接（`docs/reviews/<评审类型>/DR-XXX.md`）指向的是
+    // 「将来要建的文件」，不是断链 —— 门禁若把它当缺陷就会噪声化。
+    let root = mini_repo("t10-placeholder");
+    fs::write(
+        root.join("docs/00_foundation/01_requirements.md"),
+        "# 需求\n\n## 0. 元数据\n\n见 [评审记录](docs/reviews/<评审类型>/DR-XXX.md)。\n",
+    )
+    .expect("写文件失败");
+    let found = findings(&root);
+    assert!(
+        !found.contains(&Rule::BrokenMarkdownLink),
+        "占位符链接不应被判为断链，实际报出：{found:?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn t10_detects_link_written_with_repo_root_relative_path_in_a_subdirectory() {
+    // 这一条是 2026-12-03 对抗审查实测到的真实事故形态：
+    // 位于 `docs/` 的文件里写了**仓库根相对**路径 ⇒ 渲染时被解析成
+    // `docs/docs/...` ⇒ 每一条都是死链。
+    let root = mini_repo("t10-root-relative");
+    fs::write(
+        root.join("docs/README.md"),
+        "# 索引\n\n- [`01_requirements.md`](docs/00_foundation/01_requirements.md)\n",
+    )
+    .expect("写文件失败");
+    assert_rule_fires(&root, Rule::BrokenMarkdownLink);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn placeholder_paths_are_not_reported_as_broken() {
     // 反向用例：占位符路径（`docs/reviews/<类型>/DR-XXX.md`）不是断链，
     // 门禁若把它当缺陷就会噪声化。
@@ -241,7 +290,27 @@ fn real_repo_root() -> PathBuf {
 /// 把真实仓库里门禁需要的内容复制到临时目录。
 ///
 /// 只复制 `docs/**.md` 与 `crates/**` 的 `.rs` / `Cargo.toml` —— 门禁只读这些。
+///
+/// # 仓库根的 `.md` 也要复制
+///
+/// 文档里存在**指向仓库根**的相对链接（例：`docs/06_process/` 下的
+/// `39_release_checklist.md` 里，文字是 `BUILD_VERIFICATION.md`、
+/// 目标是 `../../BUILD_VERIFICATION.md`）。
+/// 只复制 `docs/` 的话，链接目标在临时副本里就不存在 ⇒ 规则 T10 会报出
+/// **假阳性** ⇒ 「真实仓库是干净的」这条断言会因为**量具的缺陷**而红，
+/// 而不是因为被测物有缺陷。
+///
+/// （实测事故 2026-12-03：正是这个遗漏让 T10 的「真实仓库现状」断言
+///  先红了一次 —— 报的却是真实仓库里**并不存在**的断链。）
 fn copy_repo_content(source: &Path, target: &Path) {
+    // 仓库根的 `.md`（README / BUILD_VERIFICATION / CHANGELOG ...）
+    for entry in fs::read_dir(source).expect("读仓库根失败") {
+        let entry = entry.expect("读目录项失败");
+        let path = entry.path();
+        if path.is_file() && path.extension().and_then(std::ffi::OsStr::to_str) == Some("md") {
+            fs::copy(&path, target.join(entry.file_name())).expect("复制文件失败");
+        }
+    }
     for entry in fs::read_dir(source.join("docs")).expect("读 docs 失败") {
         let entry = entry.expect("读目录项失败");
         let path = entry.path();
@@ -311,6 +380,37 @@ fn real_repo_canary_detects_injected_dangling_id() {
     assert!(
         found.contains(&Rule::DanglingDocId),
         "真实内容上注入悬空编号后，门禁必须报错；实际报出：{found:?}"
+    );
+    let _ = fs::remove_dir_all(&target);
+}
+
+#[test]
+fn real_repo_canary_detects_injected_broken_markdown_link() {
+    // 金丝雀（第二类）：在**真实文档**里注入一条断链，门禁必须变红。
+    //
+    // 第一条金丝雀证明的是「悬空编号」这一类；这一条证明「相对链接断链」
+    // 这一类在真实文档密度下同样有效 —— 而后者正是 2026-12-03 对抗审查
+    // 发现的漏网形态（工具自己生成的 `docs/README.md` 里 66 条链接全断，
+    // 门禁却报 0 error）。
+    let source = real_repo_root();
+    let mut target = std::env::temp_dir();
+    target.push(format!("gvpe-trace-canary-link-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&target);
+    fs::create_dir_all(&target).expect("建目录失败");
+    copy_repo_content(&source, &target);
+
+    let injection = target.join("docs/00_foundation/01_requirements.md");
+    let original = fs::read_to_string(&injection).expect("读文件失败");
+    fs::write(
+        &injection,
+        format!("{original}\n\n[注入的断链](99_注入的不存在.md)\n"),
+    )
+    .expect("写文件失败");
+
+    let found = findings(&target);
+    assert!(
+        found.contains(&Rule::BrokenMarkdownLink),
+        "真实内容上注入断链后，门禁必须报错；实际报出：{found:?}"
     );
     let _ = fs::remove_dir_all(&target);
 }

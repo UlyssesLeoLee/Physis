@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::doc_index::DocIndex;
-use crate::model::{Finding, Location, Reference, Rule};
+use crate::model::{slash_path, Finding, Location, Reference, Rule};
 use crate::scan::ScanResult;
 
 /// 规则判定的输入。
@@ -37,6 +37,7 @@ pub fn evaluate(input: &RuleInput<'_>) -> Vec<Finding> {
     findings.extend(rule_id_case_inconsistency(input));
     findings.extend(rule_archive_id_collision(input));
     findings.extend(rule_broken_doc_path(input));
+    findings.extend(rule_broken_markdown_link(input));
     findings.sort_by(|a, b| {
         a.rule
             .code()
@@ -98,7 +99,7 @@ fn rule_archive_id_leak(input: &RuleInput<'_>) -> Vec<Finding> {
                 .index
                 .archive(id)
                 .iter()
-                .map(|d| d.path.display().to_string())
+                .map(|d| slash_path(&d.path))
                 .collect();
             Finding {
                 rule: Rule::ArchiveIdLeak,
@@ -124,7 +125,7 @@ fn rule_duplicate_doc_id(input: &RuleInput<'_>) -> Vec<Finding> {
                 .index
                 .current(id)
                 .iter()
-                .map(|d| d.path.display().to_string())
+                .map(|d| slash_path(&d.path))
                 .collect();
             Finding {
                 rule: Rule::DuplicateDocId,
@@ -163,9 +164,9 @@ fn rule_broken_anchor_link(input: &RuleInput<'_>) -> Vec<Finding> {
                 severity: Rule::BrokenAnchorLink.severity(),
                 message: format!(
                     "链接目标文件不存在：{} → {}（解析为 {}）",
-                    reference.file.display(),
+                    slash_path(&reference.file),
                     link,
-                    resolved.display()
+                    slash_path(&resolved)
                 ),
                 locations: vec![location_of(reference)],
             });
@@ -177,9 +178,9 @@ fn rule_broken_anchor_link(input: &RuleInput<'_>) -> Vec<Finding> {
                 severity: Rule::BrokenAnchorLink.severity(),
                 message: format!(
                     "链接目标不是编号设计文档：{} → {}（解析为 {}）",
-                    reference.file.display(),
+                    slash_path(&reference.file),
                     link,
-                    resolved.display()
+                    slash_path(&resolved)
                 ),
                 locations: vec![location_of(reference)],
             });
@@ -191,9 +192,9 @@ fn rule_broken_anchor_link(input: &RuleInput<'_>) -> Vec<Finding> {
                 severity: Rule::BrokenAnchorLink.severity(),
                 message: format!(
                     "链接编号不符：{} 写作 {}，但指向的是 {}（编号 {}）",
-                    reference.file.display(),
+                    slash_path(&reference.file),
                     reference.raw_id,
-                    entry.path.display(),
+                    slash_path(&entry.path),
                     entry.id
                 ),
                 locations: vec![location_of(reference)],
@@ -227,8 +228,8 @@ fn rule_missing_section(input: &RuleInput<'_>) -> Vec<Finding> {
             severity: Rule::MissingSection.severity(),
             message: format!(
                 "{} 引用 {} 的 {} 在该文档中没有对应标题（文档现有章节：{}）",
-                reference.file.display(),
-                entry.path.display(),
+                slash_path(&reference.file),
+                slash_path(&entry.path),
                 missing_list.join("、"),
                 summarize_sections(&entry.sections)
             ),
@@ -255,7 +256,7 @@ fn rule_orphan_doc(input: &RuleInput<'_>) -> Vec<Finding> {
             severity: Rule::OrphanDoc.severity(),
             message: format!(
                 "设计文档 {}（GVPE-DOC-{:02}）从未被任何实现代码引用",
-                entry.path.display(),
+                slash_path(&entry.path),
                 entry.id
             ),
             locations: vec![Location {
@@ -275,7 +276,11 @@ fn rule_id_case_inconsistency(input: &RuleInput<'_>) -> Vec<Finding> {
     let mut spellings: BTreeMap<u32, BTreeMap<String, Vec<&Reference>>> = BTreeMap::new();
     for reference in input.scan.all() {
         // 简称形式不参与本规则。
-        if !reference.raw_id.to_ascii_lowercase().starts_with("gvpe-doc-") {
+        if !reference
+            .raw_id
+            .to_ascii_lowercase()
+            .starts_with("gvpe-doc-")
+        {
             continue;
         }
         spellings
@@ -299,10 +304,7 @@ fn rule_id_case_inconsistency(input: &RuleInput<'_>) -> Vec<Finding> {
         findings.push(Finding {
             rule: Rule::IdCaseInconsistency,
             severity: Rule::IdCaseInconsistency.severity(),
-            message: format!(
-                "GVPE-DOC-{id:02} 存在多种拼写：{}",
-                forms.join("、")
-            ),
+            message: format!("GVPE-DOC-{id:02} 存在多种拼写：{}", forms.join("、")),
             locations,
         });
     }
@@ -321,12 +323,9 @@ fn rule_archive_id_collision(input: &RuleInput<'_>) -> Vec<Finding> {
             .index
             .current(id)
             .iter()
-            .map(|d| d.path.display().to_string())
+            .map(|d| slash_path(&d.path))
             .collect();
-        let archive_paths: Vec<String> = archived
-            .iter()
-            .map(|d| d.path.display().to_string())
-            .collect();
+        let archive_paths: Vec<String> = archived.iter().map(|d| slash_path(&d.path)).collect();
         findings.push(Finding {
             rule: Rule::ArchiveIdCollision,
             severity: Rule::ArchiveIdCollision.severity(),
@@ -365,7 +364,7 @@ fn rule_broken_doc_path(input: &RuleInput<'_>) -> Vec<Finding> {
             severity: Rule::BrokenDocPath.severity(),
             message: format!(
                 "文档路径不存在：{} → `{}`",
-                path_ref.file.display(),
+                slash_path(&path_ref.file),
                 path_ref.path
             ),
             locations: vec![Location {
@@ -384,6 +383,48 @@ fn rule_broken_doc_path(input: &RuleInput<'_>) -> Vec<Finding> {
 #[must_use]
 pub fn is_placeholder_path(path: &str) -> bool {
     path.contains('<') || path.contains('>') || path.contains("XXX")
+}
+
+/// T10：Markdown 相对链接的目标不存在。
+///
+/// # 为什么要单独一条
+///
+/// T3 只认**带文档编号**的链接，T9 只认**反引号**里的路径。
+/// 形如「文字是文件名、目标写在圆括号里」的链接
+/// （例：文字 `00_vision.md`，目标 `docs/00_foundation/00_vision.md`）
+/// （文字是文件名、目标在圆括号里）**两道规则都看不见** —— 它既没有编号，
+/// 也不在反引号里。
+///
+/// 而这恰恰是读者最容易撞上的断链形态：点过去就是 404。
+///
+/// 实测事故（2026-12-03 对抗审查）：本工具**自己生成的** `docs/README.md`
+/// 里 66 条链接全部是死链（把仓库根相对路径写进了位于 `docs/` 的文件），
+/// 而门禁当时报「0 error」。
+fn rule_broken_markdown_link(input: &RuleInput<'_>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for link in &input.scan.markdown_links {
+        if is_placeholder_path(&link.target) {
+            continue;
+        }
+        if input.repo_root.join(&link.resolved).is_file() {
+            continue;
+        }
+        findings.push(Finding {
+            rule: Rule::BrokenMarkdownLink,
+            severity: Rule::BrokenMarkdownLink.severity(),
+            message: format!(
+                "Markdown 链接目标不存在：{} → `{}`（解析为 {}）",
+                slash_path(&link.file),
+                link.target,
+                slash_path(&link.resolved)
+            ),
+            locations: vec![Location {
+                file: link.file.clone(),
+                line: link.line,
+            }],
+        });
+    }
+    findings
 }
 
 /// 解析一次引用的目标文档。
@@ -416,9 +457,9 @@ fn resolve_target<'a>(
 /// 那是把不存在的章节当成存在。
 #[must_use]
 pub fn section_exists(doc_sections: &[String], wanted: &str) -> bool {
-    doc_sections.iter().any(|s| {
-        s == wanted || s.starts_with(&format!("{wanted}."))
-    })
+    doc_sections
+        .iter()
+        .any(|s| s == wanted || s.starts_with(&format!("{wanted}.")))
 }
 
 /// 判定路径是否属于「设计语料」（参与 T6 孤立文档检查）。

@@ -16,7 +16,8 @@ use gvpe_trace::{analyze, report, Config};
 /// 函数较长是因为子命令的参数解析与分派都摊在这里，便于一眼看全。
 #[allow(clippy::too_many_lines)]
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();    let Some(command) = args.first().map(String::as_str) else {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(command) = args.first().map(String::as_str) else {
         print_usage();
         return ExitCode::from(2);
     };
@@ -29,14 +30,18 @@ fn main() -> ExitCode {
         match args[i].as_str() {
             "--repo" => {
                 i += 1;
-                if let Some(value) = args.get(i) { repo = PathBuf::from(value) } else {
+                if let Some(value) = args.get(i) {
+                    repo = PathBuf::from(value);
+                } else {
                     eprintln!("--repo 需要一个路径参数");
                     return ExitCode::from(2);
                 }
             }
             "--out" => {
                 i += 1;
-                if let Some(value) = args.get(i) { output = Some(PathBuf::from(value)) } else {
+                if let Some(value) = args.get(i) {
+                    output = Some(PathBuf::from(value));
+                } else {
                     eprintln!("--out 需要一个路径参数");
                     return ExitCode::from(2);
                 }
@@ -103,8 +108,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "index" => {
-            let target = output
-                .unwrap_or_else(|| analysis.repo_root.join("docs/README.md"));
+            let target = output.unwrap_or_else(|| analysis.repo_root.join("docs/README.md"));
             let markdown = report::render_index(&analysis);
             if let Some(parent) = target.parent() {
                 if let Err(error) = std::fs::create_dir_all(parent) {

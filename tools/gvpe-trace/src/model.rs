@@ -4,7 +4,29 @@
 //! 各自独立测试。
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// 把路径渲染成**平台无关**的 POSIX 形式（统一用 `/` 分隔）。
+///
+/// # 为什么不能直接用 `Path::display()`
+///
+/// 生成物（`docs/07_traceability/TRACEABILITY.md` 与 `docs/README.md`）是
+/// **入库**的，并且 CI 会**在 Linux runner 上重新生成一遍再 diff**
+/// （见 `.github/workflows/ci.yml` 的「5D 追踪闭环门禁」步骤）。
+///
+/// `Path::display()` 用的是**构建平台的原生分隔符**：Windows 上是 `\`，
+/// Linux 上是 `/`。于是「Windows 上生成并提交」的那一份，与「CI 在 Linux 上
+/// 重新生成」的那一份**逐行不同** —— diff 必然失败，而失败原因与代码
+/// 正确性毫无关系：只是分隔符。
+///
+/// 实测事故（2026-12-03 对抗审查）：入库的追踪矩阵里有 **145 行**带反斜杠，
+/// 在 `ubuntu-latest` 上重新生成后这 145 行全部不一致 ⇒ 门禁**每次运行都红**。
+///
+/// 因此：**凡是会进入生成物的路径，一律走本函数**，不直接调用 `display()`。
+#[must_use]
+pub fn slash_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
 
 /// 文档世代。
 ///
@@ -132,10 +154,12 @@ pub struct Location {
 
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // 生成物里的路径必须平台无关（见 [`slash_path`] 的说明）。
+        let file = slash_path(&self.file);
         if self.line == 0 {
-            write!(f, "{}", self.file.display())
+            write!(f, "{file}")
         } else {
-            write!(f, "{}:{}", self.file.display(), self.line)
+            write!(f, "{file}:{}", self.line)
         }
     }
 }
@@ -173,6 +197,24 @@ pub enum Rule {
     /// 路径写错则读者点过去就是 404。典型形态是漏掉中间目录
     /// （`docs/15_testing_strategy.md` 而实际在 `docs/03_cross_cutting/`）。
     BrokenDocPath,
+    /// T10 相对链接失效：Markdown 链接 `[文字](目标.md)` 的目标**不存在**。
+    ///
+    /// # 为什么需要它（T3 / T9 都抓不到这一类）
+    ///
+    /// - **T3** 只认「带文档编号的链接」：``[`GVPE-DOC-07`](path)``。
+    ///   绝大多数文档链接的**文字是文件名**（文字是 `00_vision.md` 这种，
+    ///   目标写在圆括号里），
+    ///   不带编号 ⇒ 不构成 `Reference` ⇒ T3 根本看不到它。
+    /// - **T9** 只认**反引号**里的 `docs/...md` 路径。Markdown 链接语法
+    ///   `[文字](目标)` 里的目标**不在反引号里** ⇒ T9 也看不到它。
+    ///
+    /// 于是「链接目标不存在」这一类缺陷**两道规则都漏**，而它恰恰是读者
+    /// 最容易撞上的那种（点过去是 404）。
+    ///
+    /// 实测事故（2026-12-03 对抗审查）：本工具**自己生成的**文档索引
+    /// `docs/README.md` 里 66 条链接**全部是死链**（仓库根相对路径写进了
+    /// 位于 `docs/` 的文件里），而门禁当时报的是「0 error」。
+    BrokenMarkdownLink,
 }
 
 impl Rule {
@@ -189,6 +231,7 @@ impl Rule {
             Self::IdCaseInconsistency => "T7",
             Self::ArchiveIdCollision => "T8",
             Self::BrokenDocPath => "T9",
+            Self::BrokenMarkdownLink => "T10",
         }
     }
 
@@ -205,6 +248,7 @@ impl Rule {
             Self::IdCaseInconsistency => "id-case-inconsistency",
             Self::ArchiveIdCollision => "archive-id-collision",
             Self::BrokenDocPath => "broken-doc-path",
+            Self::BrokenMarkdownLink => "broken-markdown-link",
         }
     }
 
@@ -219,8 +263,11 @@ impl Rule {
             Self::ArchiveIdLeak => "编号只在归档世代存在，现行代码指向了已归档文档",
             Self::OrphanDoc => "设计类文档从未被任何实现代码引用",
             Self::IdCaseInconsistency => "同一文档编号出现了大小写不一致的写法",
-            Self::ArchiveIdCollision => "同一编号在现行世代与归档世代同时存在，按编号查找会命中错误目标",
+            Self::ArchiveIdCollision => {
+                "同一编号在现行世代与归档世代同时存在，按编号查找会命中错误目标"
+            }
             Self::BrokenDocPath => "反引号里写的文档路径在仓库中不存在",
+            Self::BrokenMarkdownLink => "Markdown 相对链接的目标文件不存在（点过去是 404）",
         }
     }
 
@@ -233,7 +280,8 @@ impl Rule {
             | Self::BrokenAnchorLink
             | Self::MissingSection
             | Self::ArchiveIdLeak
-            | Self::BrokenDocPath => Severity::Error,
+            | Self::BrokenDocPath
+            | Self::BrokenMarkdownLink => Severity::Error,
             Self::OrphanDoc | Self::IdCaseInconsistency | Self::ArchiveIdCollision => {
                 Severity::Warning
             }
@@ -242,7 +290,7 @@ impl Rule {
 
     /// 全部规则（用于报告里的规则总表）。
     #[must_use]
-    pub const fn all() -> [Self; 9] {
+    pub const fn all() -> [Self; 10] {
         [
             Self::DanglingDocId,
             Self::DuplicateDocId,
@@ -253,6 +301,7 @@ impl Rule {
             Self::IdCaseInconsistency,
             Self::ArchiveIdCollision,
             Self::BrokenDocPath,
+            Self::BrokenMarkdownLink,
         ]
     }
 }

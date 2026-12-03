@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::model::{Origin, Reference, Rule, Severity};
+use crate::model::{slash_path, Origin, Reference, Rule, Severity};
 use crate::Analysis;
 
 /// 渲染控制台摘要。
@@ -89,16 +89,8 @@ pub fn render_markdown(analysis: &Analysis) -> String {
         "| 归档设计文档（份） | {} |",
         analysis.index.archive_entries().len()
     );
-    let _ = writeln!(
-        out,
-        "| 代码侧引用（处） | {} |",
-        analysis.scan.code.len()
-    );
-    let _ = writeln!(
-        out,
-        "| 文档侧引用（处） | {} |",
-        analysis.scan.doc.len()
-    );
+    let _ = writeln!(out, "| 代码侧引用（处） | {} |", analysis.scan.code.len());
+    let _ = writeln!(out, "| 文档侧引用（处） | {} |", analysis.scan.doc.len());
     let _ = writeln!(
         out,
         "| error / warning | {} / {} |",
@@ -133,7 +125,11 @@ pub fn render_markdown(analysis: &Analysis) -> String {
         let _ = writeln!(out, "无发现。");
     } else {
         for rule in Rule::all() {
-            let findings: Vec<_> = analysis.findings.iter().filter(|f| f.rule == rule).collect();
+            let findings: Vec<_> = analysis
+                .findings
+                .iter()
+                .filter(|f| f.rule == rule)
+                .collect();
             if findings.is_empty() {
                 continue;
             }
@@ -152,18 +148,21 @@ pub fn render_markdown(analysis: &Analysis) -> String {
     // ---- 正向矩阵：文档 → 谁引用了它 ----
     let _ = writeln!(out, "## 4. 正向矩阵：设计文档 → 引用方");
     let _ = writeln!(out);
-    let _ = writeln!(
-        out,
-        "| 编号 | 文档 | 标题 | 代码引用 | 文档引用 | 状态 |"
-    );
+    let _ = writeln!(out, "| 编号 | 文档 | 标题 | 代码引用 | 文档引用 | 状态 |");
     let _ = writeln!(out, "|---|---|---|---|---|---|");
     let mut code_refs: BTreeMap<u32, Vec<&Reference>> = BTreeMap::new();
     let mut doc_refs: BTreeMap<u32, Vec<&Reference>> = BTreeMap::new();
     for reference in &analysis.scan.code {
-        code_refs.entry(reference.doc_id).or_default().push(reference);
+        code_refs
+            .entry(reference.doc_id)
+            .or_default()
+            .push(reference);
     }
     for reference in &analysis.scan.doc {
-        doc_refs.entry(reference.doc_id).or_default().push(reference);
+        doc_refs
+            .entry(reference.doc_id)
+            .or_default()
+            .push(reference);
     }
     for entry in analysis.index.current_entries() {
         let code = code_refs.get(&entry.id).map_or(0, Vec::len);
@@ -179,7 +178,8 @@ pub fn render_markdown(analysis: &Analysis) -> String {
             out,
             "| GVPE-DOC-{:02} | `{}` | {} | {} | {} | {} |",
             entry.id,
-            entry.path.display(),
+            // 生成物里的路径必须平台无关（见 `model::slash_path`）。
+            slash_path(&entry.path),
             escape_pipes(&entry.title),
             code,
             doc,
@@ -207,13 +207,7 @@ pub fn render_markdown(analysis: &Analysis) -> String {
             .collect();
         ids.sort();
         ids.dedup();
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | {} |",
-            file,
-            ids.join(", "),
-            refs.len()
-        );
+        let _ = writeln!(out, "| `{}` | {} | {} |", file, ids.join(", "), refs.len());
     }
     let _ = writeln!(out);
 
@@ -240,11 +234,30 @@ pub fn render_markdown(analysis: &Analysis) -> String {
     let _ = writeln!(
         out,
         "带链接目标的引用：{} / {total}",
-        analysis.scan.all().iter().filter(|r| r.link.is_some()).count()
+        analysis
+            .scan
+            .all()
+            .iter()
+            .filter(|r| r.link.is_some())
+            .count()
     );
     let _ = writeln!(out);
 
     out
+}
+
+/// 把仓库根相对的文档路径转成**相对于 `docs/`** 的链接目标。
+///
+/// 文档索引 `docs/README.md` 里的链接按**本文件所在目录**解析，因此
+/// `docs/00_foundation/00_vision.md` 必须写成 `00_foundation/00_vision.md`。
+///
+/// 不在 `docs/` 下的路径（如根级文档）原样返回 —— 它们在 `docs/` 下的相对
+/// 路径就是文件名本身，而 `docs/xxx.md` 形式的路径会被原样保留（指向
+/// `docs/docs/...`，这类路径本身就该由 T9 / 断链规则报出来）。
+fn index_relative_link(path: &Path) -> String {
+    let full = slash_path(path);
+    full.strip_prefix("docs/")
+        .map_or_else(|| full.clone(), ToString::to_string)
 }
 
 /// 渲染 `docs/README.md` 文档索引（按分类目录分组）。
@@ -282,11 +295,7 @@ pub fn render_index(analysis: &Analysis) -> String {
     let mut groups: BTreeMap<String, Vec<&crate::model::DocEntry>> = BTreeMap::new();
     for entry in analysis.index.current_entries() {
         let text = entry.path.to_string_lossy().replace('\\', "/");
-        let group = text
-            .split('/')
-            .nth(1)
-            .unwrap_or("(根)")
-            .to_string();
+        let group = text.split('/').nth(1).unwrap_or("(根)").to_string();
         groups.entry(group).or_default().push(entry);
     }
 
@@ -309,8 +318,22 @@ pub fn render_index(analysis: &Analysis) -> String {
                 out,
                 "| GVPE-DOC-{:02} | [`{}`]({}) | {}{} | {} |",
                 entry.id,
-                entry.path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-                entry.path.to_string_lossy().replace('\\', "/"),
+                entry
+                    .path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(""),
+                // 链接目标必须**相对于本文件所在目录**解析。
+                //
+                // 本索引的入库位置是 `docs/README.md`，所以链接基准是 `docs/`：
+                // `docs/00_foundation/00_vision.md` 要写成
+                // `00_foundation/00_vision.md`。写成仓库根相对的形式会被解析成
+                // `docs/docs/00_foundation/00_vision.md` —— **每个链接都是死链**
+                // （实测 66 / 66 全断，见 2026-12-03 对抗审查 F-2）。
+                //
+                // 基准固定为 `docs/` 而不随 `--out` 变化：CI 把生成物写到
+                // `/tmp/README.md` 再与入库版 diff，内容必须与输出路径无关。
+                index_relative_link(&entry.path),
                 escape_pipes(&entry.title),
                 marker,
                 count
@@ -363,14 +386,14 @@ pub fn render_json(analysis: &Analysis) -> String {
         let _ = writeln!(out, "      \"rule\": \"{}\",", finding.rule.code());
         let _ = writeln!(out, "      \"name\": \"{}\",", finding.rule.name());
         let _ = writeln!(out, "      \"severity\": \"{}\",", finding.severity);
-        let _ = writeln!(
-            out,
-            "      \"message\": {},",
-            json_string(&finding.message)
-        );
+        let _ = writeln!(out, "      \"message\": {},", json_string(&finding.message));
         let _ = writeln!(out, "      \"locations\": [");
         for (j, location) in finding.locations.iter().enumerate() {
-            let comma = if j + 1 == finding.locations.len() { "" } else { "," };
+            let comma = if j + 1 == finding.locations.len() {
+                ""
+            } else {
+                ","
+            };
             let _ = writeln!(
                 out,
                 "        {{ \"file\": {}, \"line\": {} }}{comma}",
@@ -379,7 +402,11 @@ pub fn render_json(analysis: &Analysis) -> String {
             );
         }
         let _ = writeln!(out, "      ]");
-        let comma = if i + 1 == analysis.findings.len() { "" } else { "," };
+        let comma = if i + 1 == analysis.findings.len() {
+            ""
+        } else {
+            ","
+        };
         let _ = writeln!(out, "    }}{comma}");
     }
     let _ = writeln!(out, "  ],");
