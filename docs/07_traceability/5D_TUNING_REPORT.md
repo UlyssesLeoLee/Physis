@@ -11,22 +11,22 @@
 以 v10 图集的 5D 方法论（canonical model / 维度继承链 / traceability 矩阵 /
 确定性事件引擎 / 4 道机器门禁 + 变异测试）审 GVPE 后：
 
-- **新增 1 个门禁工具**（`tools/gvpe-trace`，9 条规则），把「设计文档 ↔ 代码 ↔ 测试」
+- **新增 1 个门禁工具**（`tools/gvpe-trace`，10 条规则），把「设计文档 ↔ 代码 ↔ 测试」
   的连通性从**散文约定**变成**机器可校验**；
 - **实测发现并修复 76 处真实缺陷**（61 处断链 + 2 处编号撞号 + 12 处章节失锚 +
   1 处 CI 红灯），门禁从 70 个 error 收敛到 **0**；
 - **新增 5D 因果实验台**（`crates/gvpe-it/src/causal.rs`），首次把
   「改了 X 会怎样」变成可执行、可定位的实验；
-- 门禁本身**以变异测试自证有效**（13/13，含真实仓库金丝雀），不是「测试通过」
+- 门禁本身**以变异测试自证有效**（17/17，含真实仓库金丝雀），不是「测试通过」
   当作「测试有效」。
 
-**遗留的红**：本分支有 **3 个测试仍为红**，全部**先于本轮存在**（`dev` HEAD
+**遗留的红**：本分支有 **1 个测试仍为红**，**先于本轮存在**（`dev` HEAD
 自带）：GJK 在「凸包 × 盒 重叠」上判分离而 SAT 专路判重叠（两条窄相路径结论
-相反，§4A.2）、关节 warm-start 冲量**错位一位**（§4A.3）、自由落体线速度偏离
-闭式解约 50.5 倍（§4A.4）。三条都属其他车道的在制品范围，本轮**如实落档未
-越界修改**。本轮修掉了同批里的第 4 条（Euler 断言写错，§4A.1）。
+相反，§4A.2）。另两条（关节 warm-start「冲量错位一位」、自由落体「偏离闭式解
+50.5 倍」）在 2026-12-03 的对抗审查中被证明是**测试侧断言写错**（引擎本身
+正确），已就地修正 —— 见 §11.2。
 
-**本轮自身的验证状态**：`gvpe-trace` 39 个测试（26 单测 + 13 变异自证）全绿；
+**本轮自身的验证状态**：`gvpe-trace` 43 个测试（26 单测 + 17 变异自证）全绿；
 `gvpe-it` 61 个测试全绿（含 5 个因果实验台用例）；`gvpe-trace check` **0 error**；
 本轮**新增/改动**的 crate 在 `cargo clippy -p gvpe-trace -p gvpe-it --all-features
 --all-targets -- -D warnings` 下**零告警**（工作区其余 crate 的 clippy 状态
@@ -88,7 +88,7 @@ AC-02 检查范围），零外部依赖（仅 `std`），编译 ~3 s。
 
 ```
 tools/gvpe-trace/
-  src/model.rs      数据模型 + 9 条规则定义
+  src/model.rs      数据模型 + 10 条规则定义
   src/doc_index.rs  文档索引（编号 ↔ 文件 ↔ 章节号）
   src/scan.rs       引用扫描（全称 / 简称 / 链接 / 章节锚点）
   src/rules.rs      规则判定
@@ -98,7 +98,7 @@ tools/gvpe-trace/
   tests/gate_mutation.rs  门禁自证（13 个用例）
 ```
 
-### 3.2 9 条规则
+### 3.2 10 条规则
 
 | 规则 | 名称 | 级别 | 含义 |
 |---|---|---|---|
@@ -111,6 +111,13 @@ tools/gvpe-trace/
 | T7 | `id-case-inconsistency` | warning | 同一编号出现大小写不一致的写法 |
 | T8 | `archive-id-collision` | warning | 同一编号跨世代撞号 |
 | T9 | `broken-doc-path` | error | 反引号里写的 `docs/...md` 路径不存在 |
+| T10 | `broken-markdown-link` | error | Markdown 相对链接（`[文字](目标.md)`）的目标不存在 |
+
+> **T10 是 2026-12-03 对抗审查新增的**（§11.1 F-5）：T3 只认**带编号**的链接、
+> T9 只认**反引号**里的路径，而「文字是文件名、目标在圆括号里」的链接
+> （绝大多数文档链接都是这种）**两道规则都看不见**。
+> 实测：本工具**自己生成的** `docs/README.md` 里 66 条链接全部是死链，
+> 而门禁当时报「0 error」。
 
 ### 3.3 三个「不好做但必须做对」的判定
 
@@ -410,7 +417,7 @@ crates/gvpe-dynamics/tests/timestepper_regression.rs:58
 通过」成立。因此 `tools/gvpe-trace/tests/gate_mutation.rs` 对每条规则**注入一个
 已知缺陷**，断言门禁确实变红：
 
-- **合成仓库**：9 条规则各一个用例 + 1 个**阴性对照**（干净仓库必须 0 error，
+- **合成仓库**：10 条规则各一个用例 + 1 个**阴性对照**（干净仓库必须 0 error，
   否则「能报错」可能只是「什么都报」）；
 - **反向用例**：占位符路径（`docs/reviews/<评审类型>/DR-XXX.md`）不得被判为
   断链；
@@ -418,7 +425,7 @@ crates/gvpe-dynamics/tests/timestepper_regression.rs:58
   （`GVPE-DOC-4242`），断言门禁变红 —— 证明规则在真实文档密度下同样有效；
 - **真实仓库现状断言**：真实内容必须 0 error —— 这条让「门禁全绿」有意义。
 
-**结果：13/13 通过**（加上库内 26 个单测，共 39 个）。
+**结果：17/17 通过**（加上库内 26 个单测，共 43 个）。
 
 ---
 
@@ -470,7 +477,7 @@ $env:PATH = 'C:\Users\leo19\AppData\Local\Codex\cargo-1.99.0\bin;' + $env:PATH
 # 门禁（0 error → 退出码 0）
 cargo run -p gvpe-trace -- check --repo .
 
-# 门禁自证（39 个测试）
+# 门禁自证（43 个测试）
 cargo test -p gvpe-trace
 
 # 因果实验台（5 个测试）
@@ -490,10 +497,67 @@ cargo test --workspace --all-features
 
 | v10 概念 | 本轮在 GVPE 的落地 |
 |---|---|
-| traceability 矩阵（真 ID、双向、机检） | `gvpe-trace` 的 9 条规则 + 生成的 `TRACEABILITY.md` |
+| traceability 矩阵（真 ID、双向、机检） | `gvpe-trace` 的 10 条规则 + 生成的 `TRACEABILITY.md` |
 | 4 道机器门禁 | 新增第 9 道（追踪闭环）+ 变异自证 |
-| 变异测试（门禁必须能失败） | `tests/gate_mutation.rs` 13 个用例 + 真实仓库金丝雀 |
+| 变异测试（门禁必须能失败） | `tests/gate_mutation.rs` 17 个用例 + 真实仓库金丝雀 |
 | 5D 因果实验 | `crates/gvpe-it/src/causal.rs` |
 | 确定性纪律 | 逐位比较（`f32::to_bits()`），沿用 DEC-006 |
 | canonical model（单一真源） | 部分落地（生成物 + CI diff），缺口登记的单一真源**未做** |
 | 维度继承链 | **未做** |
+
+---
+
+## 11. 对抗审查修正记录（2026-12-03）
+
+> **本节是追加，不是改写。** 上面的 §0 ~ §10 保留 2026-10-24 当时的原始记录
+> 与结论；本节记录 2026-12-03 一次**独立对抗审查**对它的复核结果。
+> 凡是被本节推翻的判断，原文**不改**（保留原始叙事），只在这里标注纠正 ——
+> 否则后来的人无法分辨「当初就是这么想的」与「后来才想明白的」。
+
+### 11.1 审查方式
+
+| 维度 | 做法 |
+|---|---|
+| 独立性 | 2 名只读 verifier 独立复核（规则自洽性 / 因果实验台与 CI 接线），互不参照 |
+| 复核口径 | 每条结论都回到**一次资料**（源码 / 生成物 / 实测输出）确认，不采信报告叙述 |
+| 复现环境 | 独立 `CARGO_TARGET_DIR`（避开共享缓存的锁竞争与**陈旧二进制假绿**） |
+
+### 11.2 发现与处置
+
+| ID | 级别 | 发现 | 证据 | 处置 |
+|---|---|---|---|---|
+| F-1 | **CRITICAL** | **入库的追踪矩阵是 Windows 生成的**（316 个 `\` / 145 行），而 CI 在 `ubuntu-latest` 上重新生成后逐行不同 ⇒ `diff -u` **每次必红** | `report.rs:182` 用 `entry.path.display()`（平台原生分隔符），而同文件的反向矩阵却做了 `.replace('\\', "/")`；`docs/07_traceability/TRACEABILITY.md` 实测 316 个反斜杠、0 个正斜杠路径 | 新增 `model::slash_path()`，**所有进入生成物的路径**统一走它；`rules.rs` 14 处 `.display()` 全部替换；重新生成两份生成物（反斜杠计数 316 → **0**） |
+| F-2 | **HIGH** | **生成的文档索引里 66 条链接全是死链**：把仓库根相对路径写进了位于 `docs/` 的文件 | `docs/README.md` 实测：66 条 `](docs/...)` 链接，相对 `docs/` 解析后指向 `docs/docs/...`（不存在） | 生成器改为输出**相对于索引自身所在目录**的路径；实测 67 条 `.md` 链接**全部可解析** |
+| F-3 | **HIGH** | **`cargo fmt --all -- --check` 失败** ⇒ CI 的 format 门禁必红 | 本轮**新增/改动**的 `tools/gvpe-trace/src/*.rs`（7 个文件）+ `crates/gvpe-it/src/causal.rs` + `crates/gvpe-constraint/tests/constraint_rows_regression.rs` 全部未过 rustfmt | `cargo fmt --all`；实测 fmt 差异数 **0** |
+| F-4 | **CRITICAL** | **因果实验台的 warm-start 绊线是「恒真」的**：场景是**单球自由落体**，而 warm-start 只作用于**接触行** ⇒ 零接触 ⇒ 开关开/关必然逐位相同，**与 warm-start 是否生效无关** | `gvpe-runtime/src/world.rs:1621` 的 warm 缓存只喂给 `ContactConstraint::build_with_warm_start`；运行时自己的守卫测试（`gvpe-runtime/src/tests.rs:756`）用**地面 + 3 球堆叠**，并明写「接触持续存在 ⇒ 缓存必然命中，**否则本测试证明不了任何事**」 | 实验台新增 `RunStats`（累计接触数 / warm 命中数）与 `run_with_stats()`；绊线场景改为**有接触**的堆叠，并**先验证前提**（接触数 > 0、命中数 > 0、关闭侧命中数 == 0）再下结论；另加**阴性对照**（同一场景下 `max_speed` 变化必须被检出） |
+| F-5 | **HIGH** | **门禁对「断链」有一整类盲区**：T3 只认带编号的链接、T9 只认反引号里的路径 ⇒ 形如 `[文字](目标.md)` 的链接**两道规则都看不见** | 实测：门禁在含 66 条死链的树上报「**0 error**」 | 新增 **T10 `broken-markdown-link`**（error）+ 3 个合成用例 + 1 个真实仓库金丝雀；变异自证 13 → **17** |
+| F-6 | **MEDIUM** | **变异自证的量具本身有缺陷**：`copy_repo_content` 只复制 `docs/` 与 `crates/`，**不复制仓库根的 `.md`** ⇒ 指向根的链接（`../../BUILD_VERIFICATION.md`）在副本里不存在 ⇒ 「真实仓库是干净的」断言会因**量具缺陷**而红 | 首次跑 T10 时报出 2 条断链，逐条核对后确认两个目标**在真实仓库里都存在** | `copy_repo_content` 补上仓库根 `.md` |
+| F-7 | **MEDIUM** | **§4A.4「自由落体偏离闭式解 50.5 倍」是误诊**：那是**测试漏了 `finalize`**，不是引擎的数值问题 | 力是**累加**语义（`F += m·g`），清零是 `finalize` 的职责（`DynamicsWorld::step` 主循环即 `predict → integrate → finalize → validate`）。漏掉 `finalize` 时速度 = `g·dt·N(N+1)/2` = `5050 × (−0.0981)` = **−495.4049**，与实测值**逐位相同**；比值 **50.5 = (N+1)/2**（N=100）正是三角数累加的指纹 | 测试补上 `finalize(&mut body)`；`gvpe-dynamics` 该套件 **26/26 绿**。**引擎未改** |
+| F-8 | **MEDIUM** | **§4A.3「关节 warm-start 冲量错位一位」也是误诊**：引擎的映射是对的，错的是断言本身 | `apply_joint_warm_start`（`warm_start.rs:544-546`）按 `r.lambda = lambdas.warm_lambda(index)` **逐行对齐**；同一文件里**已通过**的对照测试正是逐行断言（1.0 / 2.0 / 3.0）。失败的用例却断言「所有行都等于 4.0」⇒ 第 1 行读到 5.0 时被当成「错位一位」 | 断言改为逐行期望（4.0 / 5.0 / 6.0 × 2 个关节）；`gvpe-constraint` 该套件 **25/25 绿**。**引擎未改** |
+| F-9 | **LOW** | 变异自证的「量具污染被测物」风险：T10 用例必须作用在**临时副本**上 | `tests/gate_mutation.rs` 的 `copy_repo_content` 只写临时目录 | 已满足，无需处置 |
+
+### 11.3 仍然遗留的 1 条（且原诊断需要改写）
+
+| 项 | 内容 |
+|---|---|
+| 症状 | `sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box` 仍红：GJK 兜底路判 `Separated { distance: 1.5 }`，而 SAT 专路判 `Overlapping`（深度 0.5） |
+| **原诊断（§4A.2）已被实测推翻** | 原文怀疑「support 点已在单纯形内 → 判分离」的早退分支。**实测该分支从未触发**（插桩打印证明：每次迭代都走的是收敛判定） |
+| **实测到的真实机制** | GJK 的搜索方向在 **`(-0.5, 1, 1)` ↔ `(15, 10, 10)` 之间来回振荡**，直到 `MAX_ITERATIONS` 用尽，才由 `narrow_phase.rs:186` 的「保守返回分离」兜底。根因在 `do_triangle` 的 voronoi 区域判定：本例中原点**恰好落在**三角形 abc 所在平面上（`abc·ao = 0`），区域分类退化到「顶点 A」⇒ 方向回到 `-a` ⇒ 与上一轮完全相同 ⇒ 无限振荡 |
+| 附带发现 | `do_line` 的方向是 `cross.cross(ab)`，它与正确方向**平行但长度放大了 `|ab|²` 倍**（本例 34 倍）⇒ `closest_dist` 被放大 ⇒ 报出的距离 1.5 也不是真实间距 |
+| 处置 | **本轮不改数值算法**。依据本仓纪律「无独立推导不改数值路径」，且该缺陷属 `reg-collision` 车道（D-02 决策项，推荐并入该车道）。已把上述**实测机制**（可复现的插桩轨迹）交给该车道，替换掉原先的猜测性定位 |
+| 验收要求（不变） | 「SAT 与 GJK 对同一对形状结论一致」守护测试 + 随机形状对 proptest |
+
+### 11.4 复核后的状态
+
+| 项 | 修正前 | 修正后 |
+|---|---|---|
+| 失败测试 | 3 | **1**（仅 GJK，且已交出可复现机制） |
+| `cargo fmt --all -- --check` | 红 | **绿**（差异 0） |
+| `cargo clippy`（本分支触及的 crate：gvpe-trace / gvpe-it / gvpe-constraint / gvpe-dynamics） | 红 | **绿**（exit 0） |
+| `cargo clippy --workspace --all-features --all-targets -- -D warnings`（**全工作区**） | 红 | **仍红** —— 但**先于本轮存在**：告警集中在 `gvpe-math` / `gvpe-core` / `gvpe-memory` 的**未被本轮触及**的文件（`len_zero` / `suboptimal_flops` / `ref_as_ptr`）。这些属 `reg-*` 车道在制品范围（`dev` 工作树里已有 `gvpe-memory` 的未提交修复），本轮**不越界处理**。**注意**：原 §0 写的「`gvpe-it` clippy 零告警」是**不准确**的 —— `gvpe-it` 自己的 `physics_scenario.rs` / `physics_crate.rs` 也有先于本轮存在的告警，本轮已就地修掉 |
+| `cargo test --workspace --all-features` | 3 红 | **1 红** |
+| `gvpe-trace check` | 0 error / 33 warning | **0 error / 33 warning**（10 条规则） |
+| 生成物与平台无关性 | **不成立**（316 个 `\`） | **成立**（0 个 `\`；两条 diff 在 Linux 上也一致） |
+| 门禁盲区 | 断链整类漏 | **T10 补上**（含变异自证 + 真实仓库金丝雀） |
+| 因果实验台绊线 | **恒真** | **有前提、有对照**（接触数/命中数先验 + 阴性对照） |
+
