@@ -67,7 +67,8 @@ impl Scenario {
     /// 追加一个立方体。
     #[must_use]
     pub fn with_cube(mut self, position: Vec3, half_extent: f32, mass: f32) -> Self {
-        self.bodies.push(BodyDesc::cube(position, half_extent, mass));
+        self.bodies
+            .push(BodyDesc::cube(position, half_extent, mass));
         self
     }
 
@@ -115,6 +116,27 @@ const fn quat_bits_eq(a: Quat, b: Quat) -> bool {
         && a.w.to_bits() == b.w.to_bits()
 }
 
+/// 一次运行的累计统计（跨全部帧）。
+///
+/// **为什么需要它**：因果实验台的断言是「两组配置是否逐位一致」。
+/// 但「一致」有两种含义：
+///
+/// - 「配置确实起了作用，只是没改变结果」；
+/// - 「这个场景里根本没有该配置能影响的机制」—— 例如 warm-start 只作用于
+///   **接触行**，而场景里一个接触都没有，那么「开关开/关结果逐位相同」
+///   是**恒真**的，与 warm-start 是否生效无关。
+///
+/// 第二种情况下实验台会给出「一致」的结论，但这个结论**证明不了任何事**。
+/// 因此实验台必须把「场景里到底发生了什么」一起报出来，让断言能够
+/// **先验证前提、再下结论**。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunStats {
+    /// 接触流形总数（跨全部帧、全部子步累加）。
+    pub contact_manifolds: u32,
+    /// warm-start 缓存命中总数（跨全部帧、全部子步累加）。
+    pub warm_start_hits: u32,
+}
+
 /// 单个 body 在某一帧的状态快照。
 #[derive(Debug, Clone, Copy)]
 pub struct BodySnapshot {
@@ -152,6 +174,14 @@ pub struct DivergenceReport {
     pub max_angular_velocity_diff: f32,
     /// 是否**逐位完全一致**。
     pub bitwise_identical: bool,
+    /// 基线运行的累计接触流形数（> 0 才说明场景里真的发生了接触）。
+    pub baseline_contact_manifolds: u32,
+    /// 基线运行的累计 warm-start 命中数（> 0 才说明 warm 缓存真的被用过）。
+    pub baseline_warm_start_hits: u32,
+    /// 对照运行的累计接触流形数。
+    pub variant_contact_manifolds: u32,
+    /// 对照运行的累计 warm-start 命中数。
+    pub variant_warm_start_hits: u32,
     /// 分歧采样（最多若干条，用于人工查看分歧形态）。
     pub samples: Vec<DivergenceSample>,
 }
@@ -167,10 +197,7 @@ impl DivergenceReport {
     #[must_use]
     pub fn summary(&self) -> String {
         if self.bitwise_identical {
-            return format!(
-                "逐位一致（{} 帧无分歧）",
-                self.frames_compared
-            );
+            return format!("逐位一致（{} 帧无分歧）", self.frames_compared);
         }
         format!(
             "首分歧：第 {} 帧 / body {}；最大位置偏差 {:.3e}，最大线速度偏差 {:.3e}",
@@ -206,13 +233,37 @@ pub fn run(
     dt: f32,
     frames: u32,
 ) -> Result<Vec<FrameSnapshot>, gvpe_runtime::RuntimeError> {
+    run_with_stats(scenario, config, dt, frames).map(|(frames, _)| frames)
+}
+
+/// 跑一个场景，返回逐帧快照**与**累计统计。
+///
+/// 统计的作用见 [`RunStats`] 的说明：它让「两组配置结果一致」这个结论
+/// **附带前提证据**（场景里到底有没有接触 / warm 缓存到底有没有命中）。
+///
+/// # 错误
+///
+/// 场景规格非法，或 `step` 返回错误时返回 `Err`。
+pub fn run_with_stats(
+    scenario: &Scenario,
+    config: WorldConfig,
+    dt: f32,
+    frames: u32,
+) -> Result<(Vec<FrameSnapshot>, RunStats), gvpe_runtime::RuntimeError> {
     let mut world = scenario.build(config)?;
     let mut out = Vec::with_capacity(frames as usize);
+    let mut stats = RunStats::default();
     for _ in 0..frames {
-        world.step(dt)?;
+        let step_stats = world.step(dt)?;
+        stats.contact_manifolds = stats
+            .contact_manifolds
+            .saturating_add(step_stats.contact_manifolds);
+        stats.warm_start_hits = stats
+            .warm_start_hits
+            .saturating_add(step_stats.warm_start_hits);
         out.push(snapshot(&world, scenario.len()));
     }
-    Ok(out)
+    Ok((out, stats))
 }
 
 /// 抓取一帧的全部 body 状态。
@@ -249,12 +300,16 @@ pub fn compare(
     dt: f32,
     frames: u32,
 ) -> Result<DivergenceReport, gvpe_runtime::RuntimeError> {
-    let baseline_frames = run(scenario, baseline, dt, frames)?;
-    let variant_frames = run(scenario, variant, dt, frames)?;
+    let (baseline_frames, baseline_stats) = run_with_stats(scenario, baseline, dt, frames)?;
+    let (variant_frames, variant_stats) = run_with_stats(scenario, variant, dt, frames)?;
 
     let mut report = DivergenceReport {
         frames_compared: frames,
         bitwise_identical: true,
+        baseline_contact_manifolds: baseline_stats.contact_manifolds,
+        baseline_warm_start_hits: baseline_stats.warm_start_hits,
+        variant_contact_manifolds: variant_stats.contact_manifolds,
+        variant_warm_start_hits: variant_stats.warm_start_hits,
         ..DivergenceReport::default()
     };
 
@@ -305,6 +360,32 @@ mod tests {
         Scenario::new().with_sphere(Vec3::new(0.0, 10.0, 0.0), 0.5, 1.0)
     }
 
+    /// **有接触**的场景：静态地面 + 3 层球堆叠。
+    ///
+    /// # 为什么需要它
+    ///
+    /// warm-start 在运行时只作用于**接触行** —— `gvpe-runtime/src/world.rs` 的
+    /// `build_rows` 把 warm 缓存喂给 `ContactConstraint::build_with_warm_start`，
+    /// 而关节行走的是冷启动路径。
+    ///
+    /// 因此在**没有接触**的场景里（例如单球自由落体），
+    /// 「`warm_start` 开 / 关的结果逐位相同」是**恒真**的：它与 warm-start
+    /// 是否生效**无关**，因而证明不了任何事。
+    ///
+    /// 运行时自己的守卫测试（`gvpe-runtime/src/tests.rs` 的
+    /// `warm_start_toggle_does_not_change_results`）对这一点有明确记载：
+    /// 「3 球堆叠：接触持续存在 ⇒ 缓存必然命中，否则本测试证明不了任何事」。
+    /// 本场景与它同构。
+    fn stacked_scenario() -> Scenario {
+        // 地面：顶面恰在 y = 0 —— 中心必须取 -half_extent，否则测试体会嵌在
+        // 地面内部，测到的是「深穿透弹射」而不是「落地」（见运行时同款注释）。
+        Scenario::new()
+            .with_cube(Vec3::new(0.0, -10.0, 0.0), 10.0, 0.0)
+            .with_sphere(Vec3::new(0.0, 0.44, 0.0), 0.45, 1.0)
+            .with_sphere(Vec3::new(0.0, 0.88, 0.0), 0.45, 1.0)
+            .with_sphere(Vec3::new(0.0, 1.32, 0.0), 0.45, 1.0)
+    }
+
     #[test]
     fn identical_configs_diverge_nowhere() {
         let scenario = falling_scenario();
@@ -327,7 +408,12 @@ mod tests {
         // 文档说它不改变任何求解结果，这里用因果实验台验证「逐位相同」。
         // 若将来 warm-start 真的开始生效，本测试会红 —— 那正是需要重新
         // 走一次拍板的信号。
-        let scenario = falling_scenario();
+        //
+        // **前提必须先验证**：场景里要真的发生接触、warm 缓存要真的命中过。
+        // 否则「逐位相同」是恒真的 —— 证明不了任何事。
+        // （实测事故 2026-12-03：本条曾用「单球自由落体」场景，warm-start
+        //  只作用于接触行 ⇒ 该场景零接触 ⇒ 断言恒真、绊线形同虚设。）
+        let scenario = stacked_scenario();
         let baseline = WorldConfig {
             warm_start: true,
             ..WorldConfig::default()
@@ -336,13 +422,50 @@ mod tests {
             warm_start: false,
             ..WorldConfig::default()
         };
-        let report = compare(&scenario, baseline, variant, 1.0 / 60.0, 240)
-            .expect("实验失败");
+        let report = compare(&scenario, baseline, variant, 1.0 / 60.0, 240).expect("实验失败");
+        assert!(
+            report.baseline_contact_manifolds > 0,
+            "场景必须真的发生接触，否则本实验是恒真的：{report:?}"
+        );
+        assert!(
+            report.baseline_warm_start_hits > 0,
+            "warm 缓存必须真的命中过，否则本实验证明不了任何事：{report:?}"
+        );
+        assert_eq!(
+            report.variant_warm_start_hits, 0,
+            "关掉 warm_start 后不该有任何缓存命中：{report:?}"
+        );
         assert!(
             report.bitwise_identical,
             "warm_start 开关在当前架构下不应改变结果，实测分歧：{}",
             report.summary()
         );
+    }
+
+    /// **阴性对照**：同一套量具在**有接触**的场景里必须能报出分歧 ——
+    /// 否则上一条（warm-start 逐位一致）就没有对照，分歧能力本身没被验证。
+    #[test]
+    fn lab_detects_divergence_in_a_contact_bearing_scenario() {
+        let scenario = stacked_scenario();
+        let baseline = WorldConfig {
+            max_speed: None,
+            ..WorldConfig::default()
+        };
+        let variant = WorldConfig {
+            max_speed: Some(1.0),
+            ..WorldConfig::default()
+        };
+        let report = compare(&scenario, baseline, variant, 1.0 / 60.0, 120).expect("实验失败");
+        assert!(
+            report.baseline_contact_manifolds > 0,
+            "对照实验的场景同样必须真的发生接触：{report:?}"
+        );
+        assert!(
+            report.diverged(),
+            "有接触的场景里改变限速必须被实验台检出：{}",
+            report.summary()
+        );
+        assert!(report.first_divergent_frame.is_some());
     }
 
     #[test]
@@ -360,9 +483,7 @@ mod tests {
         };
         let report = compare(&scenario, baseline, variant, 1.0 / 60.0, 60).expect("实验失败");
         assert!(report.diverged(), "子步数变化应导致数值分歧");
-        let frame = report
-            .first_divergent_frame
-            .expect("应报告首个分歧帧");
+        let frame = report.first_divergent_frame.expect("应报告首个分歧帧");
         assert!(frame < 60, "首个分歧应出现在比较窗口内，实际 {frame}");
         assert!(report.max_position_diff > 0.0);
     }

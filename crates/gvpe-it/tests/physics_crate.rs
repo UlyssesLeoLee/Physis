@@ -10,6 +10,12 @@
 //! | 16 ~ 22 | `gvpe-collision` | SAP 粗筛 / GJK 分离距离 / EPA 穿透深度 / 流形字段 |
 //! | 23 ~ 27 | `gvpe-solver` | 接触残差逐次下降 / 冲量符号与库仑锥 / sleep 门控 |
 
+// suboptimal_flops 会建议把 `base + k * i` 改写成 `k.mul_add(i, base)` —— 但
+// mul_add 是**融合乘加**，舍入结果与本测试要镜像的算术不同；改成 mul_add 就
+// 变成在比「融合 vs 非融合」，不是同一件事。故显式豁免（与
+// `crates/gvpe-dynamics/tests/timestepper_regression.rs` 同口径）。
+#![allow(clippy::suboptimal_flops)]
+
 use gvpe_collision::GjkResult;
 use gvpe_dynamics::DynamicsError;
 use gvpe_it::invariant::InvariantChecker;

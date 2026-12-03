@@ -552,7 +552,7 @@ fn shuffled_manifold_order_yields_identical_rows() {
     let mut canonical = base.clone();
     canonicalize_manifolds(&mut canonical);
     let expected = rows_of(&canonical);
-    assert!(!expected.is_empty());
+    assert_ne!(expected.len(), 0);
 
     let perms = [
         [0usize, 1, 2],
@@ -908,7 +908,7 @@ fn point_joint_emits_three_bilateral_rows() {
     assert_eq!(row.kind(), JointKind::Point);
     assert_eq!(row.len(), 3);
     assert_eq!(row.anchor_rows().len(), 3);
-    assert!(row.angular_rows().is_empty());
+    assert_eq!(row.angular_rows().len(), 0);
     for r in row.rows() {
         assert!(r.lower.is_infinite() && r.lower.is_sign_negative());
         assert!(r.upper.is_infinite() && r.upper.is_sign_positive());
@@ -965,7 +965,7 @@ fn distance_joint_emits_single_row_along_anchor_delta() {
     let row = build_joint_row(&spec, &frames(), &exact_joint_cfg()).expect("距离关节");
     assert_eq!(row.kind(), JointKind::Distance);
     assert_eq!(row.len(), 1);
-    assert!(row.anchor_rows().is_empty());
+    assert_eq!(row.anchor_rows().len(), 0);
     // 方向沿锚点连线 +X：`J_a_lin = -d`
     approx_eq(lin(&row.rows()[0]), Vec3::new(-1.0, 0.0, 0.0), 1e-6);
     // len = 1.0, rest = 1.0 → 误差 0 → bias = 0
@@ -1220,7 +1220,7 @@ fn joint_shuffled_order_yields_identical_rows() {
     let mut canonical = base.clone();
     canonicalize_joint_specs(&mut canonical);
     let expected = rows_of_specs(&canonical);
-    assert!(!expected.is_empty());
+    assert_ne!(expected.len(), 0);
 
     let mut shuffled = vec![base[2], base[0], base[1]];
     canonicalize_joint_specs(&mut shuffled);
@@ -2131,7 +2131,7 @@ fn joint_warm_start_scene_is_bitwise_deterministic() {
     // 冷启动两轮。
     let cold_a = run(None);
     let cold_b = run(None);
-    assert!(!cold_a.is_empty());
+    assert_ne!(cold_a.len(), 0);
     assert_eq!(cold_a, cold_b, "冷启动场景两次运行必须逐位相同");
 
     // 满缓存的脏值（NaN / ±inf）两轮：守卫必须把它们全部变成冷启动。

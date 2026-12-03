@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn sphere_pair_scenario_separated_pair_has_no_manifold() {
         let scenario = SpherePairScenario::along_x(1.0, 5.0);
-        assert!(scenario.broad_phase_pairs().is_empty());
+        assert_eq!(scenario.broad_phase_pairs().len(), 0);
         assert!(scenario.penetration().is_none() || scenario.manifold().is_some());
         // 分离对没有可断言的穿透
         let info = scenario.penetration();

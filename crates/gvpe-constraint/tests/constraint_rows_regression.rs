@@ -48,11 +48,11 @@ use core::cmp::Ordering;
 
 use gvpe_collision::{ContactManifold, ContactPoint};
 use gvpe_constraint::{
-    build_frame_rows, build_frame_rows_with_warm, build_joint_row,
-    build_joint_rows_into_with_warm, canonicalize_joint_specs,
-    canonicalize_manifolds, compare_joint_specs, compare_manifolds, BodyFrames, ContactAnchors,
-    ContactConfig, ContactConstraint, ContactKey, FrameWarmStart, JointConfig, JointKey, JointKind,
-    JointSpec, JointWarmStartCache, WarmStartCache, MAX_JOINT_ROWS, ROWS_PER_CONTACT,
+    build_frame_rows, build_frame_rows_with_warm, build_joint_row, build_joint_rows_into_with_warm,
+    canonicalize_joint_specs, canonicalize_manifolds, compare_joint_specs, compare_manifolds,
+    BodyFrames, ContactAnchors, ContactConfig, ContactConstraint, ContactKey, FrameWarmStart,
+    JointConfig, JointKey, JointKind, JointSpec, JointWarmStartCache, WarmStartCache,
+    MAX_JOINT_ROWS, ROWS_PER_CONTACT,
 };
 use gvpe_core::BodyHandle;
 use gvpe_math::{Quat, Vec3};
@@ -869,8 +869,22 @@ fn known_gap_duplicate_joint_specs_share_one_warm_start_key() {
         &mut out,
     );
     assert_eq!(out.len(), 6, "两个关节各 3 行");
-    // 两个关节都读到"最后写入"的冲量。
-    for r in &out {
-        assert_close(r.lambda, 4.0, 1e-6, "后写入的冲量胜出");
+    // 两个关节都读到「最后写入」的那条冲量，且**按行序逐分量对齐**：
+    // 第 `i` 行读第 `i` 个分量 —— 这是 `apply_joint_warm_start` 的契约
+    // （`crates/gvpe-constraint/src/warm_start.rs`：`r.lambda = lambdas.warm_lambda(index)`），
+    // 本文件上方那条对照测试钉的正是同一条契约（1.0 / 2.0 / 3.0 分行）。
+    //
+    // （实测事故 2026-12-03：本用例原先断言「所有行都等于 4.0」，于是
+    //  第 1 行读到 5.0 时报「分量错位一位」，被误判成引擎缺陷。
+    //  实际上引擎的映射是对的，错的是这条断言本身。）
+    for (joint_index, joint_rows) in out.chunks(3).enumerate() {
+        for (row_index, r) in joint_rows.iter().enumerate() {
+            assert_close(
+                r.lambda,
+                4.0 + row_index as f32,
+                1e-6,
+                &format!("关节 {joint_index} 第 {row_index} 行：后写入胜出且按行序逐分量对齐"),
+            );
+        }
     }
 }

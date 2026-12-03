@@ -240,6 +240,18 @@ fn static_body_ignores_forces_and_never_moves() {
 
 /// 自由落体的**离散闭式解**：半隐式 Euler 在恒定重力下
 /// `y_N = ½·g·dt²·N·(N+1)`（注意比连续解多一个 `N+1` 因子）。
+///
+/// # 关于累加器清理
+///
+/// `apply_gravity` 是**累加**语义（`F += m·g`），清零是 `finalize` 的职责 ——
+/// `DynamicsWorld::step` 的主循环就是 `predict → integrate → finalize → validate`。
+/// 因此每步必须 `finalize`，否则重力会**逐步累加**，速度变成三角数
+/// `g·dt·N(N+1)/2` 而不是 `g·dt·N`。
+///
+/// （实测事故 2026-12-03：本用例原先漏了 `finalize`，N = 100 时实测
+///  `-495.4049`，恰好等于 `5050 · (g·dt)`（`5050 = 100·101/2`），
+///  与期望值 `-9.81` 相差 **50.5 倍 = (N+1)/2** —— 这个比值正是
+///  「三角数累加」的指纹，与步长 / 步数约定无关。）
 #[test]
 fn free_fall_matches_discrete_semi_implicit_closed_form() {
     let dt = 0.01_f32;
@@ -249,6 +261,8 @@ fn free_fall_matches_discrete_semi_implicit_closed_form() {
     for _ in 0..steps {
         apply_gravity(&mut body, Vec3::new(0.0, g, 0.0));
         integrate_semi_implicit(&mut body, dt);
+        // 清零力 / 力矩累加器（与 `DynamicsWorld::step` 的主循环同序）。
+        finalize(&mut body);
     }
     let n = steps as f32;
     let expected_v = g * dt * n;
