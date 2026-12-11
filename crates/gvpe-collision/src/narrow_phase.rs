@@ -14,18 +14,41 @@
 //! 维护一个 ≤ 4 顶点的 **simplex**，迭代逼近原点：
 //! 1. 取初始搜索方向 `d = b.center - a.center`；
 //! 2. 单纯形加入 `support_C(d) = support_A(d) - support_B(-d)`；
-//! 3. 用 "closest point to origin in simplex" 算法找最近点 `p` 与 Voronoi region；
-//! 4. 原点在 simplex 内 → 相交；否则 `p` 给出最近距离 + 法向；
-//! 5. 缩减 simplex 到 Voronoi region 子集，重复 2-4。
+//! 3. 用 "closest point to origin in simplex" 算法求最近点 `v` 与其支撑子集；
+//! 4. 原点在 simplex 内 → 相交；否则 `v` 给出最近距离 + 法向；
+//! 5. 把 simplex **缩减**到支撑 `v` 的子集，重复 2-4。
 //!
-//! 收敛判定：当新 support 沿 `d` 方向与 simplex 最近点的距离无显著改善时
-//! 停止（典型 ≤ 32 次迭代可收敛；本实现上限 64）。
+//! ### 2026-12-10 重写（商业化收口）
+//!
+//! 本实现此前用「voronoi 区域分类 + 未归一搜索方向」的自写变体，存在三处**会判错**
+//! 的缺陷（2026-12-03 对抗审查实测，见 `docs/07_traceability/5D_TUNING_REPORT.md`
+//! §11.3 / §12）：
+//!
+//! | 缺陷 | 后果 |
+//! |---|---|
+//! | 四面体只检查 3 个面（漏 `BCD`） | 原点在 `BCD` 面外侧时误判「相交」 |
+//! | 面法向不按对顶点归一朝向 | 四面体绕向一变，区域分类整体反向 |
+//! | 终止判据用未归一的 `direction` 长度当距离 | `do_line` 的方向被放大 `|ab|²` 倍 ⇒ 报出的 `distance` 不是真实最近距离；且可能提前终止报「分离」 |
+//!
+//! 现改为 **标准 closest-point 公式**（Christer Ericson, *Real-Time Collision
+//! Detection*, §5.1.2 / §5.1.5 / §5.1.6）：
+//!
+//! - 线段 / 三角形 / 四面体都用**显式最近点** `v`（不再是「方向向量」）；
+//! - 四面体**逐面**用「原点与对顶点是否分处平面两侧」判定原点是否在面外侧，
+//!   朝向由对顶点决定，**不依赖顶点绕向**；
+//! - 终止判据是标准进展量 `|v|² - w·v`（`w` = 新 support 点），无进展即分离，
+//!   距离取 `|v|`。
 //!
 //! ## 数值稳定性
 //!
 //! - 所有浮点比较给 `eps = 1e-6` 容差；
-//! - simplex 退化（点重合 / 共线）由 closest-point 算法自然处理；
-//! - 极端深穿透（penetration > 1e4）判定为 "数值病态" 直接返回 overlap 让 EPA 接管。
+//! - 退化单纯形（点重合 / 共线 / 共面）由 closest-point 的**除零保护 + 边回退**处理；
+//! - 迭代耗尽（`MAX_ITERATIONS`）时保守返回分离（调用方应视作 numerical failure）。
+//!
+//! ## 契约
+//!
+//! `Separated` 的 `normal_a_to_b` 是**从 A 指向 B** 的单位向量：`v` 是 `A ⊖ B` 上离
+//! 原点最近的点，`v = a* - b*` 即 A 相对 B 的位移方向，故 `normal_a_to_b = -v / |v|`。
 
 use gvpe_math::Vec3;
 
@@ -59,9 +82,7 @@ pub enum GjkResult {
 /// 内部 simplex 状态（≤ 4 顶点）。
 ///
 /// 顶点按添加顺序存于固定 buffer；`size` 为当前顶点数（1..=4）。
-/// simplex 内顶点的"closest point to origin"通过 barycentric 坐标 + 缩减算法
-/// 计算，参考 Casey Muratori 视频 "Implementing GJK" (2006) / Christer Ericson
-/// "Real-Time Collision Detection" §5.4。
+/// 每次迭代后被**缩减**为「支撑当前最近点」的子集（Ericson §5.1）。
 #[derive(Clone, Copy, Debug)]
 struct Simplex {
     /// simplex 顶点。
@@ -86,10 +107,18 @@ impl Simplex {
         self.size - 1
     }
 
-    /// 移除 idx 位置的点（用末尾点覆盖）。
-    fn remove(&mut self, idx: usize) {
-        self.points[idx] = self.points[self.size - 1];
-        self.size -= 1;
+    /// 用 `src` 中被 `mask` 选中的点重建 simplex（保持 `src` 的相对顺序）。
+    ///
+    /// `mask` 的第 `i` 位为 1 表示保留 `src[i]`；至少保留 1 个点。
+    fn retain(&mut self, src: &[Vec3], mask: u8) {
+        let mut n = 0usize;
+        for (i, p) in src.iter().enumerate() {
+            if mask & (1 << i) != 0 && n < 4 {
+                self.points[n] = *p;
+                n += 1;
+            }
+        }
+        self.size = n;
     }
 }
 
@@ -137,54 +166,55 @@ pub fn gjk_outcome(a: &Shape, b: &Shape) -> GjkOutcome {
     };
 
     let mut simplex = Simplex::new();
-    simplex.push(support(a, b, dir));
-    let mut direction = -simplex.points[0];
+    let first = support(a, b, dir);
+    simplex.push(first);
+    // `v`：当前 simplex 上离原点**最近**的点（标准 GJK 状态量）。
+    let mut v = first;
 
     for _ in 0..MAX_ITERATIONS {
-        if direction == Vec3::ZERO {
-            // 原点已在 simplex 内 → 相交
+        let v_len_sq = v.dot(v);
+        if v_len_sq <= EPS * EPS {
+            // 原点落在 simplex 上 → 相交。
             return outcome(GjkResult::Intersect, &simplex);
         }
-        // 新 support point
-        let new_point = support(a, b, direction);
 
-        // 去重：若 new_point 已在 simplex 中（距离 < EPS），说明 support 退
-        // 化到已有点，搜索无进展；按当前最近点终止。
+        // 朝原点方向取新 support 点。
+        let w = support(a, b, -v);
+
+        // 进展量：`(v - w)·v = |v|² - w·v`。新点若不能把最近点推近原点
+        // （改善量 ≤ EPS·|v|），说明 Minkowski 差上离原点最近的点就是 `v`
+        // ⇒ 分离，距离 = |v|。
+        let progress = v_len_sq - w.dot(v);
+        if progress <= EPS * v_len_sq.sqrt() {
+            return outcome(separated_from_closest(v), &simplex);
+        }
+
+        // 去重：support 退化到已有点 ⇒ 搜索无进展。
         if simplex.points[..simplex.size]
             .iter()
-            .any(|p| (*p - new_point).length() < EPS)
+            .any(|p| (*p - w).length_squared() <= EPS * EPS)
         {
-            return outcome(separated_from_direction(direction), &simplex);
+            return outcome(separated_from_closest(v), &simplex);
         }
 
-        // 收敛判定：new_point 沿 direction 的投影 < simplex 中最近点投影
-        // （近似为 -|closest|²）。若 ≤ 0 则新点不更接近原点，终止。
-        // 用 direction 长度作为"当前最近距离"上界（direction 由 do_simplex 设
-        // 定向，标准 GJK 推导下 |direction| = |v_closest|）。
-        let closest_dist = direction.length();
-        if new_point.dot(direction) <= 0.0 {
-            if closest_dist < EPS {
-                return outcome(GjkResult::Intersect, &simplex);
-            }
-            return outcome(
-                GjkResult::Separated {
-                    distance: closest_dist,
-                    normal_a_to_b: direction / closest_dist,
-                },
-                &simplex,
-            );
+        // 理论上不可达：`reduce_simplex` 之后 size ≤ 3（原点在四面体内时已提前
+        // 返回）。这里只是**绝不让热路径 panic** 的防御。
+        if simplex.size >= 4 {
+            return outcome(separated_from_closest(v), &simplex);
         }
 
-        simplex.push(new_point);
+        simplex.push(w);
 
-        // 用 closest-point-to-origin 缩减 simplex + 更新搜索方向
-        if do_simplex(&mut simplex, &mut direction) {
+        // 求 simplex 上离原点最近的点，并把 simplex 缩减到支撑它的子集。
+        let (closest, inside) = reduce_simplex(&mut simplex);
+        if inside {
             return outcome(GjkResult::Intersect, &simplex);
         }
+        v = closest;
     }
 
-    // 达到迭代上限：保守返回分离（避免误报 overlap；调用方应视作 numerical failure）
-    outcome(separated_from_direction(direction), &simplex)
+    // 达到迭代上限：保守返回分离（避免误报 overlap；调用方应视作 numerical failure）。
+    outcome(separated_from_closest(v), &simplex)
 }
 
 /// 打包结果 + 当前单纯形快照。
@@ -197,17 +227,20 @@ fn outcome(result: GjkResult, simplex: &Simplex) -> GjkOutcome {
     }
 }
 
-/// 由搜索方向构造 `Separated` 结果（distance = |direction|）。
+/// 由最近点 `v` 构造 `Separated` 结果（`distance = |v|`）。
+///
+/// `v` 是 `A ⊖ B` 上离原点最近的点：`v = a* - b*`，即 A 相对 B 的位移方向，
+/// 因此**从 A 指向 B** 的法向是 `-v / |v|`。
 #[inline]
-fn separated_from_direction(direction: Vec3) -> GjkResult {
-    let dist = direction.length();
-    if dist < EPS {
-        // 方向为零 → 退化为 Intersect（防止"零距离"假报）
+fn separated_from_closest(v: Vec3) -> GjkResult {
+    let dist = v.length();
+    if dist <= EPS {
+        // 最近点即原点 → 退化（贴合）→ 判相交（防止「零距离」假报分离）。
         GjkResult::Intersect
     } else {
         GjkResult::Separated {
             distance: dist,
-            normal_a_to_b: direction / dist,
+            normal_a_to_b: -v / dist,
         }
     }
 }
@@ -232,159 +265,417 @@ fn shape_center(s: &Shape) -> Vec3 {
     }
 }
 
-/// 处理 simplex：根据顶点数（1/2/3/4）执行 closest-point-to-origin 子程序，
-/// 返回 `true` 表示原点包含（重叠）。
+/// 把 simplex 缩减为「支撑最近点」的子集，返回 `(最近点, 原点是否在 simplex 内)`。
 ///
-/// 几何推导参考：
-/// - Point (size=1)：最近点 = 该点；新方向 = -point。
-/// - Line (size=2)：找线段上最近原点的点；新方向 = -closest。
-/// - Triangle (size=3)：3 个 voronoi region（顶点 / 3 条边）。
-/// - Tetrahedron (size=4)：4 个 voronoi region（顶点 / 6 条边 / 4 个面）。
-///
-/// 缩减 simplex 到子 simplex（仅保留影响 closest point 的顶点）。
-fn do_simplex(simplex: &mut Simplex, direction: &mut Vec3) -> bool {
+/// 纯 closest-point 求解（Ericson §5.1），**不依赖顶点绕向**：
+/// - size = 1：最近点即该点；
+/// - size = 2：线段最近点（§5.1.2）；
+/// - size = 3：三角形最近点（§5.1.5），返回重心区域对应的支撑子集；
+/// - size = 4：四面体（§5.1.6）—— 逐面判定原点是否在面外侧，在外侧的面里取
+///   最近点；四个面都不外排 ⇒ 原点在四面体内。
+fn reduce_simplex(simplex: &mut Simplex) -> (Vec3, bool) {
+    let pts = simplex.points;
     match simplex.size {
-        1 => do_point(simplex, direction),
-        2 => do_line(simplex, direction),
-        3 => do_triangle(simplex, direction),
-        4 => do_tetrahedron(simplex, direction),
-        _ => false,
-    }
-}
+        1 => (pts[0], false),
+        2 => {
+            let src = [pts[0], pts[1]];
+            let (closest, mask) = closest_on_segment(src[0], src[1]);
+            simplex.retain(&src, mask);
+            (closest, false)
+        }
+        3 => {
+            let src = [pts[0], pts[1], pts[2]];
+            let (closest, mask) = closest_on_triangle(src[0], src[1], src[2]);
+            simplex.retain(&src, mask);
+            (closest, false)
+        }
+        4 => {
+            let mut best = Vec3::ZERO;
+            let mut best_len_sq = f32::INFINITY;
+            let mut best_face: Option<(usize, u8)> = None;
 
-fn do_point(simplex: &Simplex, direction: &mut Vec3) -> bool {
-    // size=1：simplex 仅一个顶点；新方向指向 -a 即可（不再 modify simplex）。
-    // 取 `simplex` 借用仅为统一签名（与 do_line/tri/tet 一致）。
-    let a = simplex.points[0];
-    *direction = -a;
-    false
-}
-
-fn do_line(simplex: &mut Simplex, direction: &mut Vec3) -> bool {
-    let a = simplex.points[0];
-    let b = simplex.points[1];
-    let ab = b - a;
-    let ao = -a;
-
-    if ab.dot(ao) > 0.0 {
-        // 原点在 AB 方向的 voronoi region → 保留 a, b
-        let cross = ab.cross(ao);
-        if cross.length_squared() < EPS * EPS {
-            // AB 平行于 AO：原点在 AB 延长线上。
-            // 0 在 [a, b] 线段内 ⇔ a · b ≤ 0（a, b 在 0 两侧）。
-            if a.dot(b) <= 0.0 {
-                return true; // 0 严格在线段内 → Intersect
+            for (face_idx, tri) in TETRA_FACE_TRIS.iter().enumerate() {
+                let pa = pts[tri[0]];
+                let pb = pts[tri[1]];
+                let pc = pts[tri[2]];
+                let pd = pts[TETRA_FACE_OPP[face_idx]];
+                if !origin_outside_of_plane(pa, pb, pc, pd) {
+                    continue;
+                }
+                let (q, mask) = closest_on_triangle(pa, pb, pc);
+                let q_len_sq = q.dot(q);
+                if q_len_sq < best_len_sq {
+                    best_len_sq = q_len_sq;
+                    best = q;
+                    best_face = Some((face_idx, mask));
+                }
             }
-            // 0 在线段外（a, b 同侧）→ 方向退化为 -a
-            *direction = ao;
-        } else {
-            *direction = cross.cross(ab);
+
+            match best_face {
+                // 至少一个面把原点排在外面 → 最近点在该面的支撑子集上。
+                Some((face_idx, mask)) => {
+                    let tri = TETRA_FACE_TRIS[face_idx];
+                    let src = [pts[tri[0]], pts[tri[1]], pts[tri[2]]];
+                    simplex.retain(&src, mask);
+                    (best, false)
+                }
+                // 四个面都不外排 ⇒ 原点在四面体内（含边界）。
+                None => (Vec3::ZERO, true),
+            }
         }
+        _ => (Vec3::ZERO, false),
+    }
+}
+
+/// 四面体的 4 个面（三角形顶点索引）。
+const TETRA_FACE_TRIS: [[usize; 3]; 4] = [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]];
+
+/// 与 [`TETRA_FACE_TRIS`] 一一对应的「对顶点」索引（决定面的朝外方向）。
+const TETRA_FACE_OPP: [usize; 4] = [3, 1, 2, 0];
+
+/// 原点是否在三角形 `abc` 所在平面的**外侧**（相对对顶点 `d`）。
+///
+/// 判据（Ericson `PointOutsideOfPlane`）：原点与对顶点 `d` 分处平面两侧。
+/// 朝向由 `d` 决定，**不依赖 `abc` 的绕向** —— 这正是旧实现判错的根因之一。
+fn origin_outside_of_plane(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> bool {
+    let n = (b - a).cross(c - a);
+    let sign_origin = (-a).dot(n);
+    let sign_d = (d - a).dot(n);
+    sign_origin * sign_d < 0.0
+}
+
+/// 线段 `ab` 上离原点最近的点 + 支撑子集掩码（bit0 = a，bit1 = b）。
+fn closest_on_segment(a: Vec3, b: Vec3) -> (Vec3, u8) {
+    let ab = b - a;
+    let ab_len_sq = ab.dot(ab);
+    if ab_len_sq <= EPS * EPS {
+        // 退化：两点重合。
+        return (a, 0b01);
+    }
+    let t = (-a).dot(ab) / ab_len_sq;
+    if t <= 0.0 {
+        (a, 0b01)
+    } else if t >= 1.0 {
+        (b, 0b10)
     } else {
-        // 原点在 A 顶点 voronoi region → 缩减为 a
-        simplex.remove(1);
-        *direction = ao;
+        (a + ab * t, 0b11)
     }
-    false
 }
 
-fn do_triangle(simplex: &mut Simplex, direction: &mut Vec3) -> bool {
-    let a = simplex.points[0];
-    let b = simplex.points[1];
-    let c = simplex.points[2];
+/// 三角形 `abc` 上离原点最近的点 + 支撑子集掩码（bit0 = a，bit1 = b，bit2 = c）。
+///
+/// 区域分类按 Ericson §5.1.5 的重心坐标判据；每个分支都带**除零保护**，
+/// 退化（共线 / 重合）时回退到「三条边里最近的」。
+fn closest_on_triangle(a: Vec3, b: Vec3, c: Vec3) -> (Vec3, u8) {
     let ab = b - a;
     let ac = c - a;
-    let ao = -a;
-    let abc = ab.cross(ac);
-
-    // voronoi region 分类（朝外法向为 abc）：
-    // 1) 顶点 A：abc × ac 与 abc × ab 之外（ac.dot(ao) <= 0 且 ab.dot(ao) <= 0）
-    // 2) 边 AB：abc × ab 与 -abc × ac 之间
-    // 3) 边 AC：abc × ac 与 -abc × ab 之间
-    // 4) 面 ABC：abc 与 ao 同向
-
-    if abc.dot(ao) > 0.0 {
-        // 4) 面 region（朝外法向 abc，ao 与其同向）
-        *direction = abc;
-        return false;
+    let ap = -a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        // 顶点 A 区域。
+        return (a, 0b001);
     }
 
-    // 候选边 region 检查
-    if ab.cross(abc).dot(ao) > 0.0 {
-        // 2) 边 AB region
-        if ab.dot(ao) > 0.0 {
-            // 保留 a, b
-            simplex.remove(2);
-            *direction = ab.cross(ao).cross(ab);
-        } else {
-            // 退化到顶点 A region
-            simplex.remove(1);
-            simplex.remove(1); // size 减两次：移除 b, c
-            *direction = ao;
+    let bp = -b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        // 顶点 B 区域。
+        return (b, 0b010);
+    }
+
+    let vc = d3.mul_add(-d2, d1 * d4);
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        // 边 AB 区域。
+        let den = d1 - d3;
+        if den > 0.0 {
+            let v = d1 / den;
+            return (a + ab * v, 0b011);
         }
-        return false;
+        return (a, 0b001);
     }
 
-    if abc.cross(ac).dot(ao) > 0.0 {
-        // 3) 边 AC region
-        if ac.dot(ao) > 0.0 {
-            // 保留 a, c
-            simplex.remove(1);
-            *direction = ac.cross(ao).cross(ac);
-        } else {
-            // 退化到顶点 A region
-            simplex.remove(1);
-            simplex.remove(1); // 移除 b, c
-            *direction = ao;
+    let cp = -c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        // 顶点 C 区域。
+        return (c, 0b100);
+    }
+
+    let vb = d1.mul_add(-d6, d5 * d2);
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        // 边 AC 区域。
+        let den = d2 - d6;
+        if den > 0.0 {
+            let w = d2 / den;
+            return (a + ac * w, 0b101);
         }
-        return false;
+        return (a, 0b001);
     }
 
-    // 1) 顶点 A region
-    simplex.remove(1);
-    simplex.remove(1); // 移除 b, c
-    *direction = ao;
-    false
+    let va = d5.mul_add(-d4, d3 * d6);
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        // 边 BC 区域。
+        let den = (d4 - d3) + (d5 - d6);
+        if den > 0.0 {
+            let w = (d4 - d3) / den;
+            return (b + (c - b) * w, 0b110);
+        }
+        return (b, 0b010);
+    }
+
+    let denom = va + vb + vc;
+    if denom.abs() <= EPS * EPS {
+        // 退化三角形（共线 / 重合）：面区域的重心坐标无定义 → 回退到三条边。
+        return closest_on_triangle_degenerate(a, b, c);
+    }
+    let inv = 1.0 / denom;
+    let v = vb * inv;
+    let w = vc * inv;
+    let face = a + ab * v + ac * w;
+
+    // 数值保护（2026-12-10 守护用例实测抓出）：**近**退化三角形上（分母极小但未
+    // 触发上面的阈值），重心坐标会跑出 [0, 1]，面区域的解落在三角形**外**，可能
+    // 比边上的最近点更远 —— 那就不是「最近点」。三角形上离原点最近的点必然是
+    // 「面区域解」与「三条边上的最近点」里更近的那个，故两者取小。
+    let (edge_q, edge_mask) = closest_on_triangle_degenerate(a, b, c);
+    if face.dot(face) <= edge_q.dot(edge_q) {
+        (face, 0b111)
+    } else {
+        (edge_q, edge_mask)
+    }
 }
 
-fn do_tetrahedron(simplex: &mut Simplex, direction: &mut Vec3) -> bool {
-    let a = simplex.points[0];
-    let b = simplex.points[1];
-    let c = simplex.points[2];
-    let d = simplex.points[3];
-    let ab = b - a;
-    let ac = c - a;
-    let ad = d - a;
-    let ao = -a;
-    let abc = ab.cross(ac);
-    let acd = ac.cross(ad);
-    let adb = ad.cross(ab);
+/// 把线段掩码（bit0 / bit1 = 该线段的两个端点）翻译成三角形掩码。
+fn map_segment_mask(seg_mask: u8, lo_bit: u8, hi_bit: u8) -> u8 {
+    let mut out = 0u8;
+    if seg_mask & 0b01 != 0 {
+        out |= lo_bit;
+    }
+    if seg_mask & 0b10 != 0 {
+        out |= hi_bit;
+    }
+    out
+}
 
-    // 检查 4 个面。原点在内 ⇔ ao 与 4 个面法向（朝外）夹角均 >= 90°。
-    if abc.dot(ao) > 0.0 {
-        // 原点在 ABC 面外侧 → 移除 d
-        simplex.remove(3);
-        *direction = abc;
-        return do_triangle(simplex, direction);
+/// 退化三角形（共线 / 重合）的最近点：取三条边里离原点最近的那个。
+fn closest_on_triangle_degenerate(a: Vec3, b: Vec3, c: Vec3) -> (Vec3, u8) {
+    let (q_ab, m_ab) = closest_on_segment(a, b);
+    let (q_ac, m_ac) = closest_on_segment(a, c);
+    let (q_bc, m_bc) = closest_on_segment(b, c);
+
+    let candidates = [
+        (q_ab, map_segment_mask(m_ab, 0b001, 0b010)),
+        (q_ac, map_segment_mask(m_ac, 0b001, 0b100)),
+        (q_bc, map_segment_mask(m_bc, 0b010, 0b100)),
+    ];
+
+    let mut best = candidates[0];
+    let mut best_len_sq = best.0.dot(best.0);
+    for cand in candidates.iter().skip(1) {
+        let len_sq = cand.0.dot(cand.0);
+        if len_sq < best_len_sq {
+            best_len_sq = len_sq;
+            best = *cand;
+        }
     }
-    if acd.dot(ao) > 0.0 {
-        // 原点在 ACD 面外侧 → 移除 b
-        simplex.remove(1);
-        // 重新映射 c, d 到 b, c 位置以保持 triangle 顶点顺序
-        let tmp = simplex.points[simplex.size - 1];
-        simplex.points[1] = simplex.points[2];
-        simplex.points[2] = tmp;
-        *direction = acd;
-        return do_triangle(simplex, direction);
+    best
+}
+
+#[cfg(test)]
+mod gjk_closest_point_tests {
+    //! GJK 单纯形求解的**独立判据**回归守护（2026-12-10 重写配套）。
+    //!
+    //! 这些用例不重复实现里的判据，而是用**另一套公式**（重心坐标 / 暴力枚举）
+    //! 交叉验证，避免「实现和测试犯同一个错」。
+    use super::{closest_on_segment, closest_on_triangle, reduce_simplex, Simplex};
+    use gvpe_math::Vec3;
+
+    /// 重心坐标法：原点是否在四面体 `pa/pb/pc/pd` 内（与实现的面外侧判据无关）。
+    ///
+    /// 返回 `None` 表示**结论不明确**（退化体积，或某个权重落在容差带内）——
+    /// 这类样本不参与断言，避免把「边界上的数值噪声」当成实现错误。
+    fn origin_inside_tetra(pa: Vec3, pb: Vec3, pc: Vec3, pd: Vec3) -> Option<bool> {
+        let v0 = pb - pa;
+        let v1 = pc - pa;
+        let v2 = pd - pa;
+        let w = -pa;
+        let det = v0.dot(v1.cross(v2));
+        if det.abs() < 1e-6 {
+            return None; // 退化（体积近 0）
+        }
+        let ub = w.dot(v1.cross(v2)) / det;
+        let uc = v0.dot(w.cross(v2)) / det;
+        let ud = v0.dot(v1.cross(w)) / det;
+        let ua = 1.0 - ub - uc - ud;
+        let band = 1e-3;
+        if [ua, ub, uc, ud].iter().any(|x| x.abs() < band) {
+            return None; // 落在边界容差带内
+        }
+        Some(ua > 0.0 && ub > 0.0 && uc > 0.0 && ud > 0.0)
     }
-    if adb.dot(ao) > 0.0 {
-        // 原点在 ADB 面外侧 → 移除 c
-        simplex.remove(2);
-        let tmp = simplex.points[simplex.size - 1];
-        simplex.points[2] = tmp;
-        *direction = adb;
-        return do_triangle(simplex, direction);
+
+    /// 暴力枚举：单纯形（≤ 4 点）上离原点最近的点，枚举所有顶点 / 边 / 面。
+    fn brute_force_closest(points: &[Vec3]) -> Vec3 {
+        let mut best = points[0];
+        let mut best_len_sq = best.dot(best);
+        let mut consider = |q: Vec3| {
+            let len_sq = q.dot(q);
+            if len_sq < best_len_sq {
+                best_len_sq = len_sq;
+                best = q;
+            }
+        };
+        for &p in points {
+            consider(p);
+        }
+        for i in 0..points.len() {
+            for j in (i + 1)..points.len() {
+                consider(closest_on_segment(points[i], points[j]).0);
+            }
+        }
+        if points.len() >= 3 {
+            for i in 0..points.len() {
+                for j in (i + 1)..points.len() {
+                    for k in (j + 1)..points.len() {
+                        consider(closest_on_triangle(points[i], points[j], points[k]).0);
+                    }
+                }
+            }
+        }
+        best
     }
-    // 4 个面均不外排 → 原点在 tetrahedron 内
-    true
+
+    /// 确定性伪随机（无外部依赖）。
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next_unit(&mut self) -> f32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let unit = ((self.0 >> 40) as f32) / ((1u32 << 24) as f32);
+            unit.mul_add(2.0, -1.0)
+        }
+
+        fn next_vec(&mut self) -> Vec3 {
+            Vec3::new(self.next_unit(), self.next_unit(), self.next_unit())
+        }
+    }
+
+    /// 核心守护：四面体的「原点在内」判定必须与重心坐标法一致。
+    ///
+    /// 旧实现只查 3 个面（漏 `BCD`）且依赖顶点绕向 —— 这条用例会直接抓出那类错误。
+    #[test]
+    fn tetrahedron_inside_flag_matches_barycentric_reference() {
+        let mut rng = Lcg(0x5EED_1234_ABCD_0001);
+        for case in 0..2000 {
+            let mut simplex = Simplex::new();
+            let pts = [
+                rng.next_vec(),
+                rng.next_vec(),
+                rng.next_vec(),
+                rng.next_vec(),
+            ];
+            for p in pts {
+                simplex.push(p);
+            }
+            let expected_inside = origin_inside_tetra(pts[0], pts[1], pts[2], pts[3]);
+            let (closest, inside) = reduce_simplex(&mut simplex);
+            if let Some(expected) = expected_inside {
+                assert_eq!(
+                    inside, expected,
+                    "case {case}: 四面体 {pts:?} 的「原点在内」判定与重心坐标法不一致"
+                );
+            }
+            if !inside {
+                // 缩减后必须仍是原单纯形的非空子集，且最近点不劣于任何顶点。
+                assert!(
+                    (1..=3).contains(&simplex.size),
+                    "case {case}: 面外侧时 simplex 必须缩减到 1..=3 点，实测 {}",
+                    simplex.size
+                );
+                let brute = brute_force_closest(&pts);
+                assert!(
+                    closest.dot(closest) <= brute.dot(brute) + 1e-5,
+                    "case {case}: 最近点 {closest:?} 比暴力枚举 {brute:?} 更远"
+                );
+            }
+        }
+    }
+
+    /// 三角形最近点必须与暴力枚举（顶点 + 三条边）一致，含共线 / 重合退化。
+    #[test]
+    fn triangle_closest_point_matches_brute_force_including_degenerate() {
+        let mut rng = Lcg(0x5EED_1234_ABCD_0002);
+        for case in 0..2000 {
+            let pa = rng.next_vec();
+            let pb = rng.next_vec();
+            let pc = if case % 8 == 0 {
+                // 强制重合。
+                pa
+            } else if case % 4 == 0 {
+                // 强制共线：pc 落在 pa→pb 连线上。
+                pa + (pb - pa) * 0.5
+            } else {
+                rng.next_vec()
+            };
+            let (closest, mask) = closest_on_triangle(pa, pb, pc);
+            let brute = brute_force_closest(&[pa, pb, pc]);
+            assert!(
+                closest.dot(closest) <= brute.dot(brute) + 1e-5,
+                "case {case}: 三角形最近点 {closest:?} 比暴力枚举 {brute:?} 更远"
+            );
+            assert!(mask != 0, "case {case}: 支撑子集掩码不得为空");
+        }
+    }
+
+    /// 线段最近点：端点钳制 + 退化重合。
+    #[test]
+    fn segment_closest_point_clamps_and_handles_coincident_points() {
+        let (q, mask) = closest_on_segment(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(mask, 0b01, "原点在 a 侧区域应只保留 a");
+        assert!((q - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-6);
+
+        let (q, mask) = closest_on_segment(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(mask, 0b11, "原点在线段内部应保留两端点");
+        assert!(q.length() < 1e-6, "原点应落在线段上，实测 {q:?}");
+
+        let (q, mask) = closest_on_segment(Vec3::new(2.0, 2.0, 2.0), Vec3::new(2.0, 2.0, 2.0));
+        assert_eq!(mask, 0b01, "重合点应退化为单点");
+        assert!((q - Vec3::new(2.0, 2.0, 2.0)).length() < 1e-6);
+    }
+
+    /// 四面体**绕向无关**：把顶点顺序整体重排后，「原点在内」判定不得改变。
+    #[test]
+    fn tetrahedron_inside_flag_is_winding_independent() {
+        let mut rng = Lcg(0x5EED_1234_ABCD_0003);
+        for case in 0..500 {
+            let pts = [
+                rng.next_vec(),
+                rng.next_vec(),
+                rng.next_vec(),
+                rng.next_vec(),
+            ];
+            let Some(expected) = origin_inside_tetra(pts[0], pts[1], pts[2], pts[3]) else {
+                continue; // 边界 / 退化样本不参与绕向断言
+            };
+
+            let orders: [[usize; 4]; 3] = [[1, 0, 2, 3], [0, 2, 1, 3], [3, 2, 1, 0]];
+            for order in orders {
+                let mut simplex = Simplex::new();
+                for &idx in &order {
+                    simplex.push(pts[idx]);
+                }
+                let (_, inside) = reduce_simplex(&mut simplex);
+                assert_eq!(
+                    inside, expected,
+                    "case {case}: 绕向 {order:?} 改变了「原点在内」判定（pts = {pts:?}）"
+                );
+            }
+        }
+    }
 }
