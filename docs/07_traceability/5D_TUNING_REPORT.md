@@ -633,7 +633,7 @@ cargo test --workspace --all-features
 
 | 项 | 状态 |
 |---|---|
-| 合入 `dev` | **未做**。`dev` 工作树里另一个会话遗留 2 个未提交文件（静置 7 天，无进程在跑）；本轮**不 stash / 不代提交 / 不动他人工作树**。已实测：本分支 `dev` 的祖先（可快进），且那两份改动与本分支当前内容**逐字节一致**（`04be73e` / `6d85000`） |
+| 合入 `dev` | **未做**。`dev` 工作树里另一个会话遗留 2 个未提交文件（静置 7 天，无进程在跑）；本轮**不 stash / 不代提交 / 不动他人工作树**。已实测：本分支是 `dev` 的后代（可快进）。**两份未提交文件的当前关系**（2026-12-10 提交后实测）：`crates/gvpe-memory/tests/integration_allocator_limits.rs` 与本分支**逐字节一致**（同为 `6d85000`）；`crates/gvpe-collision/tests/narrow_phase_regression.rs` **已不一致** —— `dev` 未提交的是 `04be73e`，本分支在本轮 clippy 清理后是 `3dfc1f9`（在 `04be73e` 基础上又修了 unused `i1`/`i2`、`usize`→`i64` 改 `try_from`、`len() >= 1` 改 `!is_empty()`、解析深度改 `mul_add`）。因此 `git merge --ff-only` 仍会被「local changes would be overwritten」拒绝，且这次**不是**无损覆盖：需要先由人决定如何处置 `dev` 工作树那两份未提交改动 |
 | 真实 Linux runner 上的 CI | **未实跑**（未 push）。CI 步骤与生成物一致性由本地 `+1.98.1` 实测 + 源码推得 |
 | push | **未做**（未获指令） |
 

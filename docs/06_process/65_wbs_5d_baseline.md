@@ -231,8 +231,11 @@
   0 error / 33 warning；两份生成物重新生成后逐字节一致。
 - 🟡 **6.1.4 仍缺「随机形状对 proptest」**（差分守护已随修复转绿）。
 - 🔴 **1.1.1（合入 `dev`）仍未做** —— `dev` 工作树里那份未提交改动属于另一个已静置的
-  会话；本轮**不 stash / 不代提交 / 不丢弃**。已实测：两份未提交文件与本分支当前内容
-  **逐字节一致**（`04be73e` / `6d85000`），`dev` 是本分支祖先（可快进）。
+  会话；本轮**不 stash / 不代提交 / 不丢弃**。已实测：本分支是 `dev` 的后代（可快进）；
+  `crates/gvpe-memory/tests/integration_allocator_limits.rs` 与本分支**逐字节一致**
+  （`6d85000`），但 `crates/gvpe-collision/tests/narrow_phase_regression.rs` 在本轮 clippy
+  清理后**已不一致**（`dev` 未提交 `04be73e` vs 本分支 `3dfc1f9`）⇒ 合并前需先由人决定
+  如何处置 `dev` 工作树那两份未提交改动。
 - ⚠️ **工具链保真度**：主检出 `D:\Physis` 的 `rust-toolchain.toml` 仍是旧版
   `channel = "stable"`；rustup 按 **cwd** 解析工具链 ⇒ 复现门禁结论必须显式 `+1.98.1`。
 
