@@ -19,6 +19,42 @@
 > 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.12 的帧循环闭环"汇总。
 > 每条都能在 git 历史中找到对应 commit;没有 commit 支撑的内容不写入本文件。
 
+**GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
+
+唯一红测试关闭（失败测试 1 → **0**），全工作区 `clippy -D warnings` 由红转绿。
+
+### Fixed
+
+- **GJK 在「凸包 × 盒 重叠」上误判分离**（`5b06ab0`）。旧实现是「voronoi 区域分类 +
+  未归一搜索方向」的自写变体，实测三处会判错：四面体**只查 3 个面（漏 `BCD`）**、
+  面法向**不按对顶点归一朝向**（绕向一变区域分类整体反向）、终止判据用**未归一**
+  `direction` 的长度当距离（`do_line` 的方向被放大 `|ab|²` 倍 ⇒ 报出的距离失真）。
+  现改为 Ericson《Real-Time Collision Detection》§5.1.2 / §5.1.5 / §5.1.6 的显式
+  最近点求解，终止判据用标准进展量 `|v|² - w·v`，距离取 `|v|`。
+  配套 4 条**独立判据**守护（重心坐标法交叉验证 / 绕向无关 / 暴力枚举 / 端点钳制），
+  并当场抓出并修掉「**近**退化三角形上重心坐标跑出 `[0,1]`、面区域解落在三角形外」
+  的数值缺陷（面解与三边最优解取小）。
+- **全工作区 `cargo clippy --workspace --all-features --all-targets -- -D warnings`
+  清零**（`513085a`，22 条）：`suboptimal_flops` 改 `mul_add`、`ref_as_ptr` 改
+  `std::ptr::from_ref`、`usize` → `i64` 改 `try_from`、`len() >= 1` 改 `!is_empty()`、
+  `mat` 改 `const fn`；两处**教科书展开式**与一处**字面量对照表**显式豁免
+  （断言的正是公式形状 / 常量严格相等）。
+
+### Changed
+
+- `5D_TUNING_REPORT.md` §0~§10 中被 `03bbc2a` 就地改写的 7 处**恢复为原文**
+  （`2ba2c6b`），使 §11「本节是追加，不是改写」的声明成立；本轮结论追加在 §12。
+- WBS 1.2.1 / 6.1.3 关闭；6.1.4 的「随机形状对 proptest」**仍未做**。
+
+### 复核（非变更）
+
+- 复现门禁结论必须显式 `+1.98.1`：主检出 `rust-toolchain.toml` 仍是旧版
+  `channel = "stable"`，而 rustup 按 **cwd** 解析工具链（不按 `--manifest-path`）。
+- 实测（1.98.1，`RUSTFLAGS="-D warnings"`）：`fmt --check` / `clippy -D warnings` /
+  `test --all-features` / `test --no-default-features` / MSRV 三组合 check /
+  `gvpe-trace check`（0 error / 33 warning）/ 两份生成物 diff / `examples` 两二进制
+  —— **全绿**。
+
 **宽相两处每子步堆分配归零 + warm-start 降级为统计(v0.16,2026-10-06)
 
 两条子代理车道并行(`worktree bvh-reuse` / `worktree slot-cache`),加一条
