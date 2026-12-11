@@ -263,7 +263,7 @@ fn gjk_overlapping_spheres_report_intersect() {
 
 /// 浅穿透球对的解析深度（`r_a + r_b - |c_b - c_a|`）。
 fn shallow_analytic_depth(delta: Vec3, radius: f32) -> f32 {
-    2.0 * radius - delta.length()
+    2.0f32.mul_add(radius, -delta.length())
 }
 
 /// **v0.17 播种路径回归**：斜向浅穿透（`r=1`，中心差 `(1.9, 0.3, 0.4)`）的
@@ -482,7 +482,7 @@ fn convex_hull_face_normals_are_unit_and_outward() {
     assert!(!hull.faces.is_empty(), "非退化凸包必须有面");
     for (i, f) in hull.faces.iter().enumerate() {
         assert_unit(f.normal, &format!("面 {i} 法向"));
-        let [i0, i1, i2] = f.indices;
+        let [i0, _i1, _i2] = f.indices;
         let a = hull.vertices[i0];
         // 朝外 ⇒ 内点在内侧 ⇒ `n · (interior - a) < 0`。
         let inward = f.normal.dot(hull.interior - a);
@@ -538,8 +538,13 @@ fn convex_hull_is_a_closed_surface_with_euler_characteristic_two() {
     assert_eq!(e, 18, "立方体凸包应有 18 条唯一边（12 棱 + 6 对角）");
     // Euler 特征数：`V - E + F = 2`（闭合凸曲面）。
     // （实测 V=8 / E=18 / F=12 ⇒ 8 - 18 + 12 = 2 ✓）
+    // 计数用 `i64` 做带符号运算（`usize` 相减会下溢）；转换走 `try_from`
+    // 而不是 `as`，避免 `clippy::cast_possible_wrap` 在门禁 `-D warnings` 下报错。
+    let v_i64 = i64::try_from(v).expect("顶点数必须能转 i64");
+    let e_i64 = i64::try_from(e).expect("边数必须能转 i64");
+    let f_i64 = i64::try_from(f).expect("面数必须能转 i64");
     assert_eq!(
-        v as i64 - e as i64 + f as i64,
+        v_i64 - e_i64 + f_i64,
         2,
         "凸包表面不是闭合曲面：V = {v}，E = {e}，F = {f}"
     );
@@ -648,7 +653,7 @@ fn manifold_convex_hull_box_satisfies_manifold_invariants() {
     let obb_b = aabb_obb(Vec3::new(1.5, 0.0, 0.0), Vec3::splat(1.0));
     let hull = box_hull(&obb_a);
     let m = manifold_convex_hull_box(&hull, &obb_b).expect("重叠的凸包 × 盒必须产出流形");
-    assert!(m.len() >= 1, "重叠对必须至少 1 个接触点");
+    assert!(!m.is_empty(), "重叠对必须至少 1 个接触点");
     assert!(
         m.len() <= MAX_CONTACT_POINTS,
         "接触点数 {} 超过容量 {MAX_CONTACT_POINTS}",

@@ -84,21 +84,25 @@ fn arena_capacity_and_used_accounting_is_exact() {
 fn arena_allocations_honor_type_alignment() {
     let arena = Arena::with_capacity(64);
     // 第一次分配落在缓冲区偏移 0，可作为基址。
+    //
+    // 用 `std::ptr::from_ref` 取地址而不是 `p as *const T`：后者触发
+    // `clippy::ref_as_ptr`（门禁 `-D warnings` 下即 error），且从引用隐式转裸指针
+    // 本来就不该出现在断言代码里。两者取到的地址完全相同。
     let base = {
         let p = arena.alloc::<u32>(0).expect("容量充足");
-        p as *const u32 as usize
+        std::ptr::from_ref(p) as usize
     };
     let p_u64 = {
         let p = arena.alloc::<u64>(0).expect("容量充足");
-        p as *const u64 as usize
+        std::ptr::from_ref(p) as usize
     };
     let p_u16 = {
         let p = arena.alloc::<u16>(0).expect("容量充足");
-        p as *const u16 as usize
+        std::ptr::from_ref(p) as usize
     };
     let p_u64_2 = {
         let p = arena.alloc::<u64>(0).expect("容量充足");
-        p as *const u64 as usize
+        std::ptr::from_ref(p) as usize
     };
 
     assert_eq!((p_u64 - base) % std::mem::align_of::<u64>(), 0);

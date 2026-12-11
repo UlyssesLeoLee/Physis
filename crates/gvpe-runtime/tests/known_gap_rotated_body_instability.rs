@@ -343,6 +343,9 @@ fn control_cases_without_yaw_converge_to_resting_stack() {
 /// 这是测具的自检 —— 如果有人改了某个用例的常量、对照关系就悄悄失效了，
 /// 那么「yaw 是开关」的结论会变成一句没有依据的话。用例表一旦被改坏，这条会红。
 #[test]
+// 用例表里的常量是**字面量**，对照关系要求「同起始高度 / 同迭代数」严格相等 ——
+// 这正是本测试要守护的东西（有人改了常量就必须红）。因此显式豁免 `float_cmp`。
+#[allow(clippy::float_cmp)]
 fn case_table_keeps_single_variable_contrasts() {
     let by_name = |n: &str| -> &Case {
         CASES

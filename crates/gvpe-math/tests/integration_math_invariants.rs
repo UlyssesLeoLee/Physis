@@ -115,6 +115,10 @@ fn quat_from_axis_angle_is_unit_for_normalized_axis() {
 }
 
 #[test]
+// 解析式按教科书写法保留（`|axis|²·sin² + cos²`），**不**改写成 `mul_add`：
+// 这里断言的是「公式长什么样」，容差 1e-5 远大于融合乘加带来的末位差，
+// 改写只会让读者对不上公式。门禁 `-D warnings` 下用 allow 显式豁免。
+#[allow(clippy::suboptimal_flops)]
 fn quat_from_axis_angle_with_unnormalized_axis_is_not_unit() {
     // 文档契约："从旋转轴（**必须归一化**）和角度（弧度）构造"。
     // 解析式：|q|² = |axis|²·sin²(θ/2) + cos²(θ/2)。
@@ -233,6 +237,9 @@ fn quat_conjugate_is_not_inverse_for_non_unit_quaternion() {
 // ============================================================================
 
 #[test]
+// 行列式按代数余子式展开书写（`a·(e·i − f·h) − b·(d·i − f·g) + c·(d·h − e·g)`），
+// 保留可对照的展开式；容差 `EPS_MAT` 远大于融合乘加的末位差。
+#[allow(clippy::suboptimal_flops)]
 fn mat3_from_quat_is_orthogonal_with_unit_determinant() {
     for q in [
         Quat::from_axis_angle(Vec3::X, core::f32::consts::FRAC_PI_2),
