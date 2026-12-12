@@ -698,4 +698,48 @@ proptest 把反例收缩到 8 点最小输入（原点重复 5 点 + `(0.433,0,0
 `gvpe-trace check` → **0 error / 33 warning**（与 §12.3 同口径，未新增 error）；
 两份生成物重新生成后与入库版**逐字节一致**（`TRACEABILITY.md` / `docs/README.md` 两条 diff 均 exit 0）。
 
+### 12.7 CI 门禁覆盖核对（2026-12-12）
+
+§12.6 及之前的门禁结论全部是**本地**实测。本节逐条核对 `.github/workflows/ci.yml`
+里的门禁与本地已复现的对应关系，并补跑了两道此前未在本地跑过的门禁。
+
+**1. PR job 的 clippy 步骤没写 `-- -D warnings`（只靠全局 `env.RUSTFLAGS`）—— 实测确实是 deny 的，不是缺口**
+
+变异实验：临时在 `sat_gjk_differential_proptest.rs` 植入 `let empty = v.len() == 0;`
+（`clippy::len_zero`，属 style 组、默认 warn），按 **PR job 口径**跑
+（`cargo clippy --workspace --all-features --all-targets`，只带全局 `RUSTFLAGS="-D warnings"`）
+→ **exit 101**，报 `error: length comparison to zero`
+（`help: to override -D warnings add #[allow(clippy::len_zero)]`）。
+即全局 `RUSTFLAGS` 对 clippy lint 同样生效，PR 门禁不会漏放告警。
+探针已用 `git checkout HEAD --` 撤销，工作树干净。
+
+**2. AC-02 依赖方向门禁本地复跑绿**
+
+按 ci.yml 的同一套派生规则（从 `Cargo.toml` 的 workspace 成员派生，排除
+`gvpe-graph / vector / compiler / inference / 3dgs`）得到 **14 个**仿真空间 crate，
+`cargo tree --all-features -p …` 输出 175 行，**未命中任何被禁依赖**。
+
+**3. `cargo deny check`（full job 的依赖审计）本地首跑是红的 —— 与本轮改动无关**
+
+锁文件钉住了已被 yank 的 `pin-project-lite 0.2.17`
+（链路 `pin-project-lite ← tracing 0.1.44 ← gvpe-dynamics`）⇒ `advisories FAILED`。
+本仓**不提交 `Cargo.lock`**（`.gitignore` 第 1 行），这正是 ci.yml 注释里预告的
+「解析结果随时间漂移，依赖侧被 yank 时本步可能突然变红」。
+按 deny 提示 `cargo update -p pin-project-lite` → **0.2.19** 后
+**advisories / bans / licenses / sources 四项全 ok**。
+新锁下复验：`fmt --check` exit 0、`clippy -D warnings` exit 0、
+`test --workspace --all-features`（`RUSTFLAGS="-D warnings"`）exit 0。
+
+本轮新增的 `proptest` dev-dep **未改变依赖图**：`gvpe-island` 早已以同一
+`proptest = { workspace = true }` 引入，解析版本同为 1.12.0；`deny.toml` 也已为
+proptest 的传递链（`rand` / `fastrand`）留了说明。
+
+**4. CI 触发条件（影响「真实 CI 未实跑」这一遗留项的解法）**
+
+workflow 只在 `push` / `pull_request` 到 `main` / `dev` 时触发 ——
+**单独 push 本分支不会触发任何 job**，必须走「PR → `dev`」才会跑 `pr-checks`。
+
+**仍未在本地复现的门禁**：cross-platform 矩阵（5 个 target 的 build + smoke test）
+与 Linux runner 本身。
+
 
