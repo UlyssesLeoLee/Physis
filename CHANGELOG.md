@@ -55,6 +55,37 @@
   `gvpe-trace check`（0 error / 33 warning）/ 两份生成物 diff / `examples` 两二进制
   —— **全绿**。
 
+**随机形状对 SAT↔GJK 差分 proptest（WBS 6.1.4，2026-12-11）
+
+上一条 2026-12-10 的记录里写「6.1.4 的『随机形状对 proptest』仍未做」—— 该状态自本条起关闭。
+
+### Added
+
+- `crates/gvpe-collision/tests/sat_gjk_differential_proptest.rs`（`983e130`）：
+  随机点云凸包（8..=16 点）× 随机旋转盒，256 cases，断言 SAT 与 GJK 的
+  「**是否重叠**」布尔结论一致，且 GJK 判重叠时 EPA 必须给出有限 / 正深度 /
+  单位法向的穿透信息；边界带 `|margin| < 1e-3` 跳过（两条路径容差不同，
+  恰好相切属容差噪声而非分叉）。**有效样本率实测 509/512**，SAT 重叠 263 /
+  分离 249、GJK 重叠 261 / 分离 248 ⇒ 两侧均衡，非空转全绿。
+- `crates/gvpe-collision/Cargo.toml` 新增 `[dev-dependencies] proptest = { workspace = true }`
+  —— 工作区既有依赖（`gvpe-island` 已在用），不新增外部依赖、不改发行物依赖树。
+- 入库 proptest 反例种子 `sat_gjk_differential_proptest.proptest-regressions`：
+  该反例来自**变异对照** —— 把 `narrow_phase.rs` 临时回退到 `5b06ab0^`（重写前）
+  后同一条守护 FAILED（SAT `Overlapping { penetration: 0.2 }` vs 旧 GJK
+  `Separated { distance: 0.346 }`），proptest 收缩出 8 点最小输入；回退已撤销。
+  现版本下该反例通过，此后每次运行先重放它。
+
+### Changed
+
+- WBS 6.1.4 / 1.2.4 转 🟢 Done；`5D_TUNING_REPORT.md` 新增 §12.6（追加，§0~§12.5 未改写）。
+
+### 复核（非变更）
+
+- 门禁在最终文档状态下复跑：`fmt --check` / `clippy --workspace --all-features
+  --all-targets -- -D warnings` / `test --all-features`（`RUSTFLAGS="-D warnings"`）/
+  `test --no-default-features` / MSRV 三组合 `check --all-targets` / `gvpe-trace check`
+  （0 error / 33 warning）/ 两份生成物 diff —— **全绿**。
+
 **宽相两处每子步堆分配归零 + warm-start 降级为统计(v0.16,2026-10-06)
 
 两条子代理车道并行(`worktree bvh-reuse` / `worktree slot-cache`),加一条
