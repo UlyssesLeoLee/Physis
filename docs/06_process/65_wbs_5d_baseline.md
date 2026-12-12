@@ -114,7 +114,7 @@
 | 1.2 | 1.2.1 | GJK 在「点云凸包 × 盒 重叠」上判分离，而 SAT 专路判重叠 —— 两条窄相路径结论相反 | 2 周 | 1 周 | 🟢 Done | D-02 | `crates/gvpe-collision/src/narrow_phase.rs`；§6.1；**2026-12-03 实测机制见 `5D_TUNING_REPORT.md` §11.3**；**2026-12-10 已修（标准 closest-point 重写）见 §12.2** |
 | 1.2 | 1.2.2 | 关节 warm-start 冲量**错位一位**（实测 5，期望 4） | 1.5 周 | 0.5 周 | 🟢 Done | D-02 | `crates/gvpe-constraint/tests/constraint_rows_regression.rs`；§6.2。**2026-12-03 对抗审查结论：引擎映射正确，错的是断言本身**（逐行期望 4.0/5.0/6.0）→ 已修，25/25 绿 |
 | 1.2 | 1.2.3 | 自由落体线速度偏离闭式解约 **50.5 倍** | 1.5 周 | 0.5 周 | 🟢 Done | D-02 | `crates/gvpe-dynamics/tests/timestepper_regression.rs`；§6.3。**2026-12-03 对抗审查结论：引擎正确，测试漏了 `finalize`**（50.5 = (N+1)/2 是三角数累加的指纹）→ 已修，26/26 绿 |
-| 1.2 | 1.2.4 | 三条修完后补齐守护测试：① SAT 与 GJK 结论一致 ② 键→行→lambda 分量对应 ③ N 步闭式解逐位对照 | 1 周 | 0.5 周 | 🟡 In Progress | 1.2.1, 1.2.2, 1.2.3 | 本报告 §4A。**2026-12-03：②③ 已随两条修正一并落地（断言即守护）；① 仍待 1.2.1**。**2026-12-10：① 随 1.2.1 修复转绿（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）；「随机形状对 proptest」仍缺，见 6.1.4** |
+| 1.2 | 1.2.4 | 三条修完后补齐守护测试：① SAT 与 GJK 结论一致 ② 键→行→lambda 分量对应 ③ N 步闭式解逐位对照 | 1 周 | 0.5 周 | 🟢 Done | 1.2.1, 1.2.2, 1.2.3 | 本报告 §4A。**2026-12-03：②③ 已随两条修正一并落地（断言即守护）；① 仍待 1.2.1**。**2026-12-10：① 随 1.2.1 修复转绿（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）；「随机形状对 proptest」仍缺，见 6.1.4**。**2026-12-11：随机形状对 proptest 已补齐（`sat_gjk_differential_proptest.rs`），6.1.4 关闭** |
 
 ### 5.3 追踪层级下探（Owner: 架构师 / QA 负责人）
 
@@ -165,7 +165,7 @@
 | 6.1.1 | 复现并固化「同一对形状，SAT 判重叠而 GJK 判分离」 | 0.5 周 | 🟢 Done | 固定点云 + OBB 参数，写成可复现断言（`narrow_phase_regression.rs` 已在，`dev` 继承） |
 | 6.1.2 | 定位：**原假设已被实测推翻** —— 早退分支（support 点重复 → 判分离）**从未触发**；真实机制是**方向振荡 + 迭代上限兜底** | 0.5 周 | 🟢 Done | 2026-12-03 插桩轨迹：方向在 `(-0.5,1,1)` ↔ `(15,10,10)` 之间振荡；根因在 `do_triangle` 的区域判定（原点恰落在三角形平面上 ⇒ 退化到顶点 A ⇒ 方向回到 `-a`）。附带：`do_line` 的方向长度被放大 `|ab|²` 倍 ⇒ 报出的距离失真。详见 `5D_TUNING_REPORT.md` §11.3 |
 | 6.1.3 | 修：按标准 GJK 的**进度判据**与区域分类修正 `do_triangle` / `do_line` + 补 `do_simplex` 单纯形退化用例 | 1 周 | 🟢 Done | 禁止在无独立推导时改数值算法；修完必须跑 SAT↔GJK 差分 + 随机形状对 proptest。**2026-12-10：整段重写为 Ericson §5.1 的显式最近点求解**（四面体补齐第 4 个面、面朝向由对顶点决定、终止判据改标准进展量、距离取 `|v|`）；另补 4 条独立判据守护（重心坐标法交叉验证 / 绕向无关 / 暴力枚举 / 端点钳制）。守护用例当场抓出「近退化三角形面区域解落在三角形外」的数值缺陷并已修（面解与三边最优解取小） |
-| 6.1.4 | 守：新增「SAT 与 GJK 对同一对形状结论一致」守护测试 + 随机形状对 proptest | 0.5 周 | 🟡 部分 | 钉住两条路径不得再分叉；**且必须能捕捉「振荡」**（旧断言只看结论，看不到收敛过程）。**2026-12-10：差分守护（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）随修复转绿；「随机形状对 proptest」仍未做** |
+| 6.1.4 | 守：新增「SAT 与 GJK 对同一对形状结论一致」守护测试 + 随机形状对 proptest | 0.5 周 | 🟢 Done | 钉住两条路径不得再分叉；**且必须能捕捉「振荡」**（旧断言只看结论，看不到收敛过程）。**2026-12-10：差分守护（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）随修复转绿；「随机形状对 proptest」仍未做**。**2026-12-11：随机形状对 proptest 已落地**（`crates/gvpe-collision/tests/sat_gjk_differential_proptest.rs`，256 cases），并经**变异对照**证实对重写前的 GJK 会红；有效样本率与反例见 `5D_TUNING_REPORT.md` §12.6 |
 
 ### 6.2 关节 warm-start 冲量错位（1.2.2，Owner `gvpe-constraint` 负责人）
 
@@ -229,7 +229,9 @@
 - 🟢 **全工作区 `cargo clippy --workspace --all-features --all-targets -- -D warnings`
   清零**（22 条，见 §12.3）；`cargo fmt --all -- --check` 绿；`gvpe-trace check`
   0 error / 33 warning；两份生成物重新生成后逐字节一致。
-- 🟡 **6.1.4 仍缺「随机形状对 proptest」**（差分守护已随修复转绿）。
+- 🟢 **6.1.4「随机形状对 proptest」已补齐（2026-12-11）** —— `sat_gjk_differential_proptest.rs`；
+  有效样本率 509/512、变异对照证实对重写前 GJK 会红，详见 `5D_TUNING_REPORT.md` §12.6。
+  （此前记录的「仍缺」状态自本条起作废；2026-12-10 的差分守护结论不变。）
 - 🔴 **1.1.1（合入 `dev`）仍未做** —— `dev` 工作树里那份未提交改动属于另一个已静置的
   会话；本轮**不 stash / 不代提交 / 不丢弃**。已实测：本分支是 `dev` 的后代（可快进）；
   `crates/gvpe-memory/tests/integration_allocator_limits.rs` 与本分支**逐字节一致**

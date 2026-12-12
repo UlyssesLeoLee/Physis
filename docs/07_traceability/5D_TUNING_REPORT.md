@@ -637,4 +637,65 @@ cargo test --workspace --all-features
 | 真实 Linux runner 上的 CI | **未实跑**（未 push）。CI 步骤与生成物一致性由本地 `+1.98.1` 实测 + 源码推得 |
 | push | **未做**（未获指令） |
 
+### 12.6 WBS 6.1.4「随机形状对 proptest」已补齐（2026-12-11）
+
+§12.2 关闭了唯一红测试，但当时的守护只有**一个固定参数**的差分用例
+（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）。固定用例只能证明
+「这一对形状没分叉」，证明不了「换一对形状也不分叉」—— 6.1.4 的另一半（随机形状对）
+当时**仍未做**（见 §12.5 之前一版的 WBS 状态）。本轮补齐。
+
+**落地内容**
+
+- 新增 `crates/gvpe-collision/tests/sat_gjk_differential_proptest.rs`：随机点云凸包
+  （8..=16 点，`[-1.5, 1.5]³`）× 随机旋转盒（半尺寸 `[0.2, 1.0]³`，随机轴 + 随机角），
+  256 cases。断言两条：① SAT 与 GJK 对「**是否重叠**」的布尔结论必须一致；
+  ② GJK 判重叠时 EPA 必须产出**有限、正深度、单位法向**的穿透信息。
+  边界带 `|margin| < 1e-3` 跳过（两条路径容差不同，恰好相切时的差异是容差噪声而非分叉）。
+- `crates/gvpe-collision/Cargo.toml` 新增 `[dev-dependencies] proptest = { workspace = true }`
+  —— **工作区既有依赖**（`gvpe-island` 已在用），不新增外部依赖、不改发行物依赖树；
+  proptest 1.12.0 声明 `rust-version = 1.85` < MSRV 1.98.1，不影响 MSRV 门禁。
+
+**这条守护不是空转（实测）**
+
+用一次性探针（512 例、固定种子，**已删除、不入库**）量化四类出口：
+
+| 出口 | 计数 |
+|---|---|
+| 退化 hull（`status != Full`） | 0 |
+| SAT 专路返 `None` | 0 |
+| 落在容差带 `|margin| < 1e-3` | 3 |
+| **真正进入布尔一致性断言** | **509 / 512** |
+
+进入断言的样本里 SAT 判重叠 263 / 判分离 249，GJK 判重叠 261 / 判分离 248 —— **两侧均衡**，
+不存在「全是分离 ⇒ 断言退化成单边」；GJK 判重叠的 261 例中 EPA 返 `None` 的为 **0**。
+
+**变异对照：它对重写前的 GJK 确实会红**
+
+把 `crates/gvpe-collision/src/narrow_phase.rs` 临时回退到 `5b06ab0^`（标准 closest-point
+重写**之前**的实现）后跑同一条守护 → **FAILED**，失败的正是布尔分叉断言：
+
+```
+SAT = Overlapping { penetration: 0.2, ... }（margin = 0.2）
+GJK = Separated  { distance: 0.34641016, ... }
+```
+
+即旧实现把一对 SAT 判重叠的形状误报成分离 —— 与 §11.3 / §4A.2 记录的缺陷**同一类**。
+proptest 把反例收缩到 8 点最小输入（原点重复 5 点 + `(0.433,0,0)` + `(0,0,1.382)` +
+`(0,1.254,0)`；盒 `center = 原点` / `half = 0.2` / 单位旋转）。回退已用
+`git checkout HEAD -- crates/gvpe-collision/src/narrow_phase.rs` 撤销，工作树已复原。
+
+该最小反例由 proptest 落盘为
+`crates/gvpe-collision/tests/sat_gjk_differential_proptest.proptest-regressions`，
+**一并入库**：此后每次运行都先重放这条历史反例，再生成新样本。
+
+**门禁复跑**（`cargo +1.98.1`，独立 `CARGO_TARGET_DIR`）
+
+`cargo fmt --all -- --check` → **exit 0**；
+`cargo clippy --workspace --all-features --all-targets -- -D warnings` → **exit 0**
+（新文件命中 1 条 `missing_const_for_fn`，已把 `split_sat` 改为 `const fn`，未加 `allow`）；
+`RUSTFLAGS="-D warnings" cargo test --workspace --all-features` → **exit 0（0 红）**
+（新守护在带反例种子文件的情况下通过）；
+`gvpe-trace check` → **0 error / 33 warning**（与 §12.3 同口径，未新增 error）；
+两份生成物重新生成后与入库版**逐字节一致**（`TRACEABILITY.md` / `docs/README.md` 两条 diff 均 exit 0）。
+
 

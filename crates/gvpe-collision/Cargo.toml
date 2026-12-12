@@ -15,6 +15,12 @@ gvpe-math = { workspace = true }
 gvpe-memory = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+# WBS 6.1.4：`tests/sat_gjk_differential_proptest.rs`（SAT 专路 vs GJK 兜底的随机形状对
+# 差分守护）需要 proptest。**工作区既有依赖**（`gvpe-island` 已在用），非新增外部依赖，
+# 故不改变发行物依赖树，也不影响 MSRV（proptest 1.11.0 声明 rust-version 1.85 < 1.98.1）。
+proptest = { workspace = true }
+
 [features]
 default = []
 deterministic = []  # DEC-006: 与 gvpe-memory 对齐，碰撞输出跨平台可复现
