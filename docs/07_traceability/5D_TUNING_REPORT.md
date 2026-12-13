@@ -637,6 +637,19 @@ cargo test --workspace --all-features
 | 真实 Linux runner 上的 CI | **未实跑**（未 push）。CI 步骤与生成物一致性由本地 `+1.98.1` 实测 + 源码推得 |
 | push | **未做**（未获指令） |
 
+**2026-12-12 更正（追加，不改写上表）**：上表「合入 `dev`」一行**已作废** —— 实测
+`dev` == `tune/5d-traceability` == `4857aad`
+（`rev-list --left-right --count dev...tune/5d-traceability` = `0 0`），两个工作树均干净。
+合入由人执行（丢弃 dev 工作树那两份未提交改动 + `merge --ff-only`），**不是 agent 自动执行**。
+`push` 与「真实 Linux runner 上的 CI」两行**仍然成立**：`dev` 领先 `origin/dev` 139 个提交，
+未 push；workflow 仅在 `push` / `pull_request` 到 `main` / `dev` 时触发。
+
+附一条自我更正：本轮曾把 dev 未提交内容导出为
+`D:\Physis\.worktrees\dev-uncommitted-20261211.patch` 并称「零丢失备份」—— 该补丁
+**实际不可用**（PowerShell `Out-File` 把 LF 改写为 CRLF，`git apply --reverse --check` 报
+`patch does not apply`）。合入完成后它已无用途，且删除被本地安全策略拦下（`mavis-trash`
+不可用），需人工清理。
+
 ### 12.6 WBS 6.1.4「随机形状对 proptest」已补齐（2026-12-11）
 
 §12.2 关闭了唯一红测试，但当时的守护只有**一个固定参数**的差分用例
@@ -729,6 +742,14 @@ proptest 把反例收缩到 8 点最小输入（原点重复 5 点 + `(0.433,0,0
 **advisories / bans / licenses / sources 四项全 ok**。
 新锁下复验：`fmt --check` exit 0、`clippy -D warnings` exit 0、
 `test --workspace --all-features`（`RUSTFLAGS="-D warnings"`）exit 0。
+
+**3b. 新锁下把其余门禁也补齐复验（避免「只验了一半」）**
+
+`test --workspace --no-default-features` → **exit 0**；
+MSRV 三组合 `check --all-targets`（`--all-features` / 默认 / `--no-default-features`）
+→ **三个全 exit 0**；`examples/rust` 两二进制（`free_fall` / `broad_phase`，独立 target 目录）
+→ **两个全 exit 0**；`gvpe-trace check` → **0 error / 33 warning**；
+两份生成物重新生成后 diff → **两条均 exit 0**。
 
 本轮新增的 `proptest` dev-dep **未改变依赖图**：`gvpe-island` 早已以同一
 `proptest = { workspace = true }` 引入，解析版本同为 1.12.0；`deny.toml` 也已为

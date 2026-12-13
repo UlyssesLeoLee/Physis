@@ -102,7 +102,7 @@
 
 | L2 | L3 ID | 名称 | 估时 | 实际 | 状态 | 依赖 | 证据锚点 |
 |---|---|---|---|---|---|---|---|
-| 1.1 | 1.1.1 | 把 `tune/5d-traceability` 合入 `dev`（含真实 CI 首跑记录） | 0.5 周 | | ☐ Not Started | D-01 | commit `18038fe` |
+| 1.1 | 1.1.1 | 把 `tune/5d-traceability` 合入 `dev`（含真实 CI 首跑记录） | 0.5 周 | | 🟡 部分 | D-01 | commit `18038fe`。**2026-12-12：合入已完成** —— 实测 `dev` == `tune/5d-traceability` == `4857aad`（`rev-list --left-right --count` = `0 0`），两个工作树均干净；由人执行（丢弃 dev 工作树两份未提交改动 + `merge --ff-only`）。**「真实 CI 首跑记录」仍未做** —— `dev` 领先 `origin/dev` 139 个提交，未 push |
 | 1.1 | 1.1.2 | 定案生成物 diff 的阻断/告警策略并写进 `28_workflow.md` §11.41 | 0.5 周 | | ☐ Not Started | D-03 | 工作流步骤 132 |
 | 1.1 | 1.1.3 | **把 AC-02 派生清单固化成脚本级回归**（现仅手工验证过，无测试锁住） | 0.5 周 | | ☐ Not Started | 1.1.1 | `ci.yml` 的 `SIM_CRATES` 派生片段 |
 | 1.1 | 1.1.4 | 确认新增 workspace 成员不影响 `cargo deny` / cross-platform / MSRV 三个 job | 0.5 周 | | ☐ Not Started | 1.1.1 | `ci.yml` 三个 job |
@@ -240,6 +240,16 @@
   如何处置 `dev` 工作树那两份未提交改动。
 - ⚠️ **工具链保真度**：主检出 `D:\Physis` 的 `rust-toolchain.toml` 仍是旧版
   `channel = "stable"`；rustup 按 **cwd** 解析工具链 ⇒ 复现门禁结论必须显式 `+1.98.1`。
+
+**合入后的基线（2026-12-12）**：
+- 🟢 **1.1.1 的「合入」半边已完成** —— 实测 `dev` == `tune/5d-traceability` == `4857aad`
+  （`rev-list --left-right --count dev...tune/5d-traceability` = `0 0`），两个工作树均干净。
+  合入由人执行（丢弃 dev 工作树两份未提交改动 + `merge --ff-only`），**不是 agent 自动执行**。
+  此前两条「🔴 1.1.1 暂缓 / 仍未做」记录自本条起作废（原文保留，不改写）。
+- 🟢 **CI 门禁覆盖核对**见 `5D_TUNING_REPORT.md` §12.7（PR job clippy deny 经变异验证非缺口、
+  AC-02 本地绿、`cargo deny` 修 yanked `pin-project-lite` 后四项全 ok）。
+- 🔴 **1.1.1 的「真实 CI 首跑记录」半边仍未做** —— `dev` 领先 `origin/dev` **139 个提交**，
+  未 push；workflow 仅在 `push` / `pull_request` 到 `main` / `dev` 时触发。
 
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
