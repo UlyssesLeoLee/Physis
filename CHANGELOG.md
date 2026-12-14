@@ -77,6 +77,11 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
 - WBS `65_wbs_5d_baseline.md`：**1.1.1 由 🟡 部分转 🟢 Done**，行内追加 2026-12-14 记录，
   并新增「真实 CI 复跑（2026-12-14）」小节（此前「仍未做 / 未 push」记录标注作废，原文保留）。
   本次状态变更不新增 §8 风险；`27_qa_register.md` 按其 §2 口径无需更新。
+- `5D_TUNING_REPORT.md` 新增 §12.10（**追加**）：WBS **1.1.4 转 🟢 Done**（同一个 run
+  49294685792 实证 `cargo deny check` / `Cross-Platform Build` × 5 / `MSRV build check`
+  全 success，新增成员 `tools/gvpe-trace` 在树内且未影响这三个 job）；
+  **1.1.3 仍未做**（AC-02 派生规则本身无脚本级回归锁住）；
+  **1.1.2 仍待 D-03 拍板**（生成物 diff 阻断 vs 告警）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 

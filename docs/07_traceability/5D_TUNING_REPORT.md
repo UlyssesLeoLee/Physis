@@ -922,5 +922,36 @@ cross-platform 5 target 矩阵仍只有 CI 能覆盖。
 并新增「真实 CI 复跑（2026-12-14）」小节。本次状态变更**不新增 §8 风险**；
 `27_qa_register.md` 按其 §2 口径无需更新。
 
+### 12.10 WBS 1.1.4 证据闭合；1.1.3 / 1.1.2 仍未做（2026-12-14）
+
+本节**不改写** §12.6 ~ §12.9 的任何结论，只追加 1.1 剩余三条的核查结果。
+
+**1. 1.1.4 → 🟢 Done（同一个 run 实证）**
+
+WBS 1.1.4 是「确认新增 workspace 成员不影响 `cargo deny` / cross-platform / MSRV 三个 job」。
+run **49294685792** 里这三项都是 success：
+
+| job / step | 结论 |
+|---|---|
+| `Full CI (main / dev)` → `cargo deny check` | ✅ success |
+| `Cross-Platform Build` × 5（macOS aarch64 / macOS x86_64 / ubuntu-22.04-arm / windows-msvc / ubuntu x86_64） | ✅ success |
+| `PR Checks (Core)` → `MSRV build check (rustc 1.98.1, 含测试与基准目标)` | ✅ success |
+
+本轮新增的 workspace 成员 `tools/gvpe-trace` 在树内，且未影响这三个 job。WBS 1.1.4 转 🟢 Done。
+
+**2. 1.1.3 仍未做（保持 ☐ Not Started）**
+
+`ci.yml` 的 AC-02 清单**已经**是从 `Cargo.toml` workspace 成员自动派生
+（`ci.yml:142-152` 与 `:243-252`：`sed` + `grep` 派生、排除图谱空间与 `tools/`、
+`--all-features`、grep 命中被禁 crate 即 `exit 1`），比 WBS 写这条时的「仅手工验证」强得多。
+但**派生规则本身没有任何脚本级回归锁住** —— 一旦有人改坏 grep 模式或派生片段，
+门禁会静默失效而无人发现（历史上手维护清单就漏过 `gvpe-constraint` 与 `gvpe-runtime`）。
+因此 1.1.3「固化成脚本级回归」**仍未做**。
+
+**3. 1.1.2 仍待 D-03 拍板**
+
+生成物 diff 维持阻断还是降为告警，属方向选择，未自行决定；1.1.2 保持 ☐ Not Started。
+
+
 
 
