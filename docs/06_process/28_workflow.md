@@ -767,6 +767,35 @@ DDD Review(步骤 52)可直接打回。
   该实例的 L2 是**工作流包**而非 crate（该阶段不新增 crate），偏离模板之处已在
   其 §2 写明理由；**通用 MVP WBS（按 crate 分解）仍是空白**，登记为其 1.6.4。
 
+#### 生成物 diff 策略（**草案 · 待 Ulysses 拍板 D-03**，2026-12-14 追加）
+
+> 本小节记录的是**当前已生效的事实**与**建议条文**，**不构成已定案**。
+> D-03（维持阻断 vs 降为告警）未获 Ulysses 明确答复前，本小节保持草案状态，
+> WBS `65_wbs_5d_baseline.md` 的 1.1.2 保持 ☐ Not Started。
+
+**当前已生效的事实**（实测，见 `.github/workflows/ci.yml` 的 `pr-checks` job）：
+
+- 5D 追踪闭环门禁只在 `pr-checks`（`PR Checks (Core)`）里；该 job 无 `if:` 限制，
+  **push 与 PR 都会跑**。`full-ci`（main / dev）**不含**这道门禁。
+- 门禁做三件事：`gvpe-trace check`（编号/断链/锚点等 error 级检查）→
+  重新生成 `docs/07_traceability/TRACEABILITY.md` 与 `docs/README.md` →
+  `diff -u` 与入库版本逐字节比对，**不一致即 `exit 1`（阻断）**。
+- 该门禁可逐字节复现：2026-12-13 / 12-14 多次本地复验
+  `TRACE_DIFF_EXIT=0` / `INDEX_DIFF_EXIT=0`，未见误报。
+
+**建议条文（若 D-03 选「维持阻断」）**：
+
+- 生成物 `docs/07_traceability/TRACEABILITY.md` 与 `docs/README.md` **是生成物，不是手写文档**；
+  改动设计文档或代码后必须重新生成并一并提交，CI 的 diff 阻断**不降级为告警**。
+- 重生成方式（本地与 CI 一致）：
+  `cargo run -p gvpe-trace -- report --repo . --out docs/07_traceability/TRACEABILITY.md` 与
+  `cargo run -p gvpe-trace -- index --repo . --out docs/README.md`。
+- 建议配套缓解 WBS §8 的 **R-05**（开发者改代码不改生成物 → 门禁形同虚设）：
+  提供 `cargo` alias 或 pre-commit hook 自动重生成，使「忘记重生成」不再可能发生。
+- **若 D-03 改选「降为告警」**：本小节需整段改写为「diff 不一致仅告警、不阻断」，
+  同时 WBS §8 的 R-05 由「已缓解」退回「未缓解」，1.1.2 按 D-03 行定义作废。
+
+
 ### 11.42 进度管理（133）
 
 - **指标**：完成的 work item / 总 work item；
