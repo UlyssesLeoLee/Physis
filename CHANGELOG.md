@@ -61,6 +61,23 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
 - `5D_TUNING_REPORT.md` 新增 §12.8（**追加**，不改写 §12.6 / §12.7 的任何结论）；
   WBS 6.1.4 行末追加 2026-12-13 记录。
 
+**真实 CI 复跑 8 个 job 全绿（2026-12-14）
+
+上一条两个缺陷的修复提交 `9379061` 合入 `dev` 后再次 push（纯快进 `bdd4ffd..9379061`），
+触发 run **49294685792**，**8 个 job 全绿**（总结论 `success`）：`PR Checks (Core)` /
+`Full CI (main / dev)` / `Integration Tests (gvpe-it + gvpe-mock)` / `Cross-Platform Build` × 5
+（macOS aarch64、macOS x86_64、ubuntu-22.04-arm、windows-msvc、ubuntu x86_64）。
+首跑两个红点（`Full CI` 的 `Test (all combinations)` 与 `ubuntu-22.04-arm` 的 `Test (smoke)`）
+均已转绿。
+
+### Changed
+
+- `5D_TUNING_REPORT.md` 新增 §12.9（**追加**，不改写 §12.6 / §12.7 / §12.8 的任何结论；
+  §12.8 第 7 条「本节仍未做」标注作废，原文保留）。
+- WBS `65_wbs_5d_baseline.md`：**1.1.1 由 🟡 部分转 🟢 Done**，行内追加 2026-12-14 记录，
+  并新增「真实 CI 复跑（2026-12-14）」小节（此前「仍未做 / 未 push」记录标注作废，原文保留）。
+  本次状态变更不新增 §8 风险；`27_qa_register.md` 按其 §2 口径无需更新。
+
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 
 唯一红测试关闭（失败测试 1 → **0**），全工作区 `clippy -D warnings` 由红转绿。

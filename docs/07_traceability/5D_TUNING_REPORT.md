@@ -872,4 +872,55 @@ test result: FAILED. 0 passed; 2 failed
 真实 CI 的**再次实跑**（验证修复后 8 个 job 全绿）需在本次修复 push 之后；
 cross-platform 5 target 矩阵仍只有 CI 能覆盖。
 
+### 12.9 真实 CI 复跑：8 个 job 全绿（2026-12-14）
+
+本节**不改写** §12.6 / §12.7 / §12.8 的任何结论，只追加「修复已在真实 runner 上验证」这一新事实。
+§12.8 第 7 条「本节仍未做」的记录自本节起**作废**（原文保留）。
+
+**1. 事件**
+
+修复提交 `9379061`（§12.8 的 D1 + D2 + 回归固化）经 `merge --ff-only` 合入 `dev` 后，
+`dev` push 到 `origin/dev`（纯快进 `bdd4ffd..9379061`，push 后
+`rev-list --left-right --count origin/dev...dev` = `0 0`），触发 run **49294685792**
+（`headSha=9379061a3105754f5712499798802929c293fe02`）。
+
+**2. 结果：8 个 job 全绿（总结论 `success`）**
+
+| job | 结论 | 首跑（run 49173299479）对应结论 |
+|---|---|---|
+| `PR Checks (Core)` | ✅ success | ✅ |
+| `Full CI (main / dev)` | ✅ success | ❌ `Test (all combinations)` 失败 |
+| `Integration Tests (gvpe-it + gvpe-mock)` | ✅ success | ✅ |
+| `Cross-Platform Build (macos-latest / aarch64-apple-darwin)` | ✅ success | — |
+| `Cross-Platform Build (macos-latest / x86_64-apple-darwin)` | ✅ success | — |
+| `Cross-Platform Build (ubuntu-22.04-arm / aarch64-unknown-linux-gnu)` | ✅ success | ❌ `Test (smoke)` 失败 |
+| `Cross-Platform Build (windows-latest / x86_64-pc-windows-msvc)` | ✅ success | ✅ |
+| `Cross-Platform Build (ubuntu-latest / x86_64-unknown-linux-gnu)` | ✅ success | ✅ |
+
+首跑的两个红点**均已转绿**：`Full CI` 的 `Test (all combinations)` 与
+`ubuntu-22.04-arm` 的 `Test (smoke)`。`Full CI` 后续的 `cargo deny check` 与
+`cargo tree artifact (full)` 亦为 success。
+
+**3. 这条复跑证明了什么、没证明什么**
+
+- **证明了**：§12.8 的 D1 / D2 修复在真实 Linux runner（x86_64 与 aarch64）上生效，
+  且 `sat_gjk_differential_proptest.proptest-regressions` 里新增的两条反例种子
+  （`cc 9b94692…` / `cc ae39c4a0…`）每次运行都被重放且不再失败。
+- **证明了**：cross-platform 5 target 矩阵（含本地无法复现的 macOS × 2）在修复后全部通过
+  `Build` + `Test (smoke)`。
+- **没有证明**：proptest 的随机种子每次运行都不同，因此「本次全绿」不等于
+  「任意种子都全绿」。§12.8 第 2 条的自我更正仍然成立 —— 本次能全绿，靠的是
+  **已把两个最小反例固化成常驻种子**，而不是靠运气。
+- **没有覆盖**：本地 Windows 上的 `no-default-features` / MSRV 三组合 / examples /
+  `cargo deny` 等门禁（§12.8 之前的本地记录）仍只是本地证据；CI 的 `PR Checks (Core)`
+  已覆盖 `Test (PR — no default features)` / MSRV build / 5D 追踪门禁 / Examples，
+  两侧结论一致。
+
+**4. WBS 影响**
+
+`65_wbs_5d_baseline.md` 的 **1.1.1 由 🟡 部分转 🟢 Done**（合入 + 真实 CI 记录两半均闭合），
+并新增「真实 CI 复跑（2026-12-14）」小节。本次状态变更**不新增 §8 风险**；
+`27_qa_register.md` 按其 §2 口径无需更新。
+
+
 

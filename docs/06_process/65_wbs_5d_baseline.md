@@ -102,7 +102,7 @@
 
 | L2 | L3 ID | 名称 | 估时 | 实际 | 状态 | 依赖 | 证据锚点 |
 |---|---|---|---|---|---|---|---|
-| 1.1 | 1.1.1 | 把 `tune/5d-traceability` 合入 `dev`（含真实 CI 首跑记录） | 0.5 周 | | 🟡 部分 | D-01 | commit `18038fe`。**2026-12-12：合入已完成** —— 实测 `dev` == `tune/5d-traceability` == `4857aad`（`rev-list --left-right --count` = `0 0`），两个工作树均干净；由人执行（丢弃 dev 工作树两份未提交改动 + `merge --ff-only`）。**「真实 CI 首跑记录」仍未做** —— `dev` 领先 `origin/dev` 139 个提交，未 push |
+| 1.1 | 1.1.1 | 把 `tune/5d-traceability` 合入 `dev`（含真实 CI 首跑记录） | 0.5 周 | | 🟢 Done | D-01 | commit `18038fe`。**2026-12-12：合入已完成** —— 实测 `dev` == `tune/5d-traceability` == `4857aad`（`rev-list --left-right --count` = `0 0`），两个工作树均干净；由人执行（丢弃 dev 工作树两份未提交改动 + `merge --ff-only`）。**「真实 CI 首跑记录」仍未做** —— `dev` 领先 `origin/dev` 139 个提交，未 push。**2026-12-14：两半均已闭合** —— 首跑 run 49173299479 暴露的两个缺陷已修复（`9379061`），修复后复跑 run **49294685792** 8 个 job 全绿，本条转 🟢 Done（此前「仍未做 / 未 push」的记录自本条起作废，原文保留） |
 | 1.1 | 1.1.2 | 定案生成物 diff 的阻断/告警策略并写进 `28_workflow.md` §11.41 | 0.5 周 | | ☐ Not Started | D-03 | 工作流步骤 132 |
 | 1.1 | 1.1.3 | **把 AC-02 派生清单固化成脚本级回归**（现仅手工验证过，无测试锁住） | 0.5 周 | | ☐ Not Started | 1.1.1 | `ci.yml` 的 `SIM_CRATES` 派生片段 |
 | 1.1 | 1.1.4 | 确认新增 workspace 成员不影响 `cargo deny` / cross-platform / MSRV 三个 job | 0.5 周 | | ☐ Not Started | 1.1.1 | `ci.yml` 三个 job |
@@ -266,6 +266,19 @@
 - 🟡 此前「本地门禁全绿」的结论**口径需要修正**：本地全绿只代表「当时那批 proptest 随机种子
   没踩到缺陷」，真实 CI 换种子即暴露（见 §12.8 第 2 条自我更正）。
 
+**真实 CI 复跑（2026-12-14）**：
+- 🟢 **修复后再次 push 已完成** —— `dev`（`9379061`）→ `origin/dev`，纯快进 `bdd4ffd..9379061`
+  （`rev-list --left-right --count origin/dev...dev` = `0 0`）。上一条「修复后 CI 尚未复跑 /
+  1.1.1 仍不能转 🟢 Done」的记录自本条起**作废**（原文保留，不改写）。
+- 🟢 **run 49294685792（`headSha=9379061a3105…`）8 个 job 全绿**，总结论 `success`：
+  `PR Checks (Core)` / `Full CI (main / dev)` / `Integration Tests (gvpe-it + gvpe-mock)` /
+  `Cross-Platform Build` × 5（`macos aarch64` / `macos x86_64` / `ubuntu-22.04-arm` /
+  `windows-msvc` / `ubuntu x86_64`）。首跑两个红点均已转绿：
+  `Full CI` 的 `Test (all combinations)` 与 `ubuntu-22.04-arm` 的 `Test (smoke)`。
+- 🟢 **1.1.1 转 🟢 Done** —— 「合入」与「真实 CI 首跑记录」两半均已闭合，且修复已在真实 runner 上验证。
+  详细记录见 `5D_TUNING_REPORT.md` §12.9。
+- 本条状态变更**不新增 §8 风险**：`R-02`（数值算法改动风险）仍适用且未关闭；
+  `27_qa_register.md` 按其 §2「详细 bug 列表属实施期 issue tracker 范畴，本文件不登记」无需更新。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 
