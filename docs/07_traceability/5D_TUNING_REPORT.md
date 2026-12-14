@@ -993,6 +993,16 @@ run **49294685792** 里这三项都是 success：
 `test -p gvpe-trace --all-features` 全绿（26 lib + 6 ac02 + 17 gate_mutation）。
 WBS **1.1.3 转 🟢 Done**；1.1.2 仍待 D-03 拍板。
 
+**5. 工作区级复验（2026-12-14，追加）**
+
+上面第 4 条是包级验证；CI 跑的是**工作区级**门禁，故在 `f228bca` 上补跑了一遍：
+
+- `clippy --workspace --all-features --all-targets -- -D warnings` → `WS_CLIPPY_EXIT=0`
+- `test --workspace --all-features --no-fail-fast`（`RUSTFLAGS="-D warnings"`）→ `WS_TEST_EXIT=0`
+  （含 `gvpe-collision` 133 / 8 / **2（本轮 CI 反例回归）** / 24 / 1 proptest、
+  `gvpe-trace` 26 + **6 ac02** + 17 gate_mutation、以及全部 doc-tests）
+
+
 
 
 
