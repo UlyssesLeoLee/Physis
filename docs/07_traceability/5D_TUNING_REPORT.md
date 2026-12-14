@@ -952,6 +952,48 @@ run **49294685792** 里这三项都是 success：
 
 生成物 diff 维持阻断还是降为告警，属方向选择，未自行决定；1.1.2 保持 ☐ Not Started。
 
+### 12.11 WBS 1.1.3 落地：AC-02 派生清单的脚本级回归（2026-12-14）
+
+本节**不改写** §12.6 ~ §12.10 的任何结论；§12.10 第 2 条「1.1.3 仍未做」自本节起**作废**（原文保留）。
+
+**1. 交付物**
+
+新增 `tools/gvpe-trace/tests/ac02_sim_crates.rs`（6 条用例，纯 `std`，只读仓库文件，
+不改 `ci.yml` 行为、不建临时目录、不跑 cargo 子进程）：
+
+| 用例 | 锁住什么 |
+|---|---|
+| `derived_scope_covers_every_sim_crate_on_disk` | 派生范围与 `crates/` 磁盘现状一致：每个真实存在的仿真 crate 都在检查范围内，图谱空间 crate 不在 |
+| `historically_missed_crates_are_in_scope` | 历史漂移点 `gvpe-constraint` / `gvpe-runtime` 必须在范围内 |
+| `no_sim_crate_declares_a_forbidden_dependency` | 清单层不得声明被禁依赖（含 `optional`、子表写法、`package = "..."` 重命名写法） |
+| `ci_workflow_still_derives_and_enforces_ac02_in_both_jobs` | `ci.yml` 两个 job 的派生片段与执法锚点仍存在（7 条整句锚点） |
+| `detector_fires_on_injected_violations` | 判定器正向对照：注入 5 种违规写法必须被判出，干净清单必须零命中 |
+| `derivation_excludes_forbidden_and_missing_members` | 派生规则的两个过滤（排除图谱空间、要求 `crates/<c>/Cargo.toml` 存在） |
+
+**2. 变异对照：这条守卫真的会被打红**
+
+- **变异 A（破坏 `ci.yml` 锚点）**：把 PR job 的 `cargo tree --all-features $SIM_CRATES | tee …`
+  改成 `$SIM_CRATES_MUTANT` → 守卫 **FAILED**（`出现 0 次，期望 1 次`）。
+- **变异 B（注入被禁依赖）**：往 `crates/gvpe-solver/Cargo.toml` 的 `[dependencies]` 注入
+  `gvpe-graph` → 守卫 **FAILED**，信息精确指向
+  `crates/gvpe-solver/Cargo.toml 声明了被禁依赖 gvpe-graph`。
+- 两次变异均已还原（`git checkout --`），还原后复跑 **6 passed**。
+
+**3. 一次自我更正：短锚点会被变异吞掉**
+
+第一版锚点用的是短前缀 `cargo tree --all-features $SIM_CRATES`（期望 3 次）。
+做变异 A 时把该行改成 `$SIM_CRATES_MUTANT`，**守卫仍然全绿** —— 前缀匹配把变异吞掉了。
+随后把锚点全部收紧为「只有这条门禁才会写出的整句」（带 `| tee artifacts/…`、
+`| grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then`、`| while read -r c; do … done)`
+等后半句），变异 A 才转红。**这条教训已写进测试文件注释**：断言要指向机制独有的那句话。
+
+**4. 门禁与状态**
+
+`fmt --check` exit 0；`clippy -p gvpe-trace --all-features --all-targets -- -D warnings` exit 0；
+`test -p gvpe-trace --all-features` 全绿（26 lib + 6 ac02 + 17 gate_mutation）。
+WBS **1.1.3 转 🟢 Done**；1.1.2 仍待 D-03 拍板。
+
+
 
 
 

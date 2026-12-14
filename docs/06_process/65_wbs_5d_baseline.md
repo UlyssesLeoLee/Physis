@@ -104,7 +104,7 @@
 |---|---|---|---|---|---|---|---|
 | 1.1 | 1.1.1 | 把 `tune/5d-traceability` 合入 `dev`（含真实 CI 首跑记录） | 0.5 周 | | 🟢 Done | D-01 | commit `18038fe`。**2026-12-12：合入已完成** —— 实测 `dev` == `tune/5d-traceability` == `4857aad`（`rev-list --left-right --count` = `0 0`），两个工作树均干净；由人执行（丢弃 dev 工作树两份未提交改动 + `merge --ff-only`）。**「真实 CI 首跑记录」仍未做** —— `dev` 领先 `origin/dev` 139 个提交，未 push。**2026-12-14：两半均已闭合** —— 首跑 run 49173299479 暴露的两个缺陷已修复（`9379061`），修复后复跑 run **49294685792** 8 个 job 全绿，本条转 🟢 Done（此前「仍未做 / 未 push」的记录自本条起作废，原文保留） |
 | 1.1 | 1.1.2 | 定案生成物 diff 的阻断/告警策略并写进 `28_workflow.md` §11.41 | 0.5 周 | | ☐ Not Started | D-03 | 工作流步骤 132 |
-| 1.1 | 1.1.3 | **把 AC-02 派生清单固化成脚本级回归**（现仅手工验证过，无测试锁住） | 0.5 周 | | ☐ Not Started | 1.1.1 | `ci.yml` 的 `SIM_CRATES` 派生片段 |
+| 1.1 | 1.1.3 | **把 AC-02 派生清单固化成脚本级回归**（现仅手工验证过，无测试锁住） | 0.5 周 | | 🟢 Done | 1.1.1 | `ci.yml` 的 `SIM_CRATES` 派生片段。**2026-12-14：已落地** —— 新增 `tools/gvpe-trace/tests/ac02_sim_crates.rs`（6 条用例）：派生范围与 `crates/` 磁盘现状一致、历史漏检点 `gvpe-constraint` / `gvpe-runtime` 必须在范围内、清单层不得声明被禁依赖、`ci.yml` 两个 job 的派生/执法锚点仍存在、判定器正向对照。**变异对照实测会红**（详见 `5D_TUNING_REPORT.md` §12.11） |
 | 1.1 | 1.1.4 | 确认新增 workspace 成员不影响 `cargo deny` / cross-platform / MSRV 三个 job | 0.5 周 | | 🟢 Done | 1.1.1 | `ci.yml` 三个 job。**2026-12-14：已由真实 CI 实证** —— run **49294685792** 中 `Full CI` 的 `cargo deny check` ✅、`Cross-Platform Build` × 5 ✅、`PR Checks (Core)` 的 `MSRV build check (rustc 1.98.1, 含测试与基准目标)` ✅，新增成员 `tools/gvpe-trace` 在树内且未影响这三个 job（详见 `5D_TUNING_REPORT.md` §12.10） |
 
 ### 5.2 物理正确性基线（Owner: 各 crate 负责人）
@@ -286,6 +286,10 @@
   `:243-252`，`--all-features` + grep 命中即 `exit 1`），但**派生规则本身没有脚本级回归锁住**，
   仍可能被改坏而无人发现；1.1.3 的 ☐ Not Started 保持不变。
 - ☐ **1.1.2 仍待 D-03 拍板** —— 生成物 diff 维持阻断还是降为告警，属方向选择，未自行决定。
+- 🟢 **1.1.3 同步转 🟢 Done**（本条上一行「1.1.3 仍未做」自本条起**作废**，原文保留）——
+  新增 `tools/gvpe-trace/tests/ac02_sim_crates.rs`（6 条用例）锁住派生规则与执法锚点；
+  **变异对照实测会红**（第一版短锚点被变异吞掉，已收紧为整句锚点）。详见 §12.11。
+  该守卫**只读仓库文件、不改 `ci.yml` 行为**，因此 CI 语义未变。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 
