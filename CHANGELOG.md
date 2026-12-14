@@ -19,6 +19,48 @@
 > 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.12 的帧循环闭环"汇总。
 > 每条都能在 git 历史中找到对应 commit;没有 commit 支撑的内容不写入本文件。
 
+**真实 CI 实跑抓到并修复两个数值缺陷（2026-12-13）
+
+`dev`（`bdd4ffd`）push 后首次真实 CI 实跑（run **49173299479**），8 个 job 中 2 红 ——
+`Full CI (main / dev)` 与 `ubuntu-22.04-arm` 交叉编译矩阵，两个失败**同出**一条
+`sat_gjk_differential_proptest`。用 proptest 报出的 minimal failing input 可在本地
+Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一条记录的「门禁全绿」
+是本地随机种子运气（proptest 每次运行换种子）。
+
+### Fixed
+
+- **GJK 退化四面体误判相交**（`narrow_phase::reduce_simplex`）：四点**共面**时对顶点
+  也在该平面上，`origin_outside_of_plane` 的 `sign_d ≈ 0`，于是
+  `sign_origin * sign_d ≈ 0` 不满足 `< 0`，四个面一致判「不外排」⇒ 误报 `Intersect`。
+  实测 `|6V| / (|e1||e2||e3|) = 1.87e-10`（真四面体样本为 `2.2e-2`，隔 8 个数量级）。
+  `size == 4` 分支新增退化保护（`TETRA_DEGENERATE_REL_EPS = 1e-6`），退化时跳过平面
+  判定、改为在四个三角面上取最近点（方向保守，不产生假相交）。
+  `closest_on_triangle` 早有近退化保护，**四面体这一层此前漏了**。
+- **EPA 浅穿透下返回 `None`**（`epa::contains_origin_strict`）：要求原点对每个面满足
+  `n·(0-p) ≤ -tol`（`tol = 1e-4 × scale`），浅穿透时原点离 Minkowski 差边界极近 ——
+  实测穿透 `0.0555` 时原点距 face 0 仅 `2.48e-4 < tol ≈ 3.5e-4` ⇒ 所有候选种子被判
+  非法。即 **GJK 已判定原点在该四面体内，EPA 却因余量不足拒绝了 GJK 自己的见证四面体**。
+  抽出 `contains_origin_with_rel_tol(pts, rel_tol)` 公共实现，新增余量 0 的
+  `contains_origin_inclusive`；`epa_with_outcome` **仅在「严格种子全部构造失败」这一
+  原本就返回 `None` 的分支**回退到「GJK 见证四面体 + inclusive 复核」，既有成功路径
+  逐字未改。回退安全性由上一条保证（GJK 返回 `Intersect` 且 `size == 4` 时必非共面）。
+
+### Added
+
+- `crates/gvpe-collision/tests/gjk_epa_ci_regressions.rs`：两个最小反例 + **内置独立
+  真值判定器** —— 不依赖 `sat_*` / `gjk` / `epa` 的暴力分离轴判定（候选轴 = 盒 3 轴
+  ∪ 凸包面法向 ∪ 凸包边 × 盒轴，逐轴用**解析**投影区间算间隙；该轴集对「凸包 × 盒」
+  完备），断言**三方一致**而非两两一致，不让库的两条路径互相投票。实测：
+  aarch64 case 独立 `0.13188404` / SAT `0.13188404` / GJK `0.13188389`（分离）；
+  x86_64 case 独立 `-0.05550611` / SAT `0.05550611` / EPA `0.055506106`（重叠）。
+- 两条 CI 反例种子追加进 `sat_gjk_differential_proptest.proptest-regressions`
+  （`cc 9b94692…` / `cc ae39c4a0…`），使 proptest 每次运行先重放这两个 case。
+
+### Changed
+
+- `5D_TUNING_REPORT.md` 新增 §12.8（**追加**，不改写 §12.6 / §12.7 的任何结论）；
+  WBS 6.1.4 行末追加 2026-12-13 记录。
+
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 
 唯一红测试关闭（失败测试 1 → **0**），全工作区 `clippy -D warnings` 由红转绿。

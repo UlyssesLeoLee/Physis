@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 8239743fa2332c8e6eec92d10d9f431f49bf0cfa18f6e4e9535bc963f7316e61 # shrinks to cloud = [Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.4333059, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 1.3824967 }, Vec3 { x: 0.0, y: 1.2543387, z: 0.0 }], center = Vec3 { x: 0.0, y: 0.0, z: 0.0 }, half = Vec3 { x: 0.2, y: 0.2, z: 0.2 }, rot = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+cc 9b94692bee54da87ac0b9db7a059c8c5390476e708276870e81eaa5f58cd95d6 # CI run 49173299479 (Full CI) - EPA None on shallow penetration; fixed by epa_with_outcome inclusive fallback
+cc ae39c4a0358e86c558d5756378ae83081df7b6520c0ea9ca89416f6f9f11ebfc # CI run 49173299479 (ubuntu-22.04-arm) - coplanar simplex false intersect; fixed by reduce_simplex degenerate guard

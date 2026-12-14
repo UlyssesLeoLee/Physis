@@ -57,6 +57,13 @@ use crate::shape::Shape;
 /// 数值容差（法向、点重合判定）。
 const EPS: f32 = 1e-6;
 
+/// 四面体退化判定的**相对**阈值：`(|6V|) / (|e1|·|e2|·|e3|)` 低于它即视为共面。
+///
+/// 该比值是无量纲的「体积相对尺度」。实测共面样本为 `1.87e-10`，真四面体样本为
+/// `2.2e-2`，中间隔着 8 个数量级，取 `1e-6` 两侧都留足余量。判为退化时
+/// `reduce_simplex` 不再使用「原点在内」判定（见该函数注释）。
+const TETRA_DEGENERATE_REL_EPS: f32 = 1e-6;
+
 /// GJK 收敛最大迭代次数（防退化输入死循环）。
 const MAX_ITERATIONS: usize = 64;
 
@@ -290,6 +297,22 @@ fn reduce_simplex(simplex: &mut Simplex) -> (Vec3, bool) {
             (closest, false)
         }
         4 => {
+            // 退化保护（2026-12-13，真实 CI run 49173299479 实测抓出）：
+            // 四点**共面**时，「原点是否在四面体内」无定义 —— 对顶点 `d` 也在该平面上，
+            // `origin_outside_of_plane` 的 `sign_d ≈ 0`，于是 `sign_origin * sign_d ≈ 0`
+            // 不满足 `< 0`，四个面**一致判「不外排」**，直接落到 `None` 分支误报
+            // `Intersect`。实测该 case 的 `|6V| / (|e1||e2||e3|) = 1.87e-10`。
+            //
+            // 退化时**不**使用「原点在内」判定，改为在四个三角面上取最近点：
+            // 原点若真在 Minkowski 差内（最近点 ≈ 0），下一轮 `v_len_sq <= EPS²`
+            // 会正确判相交；否则继续迭代收敛到分离。方向保守，不产生假相交。
+            let e1 = pts[1] - pts[0];
+            let e2 = pts[2] - pts[0];
+            let e3 = pts[3] - pts[0];
+            let six_v = e1.dot(e2.cross(e3));
+            let scale = e1.length() * e2.length() * e3.length();
+            let degenerate = scale <= 0.0 || six_v.abs() <= TETRA_DEGENERATE_REL_EPS * scale;
+
             let mut best = Vec3::ZERO;
             let mut best_len_sq = f32::INFINITY;
             let mut best_face: Option<(usize, u8)> = None;
@@ -299,7 +322,9 @@ fn reduce_simplex(simplex: &mut Simplex) -> (Vec3, bool) {
                 let pb = pts[tri[1]];
                 let pc = pts[tri[2]];
                 let pd = pts[TETRA_FACE_OPP[face_idx]];
-                if !origin_outside_of_plane(pa, pb, pc, pd) {
+                // 退化四面体上每个面都无法把原点「排在外面」（对顶点共面），
+                // 因此跳过平面判定，一律参与最近点比较。
+                if !degenerate && !origin_outside_of_plane(pa, pb, pc, pd) {
                     continue;
                 }
                 let (q, mask) = closest_on_triangle(pa, pb, pc);
@@ -312,7 +337,7 @@ fn reduce_simplex(simplex: &mut Simplex) -> (Vec3, bool) {
             }
 
             match best_face {
-                // 至少一个面把原点排在外面 → 最近点在该面的支撑子集上。
+                // 至少一个面把原点排在外面（或四面体退化）→ 最近点在该面的支撑子集上。
                 Some((face_idx, mask)) => {
                     let tri = TETRA_FACE_TRIS[face_idx];
                     let src = [pts[tri[0]], pts[tri[1]], pts[tri[2]]];

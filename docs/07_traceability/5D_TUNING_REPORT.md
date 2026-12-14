@@ -763,4 +763,113 @@ workflow 只在 `push` / `pull_request` 到 `main` / `dev` 时触发 ——
 **仍未在本地复现的门禁**：cross-platform 矩阵（5 个 target 的 build + smoke test）
 与 Linux runner 本身。
 
+### 12.8 真实 CI 实跑抓到两个**新**缺陷并已修复（2026-12-13）
+
+本节**不改写** §12.6 / §12.7 的任何结论，只追加「真实 CI 与本地结论不一致」这一新事实
+及其处理。
+
+**1. 事件：`dev` push 后真实 CI 首次实跑，2 个 job 红**
+
+`dev`（`bdd4ffd`）push 到 `origin/dev`（140 个提交，纯快进 `3e2cf93..bdd4ffd`）后
+触发 run **49173299479**。8 个 job 中 **6 绿 2 红**：
+
+| job | 结论 | 失败步骤 |
+|---|---|---|
+| `Integration Tests (gvpe-it + gvpe-mock)` | ✅ success | — |
+| `Cross-Platform Build (ubuntu-latest / x86_64)` | ✅ success | — |
+| `Cross-Platform Build (windows-latest / x86_64-msvc)` | ✅ success | — |
+| `PR Checks (Core)` | ✅ success | — |
+| `Full CI (main / dev)` | ❌ failure | `Test (all combinations)` |
+| `Cross-Platform Build (ubuntu-22.04-arm / aarch64)` | ❌ failure | `Test (smoke)` |
+
+两个失败**都是同一个测试** `sat_gjk_differential_proptest`（§12.6 新增的那条），
+但失败模式不同：
+
+- x86_64：`GJK 判重叠但 EPA 未产出穿透信息`
+- aarch64：`SAT 与 GJK 结论分叉`（SAT `Separated{distance: 0.13188404}` vs GJK `Intersect`）
+
+**2. 自我更正：§12.6 的「256 cases 全绿」是本地种子运气，不是守护失效**
+
+§12.6 记录的本地 256 cases 全绿 + 变异对照**成立**，但它只证明「当时那批随机种子
+没踩到缺陷」。proptest 每次运行用**新的随机种子**，CI 的 Linux runner 换了种子就踩到了。
+用 proptest 报出的 **minimal failing input**（shrink 后的最小反例）在本地 Windows 上
+可**确定性复现**两个失败 —— 因此这不是平台差异，是**与平台无关的库缺陷**。
+
+**3. 根因（两个，都是数值路径）**
+
+**D1 — GJK 退化四面体误判相交**（`narrow_phase::reduce_simplex`）
+
+`reduce_simplex` 的 `size == 4` 分支逐面调 `origin_outside_of_plane` 判定原点是否在
+面外侧，四个面都「不外排」就判原点在四面体内（⇒ `Intersect`）。但该判据
+（`sign_origin * sign_d < 0.0`）**没有退化保护**：四点**共面**时对顶点 `d` 也在该平面上，
+`sign_d ≈ 0`，于是 `sign_origin * sign_d ≈ 0` 不满足 `< 0`，四个面**一致判「不外排」**
+⇒ 误报 `Intersect`。
+
+实测（诊断打印终止单纯形）：`|6V| / (|e1|·|e2|·|e3|) = 1.87e-10`（共面），
+四个面的 `sign_d` 分别为 `1.2e-7 / -2.6e-9 / -1.8e-9 / 2.7e-7`，全部 ≈ 0。
+`closest_on_triangle` 早已有近退化保护（§12.2 配套），**四面体这一层漏了**。
+
+**D2 — EPA 种子余量要求在浅穿透下无法满足**（`epa::contains_origin_strict`）
+
+`contains_origin_strict` 要求原点对每个面满足 `n·(0 - p) ≤ -tol`，`tol = 1e-4 × scale`。
+浅穿透时原点离 Minkowski 差边界极近：实测穿透 `0.0555` 时原点距 face 0 仅 `2.48e-4`，
+而 `tol ≈ 3.5e-4` ⇒ 该面判「不满足」⇒ 所有候选种子全被判非法 ⇒ `epa` 返回 `None`。
+即 **GJK 已判定原点在该四面体内，EPA 却因余量不足拒绝了 GJK 自己的见证四面体**。
+
+**4. 判「谁对」用了独立真值判定，不让库的两条路径互相投票**
+
+新增的回归文件内置**不依赖 `sat_*` / `gjk` / `epa`** 的暴力分离轴判定：候选轴 =
+盒 3 轴 ∪ 凸包面法向 ∪（凸包边 × 盒轴），逐轴用**解析**投影区间算间隙，
+`max gap > 0` ⇒ 分离（该 gap 是分离距离的下界，且该轴集对「凸包 × 盒」完备）。
+断言因此是**三方一致**：独立暴力 ⇔ SAT ⇔ GJK（+ EPA）。
+
+判定结果：
+
+| case | 独立暴力真值 | SAT | GJK（修复前 → 后） | EPA（修复前 → 后） |
+|---|---|---|---|---|
+| aarch64 分叉 | 分离 `0.13188404` | `Separated 0.13188404` | `Intersect` ❌ → `Separated 0.13188389` ✅ | — |
+| x86_64 EPA-None | 重叠 `-0.05550611` | `Overlapping 0.05550611` | `Intersect` ✅（本就正确） | `None` ❌ → `penetration 0.055506106` ✅ |
+
+修复后 GJK 距离与独立暴力差 `1.5e-7`，EPA 穿透深度与 SAT 差 `4e-9`。
+
+**5. 修复**
+
+- **D1**：`reduce_simplex` 的 `size == 4` 分支新增退化保护 —— 先算
+  `|6V| / (|e1||e2||e3|)`，低于 `TETRA_DEGENERATE_REL_EPS = 1e-6` 即判共面；
+  退化时**跳过**平面外排判定，改为在四个三角面上取最近点（方向保守，不产生假相交）。
+  阈值选取依据：实测共面样本 `1.87e-10`、真四面体样本 `2.2e-2`，中间隔 8 个数量级。
+- **D2**：`contains_origin_strict` 抽出 `contains_origin_with_rel_tol(pts, rel_tol)`
+  公共实现，新增余量 = 0 的 `contains_origin_inclusive`；`epa_with_outcome` 在
+  **严格种子全部构造失败后**（原本就返回 `None` 的分支）才回退到「GJK 见证四面体 +
+  inclusive 复核」。既有成功路径**逐字未改**，因此不改变任何原本能算出结果的输入。
+  安全性由 D1 保证：GJK 返回 `Intersect` 且 `size == 4` 时该四面体必非共面。
+
+**6. 回归固化**
+
+- 新增 `crates/gvpe-collision/tests/gjk_epa_ci_regressions.rs`：两个最小反例 +
+  内置独立真值判定器，断言三方一致（不是两两一致）。
+- 两条 CI 反例种子追加进 `sat_gjk_differential_proptest.proptest-regressions`
+  （`cc 9b94692…` / `cc ae39c4a0…`），使 proptest 每次运行先重放这两个 case。
+
+**6b. 变异对照：证明新回归测试**真的**会红（2026-12-13）**
+
+「测试通过」不等于「测试有效」。把 `epa.rs` / `narrow_phase.rs` 暂存后**回退到修复前**
+（`bdd4ffd`）再跑新回归文件，两个用例**都 FAILED**，且失败信息精确指向缺陷本身：
+
+```
+ci_49173299479_coplanar: 独立判定分离（gap = 0.13188404），但 GJK = Intersect
+                         —— 退化四面体误判相交
+ci_49173299479_epa_none: GJK 判重叠但 EPA 未产出穿透信息
+test result: FAILED. 0 passed; 2 failed
+```
+
+回退已撤销（`git stash pop`），修复后复跑该文件 → **2 passed**。
+注意这里回退的是**修复前**（`bdd4ffd`），与 §12.8 第 3 条里「回退到 `5b06ab0^`」的
+责任归属对照是两件不同的事：前者验证守护有效，后者判定缺陷是否由本轮重写引入。
+
+**7. 本节仍未做**
+
+真实 CI 的**再次实跑**（验证修复后 8 个 job 全绿）需在本次修复 push 之后；
+cross-platform 5 target 矩阵仍只有 CI 能覆盖。
+
 

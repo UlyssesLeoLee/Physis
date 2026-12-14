@@ -182,6 +182,25 @@ pub fn epa_with_outcome(a: &Shape, b: &Shape, outcome: &GjkOutcome) -> Option<Pe
         if let Some(tetra) = seed_tetrahedron(a, b, &outcome.points[..outcome.size]) {
             return expand(a, b, &tetra);
         }
+        // 回退（2026-12-13，真实 CI run 49173299479 实测抓出）：严格种子全部构造
+        // 失败时，**GJK 自己的见证四面体**仍可直接用 —— 浅穿透下原点离边界极近，
+        // `contains_origin_strict` 的余量要求无法满足，但 GJK 已判定原点在该单纯形
+        // 内。这里用余量 = 0 的 [`contains_origin_inclusive`] 复核后播种。
+        //
+        // 安全性：`reduce_simplex` 的退化保护（见 `narrow_phase`）保证 GJK 返回
+        // `Intersect` 且 `size == 4` 时该四面体**非共面**，因此不会出现「共面四面体
+        // 四个面一致判不外排」的假相交种子。
+        if outcome.size == 4 {
+            let tetra = [
+                outcome.points[0],
+                outcome.points[1],
+                outcome.points[2],
+                outcome.points[3],
+            ];
+            if contains_origin_inclusive(&tetra) {
+                return expand(a, b, &tetra);
+            }
+        }
         // 播种失败（Minkowski 差退化到低维，无法构造含原点的四面体）→ 数值病态。
         return None;
     }
@@ -419,6 +438,22 @@ fn perpendicular_to(v: Vec3, try_idx: usize) -> Option<Vec3> {
 
 /// 四面体是否**严格**包含原点（原点落在每个面的内侧且留有余量）。
 fn contains_origin_strict(pts: &[Vec3]) -> bool {
+    contains_origin_with_rel_tol(pts, SEED_CONTAIN_REL_EPS)
+}
+
+/// 四面体是否包含原点，**允许原点贴在面上**（余量 = 0）。
+///
+/// 浅穿透时原点离 Minkowski 差边界极近，[`contains_origin_strict`] 的余量要求
+/// 无法满足（2026-12-13 真实 CI run 49173299479 实测：穿透 `0.0555` 时原点距
+/// face 0 仅 `2.48e-4`，而 `tol = 1e-4 × scale ≈ 3.5e-4`），但那并不代表种子
+/// 非法。本判定只作为「严格种子全部构造失败」后的回退门槛。
+fn contains_origin_inclusive(pts: &[Vec3]) -> bool {
+    contains_origin_with_rel_tol(pts, 0.0)
+}
+
+/// [`contains_origin_strict`] / [`contains_origin_inclusive`] 的共同实现：
+/// `rel_tol` 是相对 `scale`（最长边）的内侧余量。
+fn contains_origin_with_rel_tol(pts: &[Vec3], rel_tol: f32) -> bool {
     let quad = [pts[0], pts[1], pts[2], pts[3]];
     let mut scale = 0.0f32;
     for i in 0..4 {
@@ -429,7 +464,7 @@ fn contains_origin_strict(pts: &[Vec3]) -> bool {
     if !scale.is_finite() || scale <= 0.0 {
         return false;
     }
-    let tol = SEED_CONTAIN_REL_EPS * scale;
+    let tol = rel_tol * scale;
     for &(i, j, k, opp) in &TETRA_FACES {
         let raw = (quad[j] - quad[i]).cross(quad[k] - quad[i]);
         if raw.length() <= EPS {

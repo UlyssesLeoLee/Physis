@@ -165,7 +165,7 @@
 | 6.1.1 | 复现并固化「同一对形状，SAT 判重叠而 GJK 判分离」 | 0.5 周 | 🟢 Done | 固定点云 + OBB 参数，写成可复现断言（`narrow_phase_regression.rs` 已在，`dev` 继承） |
 | 6.1.2 | 定位：**原假设已被实测推翻** —— 早退分支（support 点重复 → 判分离）**从未触发**；真实机制是**方向振荡 + 迭代上限兜底** | 0.5 周 | 🟢 Done | 2026-12-03 插桩轨迹：方向在 `(-0.5,1,1)` ↔ `(15,10,10)` 之间振荡；根因在 `do_triangle` 的区域判定（原点恰落在三角形平面上 ⇒ 退化到顶点 A ⇒ 方向回到 `-a`）。附带：`do_line` 的方向长度被放大 `|ab|²` 倍 ⇒ 报出的距离失真。详见 `5D_TUNING_REPORT.md` §11.3 |
 | 6.1.3 | 修：按标准 GJK 的**进度判据**与区域分类修正 `do_triangle` / `do_line` + 补 `do_simplex` 单纯形退化用例 | 1 周 | 🟢 Done | 禁止在无独立推导时改数值算法；修完必须跑 SAT↔GJK 差分 + 随机形状对 proptest。**2026-12-10：整段重写为 Ericson §5.1 的显式最近点求解**（四面体补齐第 4 个面、面朝向由对顶点决定、终止判据改标准进展量、距离取 `|v|`）；另补 4 条独立判据守护（重心坐标法交叉验证 / 绕向无关 / 暴力枚举 / 端点钳制）。守护用例当场抓出「近退化三角形面区域解落在三角形外」的数值缺陷并已修（面解与三边最优解取小） |
-| 6.1.4 | 守：新增「SAT 与 GJK 对同一对形状结论一致」守护测试 + 随机形状对 proptest | 0.5 周 | 🟢 Done | 钉住两条路径不得再分叉；**且必须能捕捉「振荡」**（旧断言只看结论，看不到收敛过程）。**2026-12-10：差分守护（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）随修复转绿；「随机形状对 proptest」仍未做**。**2026-12-11：随机形状对 proptest 已落地**（`crates/gvpe-collision/tests/sat_gjk_differential_proptest.rs`，256 cases），并经**变异对照**证实对重写前的 GJK 会红；有效样本率与反例见 `5D_TUNING_REPORT.md` §12.6 |
+| 6.1.4 | 守：新增「SAT 与 GJK 对同一对形状结论一致」守护测试 + 随机形状对 proptest | 0.5 周 | 🟢 Done | 钉住两条路径不得再分叉；**且必须能捕捉「振荡」**（旧断言只看结论，看不到收敛过程）。**2026-12-10：差分守护（`sat_convex_hull_box_matches_gjk_epa_on_overlapping_cube_and_box`）随修复转绿；「随机形状对 proptest」仍未做**。**2026-12-11：随机形状对 proptest 已落地**（`crates/gvpe-collision/tests/sat_gjk_differential_proptest.rs`，256 cases），并经**变异对照**证实对重写前的 GJK 会红；有效样本率与反例见 `5D_TUNING_REPORT.md` §12.6。**2026-12-13：本条 proptest 在真实 CI run 49173299479 上抓到两个与平台无关的库缺陷（GJK 退化四面体误判相交 / EPA 浅穿透种子失败），均已修复并固化为 `gjk_epa_ci_regressions.rs`（含独立真值判定器）；本地「全绿」是种子运气，见 §12.8** |
 
 ### 6.2 关节 warm-start 冲量错位（1.2.2，Owner `gvpe-constraint` 负责人）
 
@@ -250,6 +250,21 @@
   AC-02 本地绿、`cargo deny` 修 yanked `pin-project-lite` 后四项全 ok）。
 - 🔴 **1.1.1 的「真实 CI 首跑记录」半边仍未做** —— `dev` 领先 `origin/dev` **139 个提交**，
   未 push；workflow 仅在 `push` / `pull_request` 到 `main` / `dev` 时触发。
+
+**真实 CI 首跑（2026-12-13）**：
+- 🟢 **push 已完成** —— `dev`（`bdd4ffd`）→ `origin/dev`，纯快进 `3e2cf93..bdd4ffd`（140 个提交，
+  `rev-list --left-right --count origin/dev...dev` = `0 0`）。上一条「未 push」的记录自本条起
+  **作废**（原文保留，不改写）。
+- 🟢 **1.1.1 的「真实 CI 首跑记录」半边已做** —— run **49173299479**，8 个 job 中 **6 绿 2 红**：
+  `Integration Tests` / `PR Checks (Core)` / `x86_64-unknown-linux-gnu` / `windows-msvc` 绿；
+  `Full CI (main / dev)` 与 `ubuntu-22.04-arm` 红，**两个失败同出一条**
+  `sat_gjk_differential_proptest`。
+- 🔴 **首跑暴露两个与平台无关的库缺陷，已定位并修复，但修复后 CI 尚未复跑** ——
+  GJK 退化四面体误判相交 / EPA 浅穿透种子过严；根因、独立真值判定、修复与回归固化见
+  `5D_TUNING_REPORT.md` §12.8。**1.1.1 因此仍不能转 🟢 Done** —— 需修复后再 push 一次、
+  确认 8 个 job 全绿。
+- 🟡 此前「本地门禁全绿」的结论**口径需要修正**：本地全绿只代表「当时那批 proptest 随机种子
+  没踩到缺陷」，真实 CI 换种子即暴露（见 §12.8 第 2 条自我更正）。
 
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
