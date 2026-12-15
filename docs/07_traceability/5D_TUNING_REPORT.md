@@ -241,7 +241,7 @@ doc 17 用 1–14、doc 02 用 1–26、doc 19 用 19.x、doc 26 用 18.x。引�
 |---|---|
 | `docs/README.md` | **新建**（工具生成）：`cargo run -p gvpe-trace -- index` 产出按分类目录分组的文档索引，含「代码引用数」列与未引用标记 |
 | `docs/ROADMAP.md` | **改指**仓库根 `README.md` §Roadmap（路线图实际在那里） |
-| `docs/06_process/FAQ.md` | **新建**：10 条集成方高频问题，答案全部来自本仓代码与文档并注明出处（`gvpe-it/src/scenario.rs` 的「v0.9 缺 `gvpe_ffi_add_body`」、`WorldConfig::warm_start` 的实测结论、`deterministic` 是占位开关、C ABI 关节入口现状、关节行每子步从零构建、无 CCD、配置旋钮默认值、发散守卫 / 限速、确定性守护测试位置、文档索引位置） |
+| `docs/06_process/66_faq.md` | **新建**：10 条集成方高频问题，答案全部来自本仓代码与文档并注明出处（`gvpe-it/src/scenario.rs` 的「v0.9 缺 `gvpe_ffi_add_body`」、`WorldConfig::warm_start` 的实测结论、`deterministic` 是占位开关、C ABI 关节入口现状、关节行每子步从零构建、无 CCD、配置旋钮默认值、发散守卫 / 限速、确定性守护测试位置、文档索引位置）。**2026-12-14 追加：原文件名 `FAQ.md`（无编号、不进追踪索引）已改名为 `66_faq.md`（WBS 1.4.5），本行路径随之更新** |
 
 ---
 
@@ -1099,6 +1099,32 @@ gvpe-it gvpe-math gvpe-memory gvpe-mock gvpe-runtime gvpe-scheduler gvpe-shape g
 - AC-04：判定逻辑可脚本化（扫 `02_physics_ontology.md` §Review 的 ONT-ISS 表，断言无 High 未关闭），
   但**必须先解决事实 E 的编号撞号**，否则脚本会按编号取到错误目标。
 - 因此 **1.3.4 记为 🟡 In Progress**（调查完成，处置待拍板）。
+
+### 12.14 WBS 1.4.5：`FAQ.md` 纳入编号体系（2026-12-14）
+
+**1. 做了什么**
+
+无编号的 `FAQ.md`（`gvpe-trace` 的 `parse_doc_id` 只认 `NN_` 前缀，因此它**从不进追踪索引**）
+已 `git mv` 为 `docs/06_process/66_faq.md`，文件历史保留。同步更新两处路径引用：
+`43_hypercare_plan_template.md` 与本报告 §4.5。
+
+**2. 编号不是随手挑的 —— 两次门禁实测**
+
+| 尝试 | 门禁结果 | 原因 |
+|---|---|---|
+| `55_faq.md` | **T2 duplicate-doc-id = 1**（3 error） | 与 `04_detailed_design/55_error_code_catalog.md` 撞号 |
+| `66_faq.md` | **T2 = 0** | 现行世代 0–65 已全占用；归档世代编号为 1–12、14，无 66（不新增 T8） |
+
+实测编号占用：现行世代 `0…65` 全满，归档世代 `1…12, 14`。
+
+**3. 改名会连带触发 T9（实测）**
+
+改名前 `T9 broken-doc-path = 0`。改名后第一轮 **T9 = 2**，第二轮 **T9 = 1** —— 剩下的那一条是
+WBS 1.4.5 行里我自己写的「`git mv` 旧全路径」表述：反引号里的旧路径在仓库中已不存在，
+门禁照样判红。改成只写文件名后归零。
+
+**结论**：1.4.5 转 🟢 Done；现行世代文档数 66 → **67**（编号去重后同为 67，无重号）；
+T6 orphan-doc 仍为 20（未因新增编号文档而增加）。
 
 
 

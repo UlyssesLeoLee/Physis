@@ -147,7 +147,7 @@
 | 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | ☐ Not Started | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处 |
 | 1.4 | 1.4.3 | 归档世代编号撞号治理（13 个编号跨世代重号：T8） | 1.5 周 | | ☐ Not Started | 1.4.1 | `docs/archive/` 13 份 `NN_PRE_*.md` |
 | 1.4 | 1.4.4 | T6 孤立文档 20 份逐份定性：该落代码 / 该归档 / 该豁免 | 1.5 周 | | ☐ Not Started | 1.4.2 | `gvpe-trace` T6 报告 |
-| 1.4 | 1.4.5 | `docs/06_process/FAQ.md` 纳入编号体系（现无编号，不进追踪索引） | 0.5 周 | | ☐ Not Started | — | `docs/06_process/FAQ.md` |
+| 1.4 | 1.4.5 | `docs/06_process/66_faq.md` 纳入编号体系（原 `FAQ.md` 无编号、不进追踪索引） | 0.5 周 | | 🟢 Done | — | **2026-12-14：已完成** —— 无编号的 `FAQ.md` 已 `git mv` 为 `docs/06_process/66_faq.md`（保留文件历史）。编号选择有实测依据：先试 `55_faq.md` → 门禁 **T2 duplicate-doc-id = 1**（与 `04_detailed_design/55_error_code_catalog.md` 撞号）；改用 `66`（现行世代 0–65 已全占用、归档世代无 66）后 **T2 = 0**。同步更新 `43_hypercare_plan_template.md` 与 `5D_TUNING_REPORT.md` §4.5 的路径引用 —— 否则 **T9 broken-doc-path** 会红。详见 `5D_TUNING_REPORT.md` §12.14 |
 
 ### 5.5 5D 方法论能力补全（Owner: 架构师 / QA 负责人）
 

@@ -105,6 +105,7 @@
 | GVPE-DOC-53 | [`53_test_summary_report_template.md`](06_process/53_test_summary_report_template.md) | 测试总结报告模板（Test Summary Report Template） | 0 |
 | GVPE-DOC-54 | [`54_qa_audit_report_template.md`](06_process/54_qa_audit_report_template.md) | 质量审计报告模板（QA Audit Report Template） | 0 |
 | GVPE-DOC-65 | [`65_wbs_5d_baseline.md`](06_process/65_wbs_5d_baseline.md) | 5D 追踪闭环落地 WBS（Work Breakdown Structure） | 0 |
+| GVPE-DOC-66 | [`66_faq.md`](06_process/66_faq.md) | GVPE 集成方 FAQ | 0 |
 
 ## 相关产物
 

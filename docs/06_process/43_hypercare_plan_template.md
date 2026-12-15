@@ -74,7 +74,7 @@
 
 ## 7. 知识库更新
 
-- 集成方高频问题 → `docs/06_process/FAQ.md`（或对应文档）；
+- 集成方高频问题 → `docs/06_process/66_faq.md`（或对应文档）；
 - 性能调优经验 → `14_performance_budget.md` 附录；
 - API 改进点 → `17_detailed_design.md` 修订；
 - 流程改进点 → `28_workflow.md` 修订 + `27_qa_register.md` 登记。

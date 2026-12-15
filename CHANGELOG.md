@@ -104,6 +104,14 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   不可验证，而 `21_graph_compiler_detailed_design.md:396` 仍写 `Requirements satisfied: … AC-03`；
   AC-04 当前不触发 High 门槛，但 `ONT-ISS-001` 编号撞号需先解决才能脚本化。
   **本轮未改任何验收标准。** `5D_TUNING_REPORT.md` 新增 §12.13（**追加**）。
+- **WBS 1.4.5 转 🟢 Done（2026-12-14）** —— 无编号的 `FAQ.md`（`gvpe-trace` 只认 `NN_` 前缀，
+  因此从不进追踪索引）已 `git mv` 为 `docs/06_process/66_faq.md`，并同步更新
+  `43_hypercare_plan_template.md` 与报告 §4.5 的路径引用。编号经两次门禁实测选定：
+  `55_faq.md` 触发 **T2 duplicate-doc-id = 1**（与 `04_detailed_design/55_error_code_catalog.md`
+  撞号），改 `66`（现行世代 0–65 已满、归档世代无 66）后 **T2 = 0**；改名连带触发的
+  **T9 broken-doc-path** 已归零。现行世代文档 66 → **67**（去重后同为 67），T6 orphan-doc 仍 20。
+  按 D-03 定案，重生成的 `docs/07_traceability/TRACEABILITY.md` 与 `docs/README.md` 一并提交。
+  `5D_TUNING_REPORT.md` 新增 §12.14（**追加**）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 

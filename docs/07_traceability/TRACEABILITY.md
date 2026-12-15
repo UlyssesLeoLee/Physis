@@ -7,11 +7,11 @@
 
 | 指标 | 数值 |
 |---|---|
-| 现行设计文档（份） | 66 |
-| 现行文档编号（去重） | 66 |
+| 现行设计文档（份） | 67 |
+| 现行文档编号（去重） | 67 |
 | 归档设计文档（份） | 13 |
 | 代码侧引用（处） | 117 |
-| 文档侧引用（处） | 974 |
+| 文档侧引用（处） | 975 |
 | error / warning | 0 / 33 |
 
 ## 2. 规则命中统计
@@ -186,6 +186,7 @@
 | GVPE-DOC-63 | `docs/02_modules/63_v0.8_api_surface.md` | GVPE v0.8 API Surface 详细设计（v0.8 API 表面详细设计书） | 0 | 2 | 仅文档互引 |
 | GVPE-DOC-64 | `docs/02_modules/64_shape_basic_design.md` | GVPE — Basic Shapes Detailed Design（基礎形狀詳細設計） | 5 | 2 | 已连通 |
 | GVPE-DOC-65 | `docs/06_process/65_wbs_5d_baseline.md` | 5D 追踪闭环落地 WBS（Work Breakdown Structure） | 0 | 2 | 仅文档互引 |
+| GVPE-DOC-66 | `docs/06_process/66_faq.md` | GVPE 集成方 FAQ | 0 | 1 | 仅文档互引 |
 
 ## 5. 反向矩阵：实现文件 → 引用的设计文档
 
@@ -246,7 +247,7 @@
 
 ## 6. 章节锚点覆盖
 
-带 `§` 章节锚点的引用：377 / 1091（34.6%）
+带 `§` 章节锚点的引用：377 / 1092（34.5%）
 
-带链接目标的引用：23 / 1091
+带链接目标的引用：23 / 1092
 
