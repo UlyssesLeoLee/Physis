@@ -129,6 +129,14 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。
   **后果：没有任何工具能回答「还剩多少开放缺口」。** 本轮未改任何 crate 源码或文档注释。
   `5D_TUNING_REPORT.md` 新增 §12.16（**追加**）。
+- **WBS 1.5.4 转 🟡 In Progress（2026-12-14）** —— 影响面调查完成、处置待拍板：
+  仓库只有 1 个 workflow（`ci.yml`，4 个 job）；5D 门禁在 `pr-checks`（`:107-116`）且该 job
+  **无 `if:`**，push main/dev 与 PR 都会跑 ⇒「push 覆盖」已达成，给 `full-ci` 再加只是重复。
+  `examples/rust` 是独立 workspace、CI 已显式跑两个 bin（`:121-124`）；实测 `examples/` 下
+  **0 处** `GVPE-DOC` / `docs/` / `§` 引用 ⇒ 今天纳入扫描**零收益**；且 `gvpe-trace` 的
+  `Config::at()` 固定 `code_roots = ["crates"]`、CLI 无覆盖参数 ⇒ 纳入必须改工具代码。
+  建议暂不改工具，改为登记触发条件（examples 出现第一处文档引用时再启用）。
+  本轮未改任何代码。`5D_TUNING_REPORT.md` 新增 §12.17（**追加**）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 

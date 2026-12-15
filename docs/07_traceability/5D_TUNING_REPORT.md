@@ -1222,6 +1222,39 @@ island 补状态列；solver 的「已修」改成「已关闭」；三个列表
 
 **WBS 1.4.2 因此记为 🟡 In Progress**：盘点完成，统一方案待拍板。
 
+### 12.17 WBS 1.5.4 影响面调查：门禁推广到 `examples/` 与 CI 其余 workflow（2026-12-14）
+
+**1. 「CI 其余 workflow」这一半，当前几乎没有对象**
+
+- 仓库只有 **1 个 workflow**（`.github/workflows/ci.yml`），4 个 job：
+  `pr-checks`（**无 `if:`**）、`it-tests`（无 `if:`）、`full-ci`（`if: main|dev`）、
+  `cross-platform`（`if: main|dev`）。
+- 5D 门禁在 `pr-checks`（`ci.yml:107-116`）。因为 `pr-checks` **没有 `if:` 限制**，
+  push 到 `main` / `dev` 与 PR **都会跑** —— 也就是说「push 覆盖」这一半**已经达成**。
+- 给 `full-ci` 再加一遍是**重复同一检查**；唯一收益是失败时能独立定位到全量 job。
+
+**2. 「`examples/`」这一半，今天零收益**
+
+- `examples/rust` 是**独立 workspace**（自带 `[workspace]` 表与自己的 `Cargo.lock`），
+  不属于主 workspace；CI 已在 `pr-checks` 显式跑两个 bin（`ci.yml:121-124`）。
+- 实测 `examples/` 下 **0 处** `GVPE-DOC` / `docs/` / `§` 引用 —— 今天把 examples 纳入追踪扫描
+  **不会给矩阵增加任何一条引用**。
+- 而且**不是配置能解决的**：`gvpe-trace` 的 `Config::at()` 用默认 `code_roots = ["crates"]`、
+  `doc_root = "docs"`，CLI **没有**覆盖这两个值的参数 ⇒ 要纳入必须**改工具代码**
+  （`tools/gvpe-trace/src/lib.rs` 的 `Config` / `main.rs` 的参数解析），并补回归测试。
+
+**3. 结论与建议（本轮未改任何代码）**
+
+1.5.4 应当**拆开看**：
+
+- 「CI 其余 workflow」：对象只有 1 个 workflow，且 push 已被 `pr-checks` 覆盖 ⇒ 现状**已达成**，
+  再加只是重复；除非明确要「full-ci 独立失败定位」，否则不值得。
+- 「`examples/`」：**当前零收益**，收益在将来（examples 一旦开始引用设计文档，就能被自动追踪）。
+  建议**暂不改工具**，改为登记**触发条件**：当 `examples/` 出现第一处 `GVPE-DOC` 引用时，
+  再给 `gvpe-trace` 加可配置 code root 并纳入门禁。
+
+**WBS 1.5.4 因此记为 🟡 In Progress**（调查完成，处置待拍板）。
+
 
 
 

@@ -156,7 +156,7 @@
 | 1.5 | 1.5.1 | **维度继承链**（1D→5D 可导航）—— 需先有前端载体才能落地，做 spike 评估可行性 | 2 周 | | ⏸ Deferred | 1.4.1 | 本报告 §8 遗留表 |
 | 1.5 | 1.5.2 | 因果实验台扩展：多 body 差异定位、参数批量扫描 | 2 周 | | ☐ Not Started | — | `crates/gvpe-it/src/causal.rs` |
 | 1.5 | 1.5.3 | 因果实验台接入 `gvpe-it` 回归套件：参数变更 → 自动出对照报告 | 1.5 周 | | ☐ Not Started | 1.5.2 | `crates/gvpe-it/src/lib.rs` |
-| 1.5 | 1.5.4 | 5D 追踪门禁推广到 `examples/` 与 CI 其余 workflow | 1 周 | | ☐ Not Started | 1.1.1 | `ci.yml` 其余 job |
+| 1.5 | 1.5.4 | 5D 追踪门禁推广到 `examples/` 与 CI 其余 workflow | 1 周 | | 🟡 In Progress | 1.1.1 | `ci.yml` 其余 job。**2026-12-14：调查完成、处置待拍板** —— 仓库只有 **1 个 workflow**（`ci.yml`）4 个 job；5D 门禁在 `pr-checks`（`:107-116`）且该 job **无 `if:`**，push main/dev 与 PR 都会跑 ⇒「push 覆盖」已达成，给 `full-ci` 再加只是重复。`examples/rust` 是**独立 workspace**、CI 已显式跑两个 bin（`:121-124`）；实测 `examples/` 下 **0 处** `GVPE-DOC` / `docs/` / `§` 引用 ⇒ 今天纳入扫描**零收益**；且 `gvpe-trace` 的 `Config::at()` 固定 `code_roots = ["crates"]`、CLI 无覆盖参数，纳入必须**改工具代码**。建议暂不改工具，改为登记触发条件。详见 `5D_TUNING_REPORT.md` §12.17 |
 
 ### 5.6 车道合并与治理（Owner: 项目负责人 / 文档维护者）
 
@@ -325,6 +325,11 @@
   格式 4 种、状态词 4 种以上（`gvpe-solver` 的「已修」落在 `gvpe-collision` 自声明词表之外、
   `gvpe-island` 无状态列）。**今天没有任何工具能回答「还剩多少开放缺口」。**
   详见 `5D_TUNING_REPORT.md` §12.16。**本轮未改任何 crate 源码或文档注释。**
+- 🟡 **1.5.4 转 🟡 In Progress** —— 影响面调查完成、处置待拍板：仓库只有 1 个 workflow，
+  门禁所在的 `pr-checks` 无 `if:` ⇒ push 覆盖**已达成**，给 `full-ci` 再加只是重复；
+  `examples/` 今天 **0 处**文档引用，纳入扫描**零收益**，且 `gvpe-trace` 的 `code_roots`
+  固定为 `crates`、CLI 无覆盖参数 ⇒ 纳入必须改工具代码。
+  建议暂不改工具，改为登记触发条件。详见 `5D_TUNING_REPORT.md` §12.17。**本轮未改任何代码。**
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 
