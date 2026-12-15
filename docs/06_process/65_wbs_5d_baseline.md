@@ -137,7 +137,7 @@
 | 1.3 | 1.3.2 | AC-01 可验证化：落地「同 seed N 体场景两次运行」回放 harness | 2 周 | | ☐ Not Started | 1.3.1 | `docs/00_foundation/01_requirements.md` §9 |
 | 1.3 | 1.3.3 | AC-02 覆盖面补记：派生清单已覆盖全部仿真空间 crate | 0.5 周 | | 🟢 Done | 1.1.3 | 本报告 §4.4 第 2 条。**2026-12-14：已实测补记** —— 按 `ci.yml:142-145` 派生逻辑本地复算：workspace `crates/*` 成员 19（4 个未落地）、`crates/` 磁盘 15、派生结果 **14**、磁盘仿真空间 **14**，**漏 0 / 多 0**；未落地的 `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` 恰好全在排除名单内。详见 `5D_TUNING_REPORT.md` §12.13 第 1 条 |
 | 1.3 | 1.3.4 | AC-03 / AC-04 处置：AC-03 指向不存在的 `gvpe-compiler` → 改指或显式 Deferred；AC-04 判定逻辑脚本化 | 1 周 | | 🟡 In Progress | — | `docs/03_cross_cutting/27_qa_register.md` §9。**2026-12-14：调查完成、处置待拍板** —— AC-03 不可验证（`gvpe-compiler` 磁盘上不存在，而 `21_graph_compiler_detailed_design.md:396` 却写 `Requirements satisfied: … AC-03`）；AC-04 当前不触发 High 门槛（`02_physics_ontology.md:92` 记 `ONT-ISS-001` 为 Medium），但 `ONT-ISS-001` 编号跨两份文档撞号，脚本化前须先解决。详见 §12.13 第 2–3 条 |
-| 1.3 | 1.3.5 | `gvpe-trace` 扩展需求层规则（T10 需求 ID / T11 AC 覆盖），把追踪门禁从「文档层」下探到「需求层」 | 2 周 | | ☐ Not Started | 1.3.1, 1.3.2 | `tools/gvpe-trace/src/rules.rs` |
+| 1.3 | 1.3.5 | `gvpe-trace` 扩展需求层规则（T10 需求 ID / T11 AC 覆盖），把追踪门禁从「文档层」下探到「需求层」 | 2 周 | | ☐ Not Started | 1.3.1, 1.3.2 | `tools/gvpe-trace/src/rules.rs`。**2026-12-14 追加：行内写的规则编号已撞号** —— 实测 `model.rs` 的 `Rule::code()` 只到 **T10**，且 **T10 已被 `BrokenMarkdownLink`（相对链接失效）占用**；**T11 目前空闲**。按字面实现会覆盖既有 T10 的语义，实际可用编号是 **T11（需求 ID）/ T12（AC 覆盖）**。另：`rules.rs` 要求每条规则可实证失败，落地时必须同时补变异金丝雀（本行未写）。详见 `5D_TUNING_REPORT.md` §12.19 |
 
 ### 5.4 文档体系统一（Owner: 文档维护者 / 架构师）
 

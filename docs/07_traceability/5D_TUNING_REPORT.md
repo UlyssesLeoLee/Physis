@@ -1300,6 +1300,17 @@ island 补状态列；solver 的「已修」改成「已关闭」；三个列表
 `fmt --check` exit 0；`clippy -p gvpe-trace --all-features --all-targets -D warnings` exit 0；
 `test -p gvpe-trace --all-features` 全绿（**31 lib**（含 5 条新单测）+ 6 ac02 + 17 gate_mutation）。
 
+### 12.19 WBS 1.3.5 行内的规则编号已撞号（2026-12-14）
+
+WBS 1.3.5 写的是「`gvpe-trace` 扩展需求层规则（**T10** 需求 ID / **T11** AC 覆盖）」，但实测
+`tools/gvpe-trace/src/model.rs` 的 `Rule::code()` 只到 **T10**，且 **T10 已被
+`BrokenMarkdownLink`（相对链接失效）占用**；**T11 目前空闲**。
+
+也就是说：**按字面实现会覆盖既有 T10 的语义**。实际可用编号是 **T11（需求 ID）/ T12（AC 覆盖）**。
+
+另外 `rules.rs` 的硬规矩是「每条规则必须可实证失败」（`tests/gate_mutation.rs` 要有对应金丝雀），
+1.3.5 落地时必须同时补两条变异用例 —— 这一条 WBS 行里没写，已一并追加。
+
 
 
 
