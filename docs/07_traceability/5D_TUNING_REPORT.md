@@ -1126,6 +1126,57 @@ WBS 1.4.5 行里我自己写的「`git mv` 旧全路径」表述：反引号里�
 **结论**：1.4.5 转 🟢 Done；现行世代文档数 66 → **67**（编号去重后同为 67，无重号）；
 T6 orphan-doc 仍为 20（未因新增编号文档而增加）。
 
+### 12.15 本地门禁固化为可复现脚本 `tools/verify-gates.ps1`（2026-12-14）
+
+**1. 为什么做**
+
+此前多轮审核反复指出同一条：**门禁结论只存在于某次会话的终端输出里，第三方无法一条命令复现**。
+本节把本地门禁固化成脚本，让「本地全绿」这句话变成**任何人可重跑的事实**，而不是我的转述。
+
+**2. 脚本做什么**
+
+`tools/verify-gates.ps1` 顺序执行 6 道门禁（**不并发** —— 并发 cargo 会抢 package cache 锁并触发
+`Parent-death guardian target registration timed out`）：
+
+`fmt` → `clippy --workspace --all-features --all-targets -D warnings` →
+`test --workspace --all-features`（`RUSTFLAGS="-D warnings"`）→
+`test --workspace --no-default-features` → `gvpe-trace check` →
+重生成 `TRACEABILITY.md` / `docs/README.md` 并与入库版本**逐字节比对**（写临时目录，**不覆盖入库文件**）。
+
+要点：显式钉工具链（`+1.98.1`，因为 rustup 按 cwd 解析 `rust-toolchain.toml`，陈旧主检出会落到旧版）、
+可选独立 `CARGO_TARGET_DIR`、`-Skip` 可跳门禁、失败时回放日志尾部、结尾明说
+**cross-platform 5 target 矩阵（含 macOS）本地无法复现、只能由 CI 覆盖**。
+
+**3. 全量实测（一次跑完 6 道）**
+
+| 门禁 | exit | 耗时 |
+|---|---|---|
+| fmt | 0 | 2s |
+| clippy | 0 | 27s |
+| test-all | 0 | 60s |
+| test-nodef | 0 | 251s |
+| trace | 0 | 3s |
+| artifacts | 0 | 4s |
+
+`trace`：合计 **0 error / 33 warning**；`artifacts`：
+`TRACEABILITY.md` 逐字节一致（`CC817E681F7C`）、`docs/README.md` 逐字节一致（`B09C47D25212`）。
+两轮 workspace 测试均含 `ac02_sim_crates` 6 条与 `gate_mutation` 17 条金丝雀，全部 `ok`。
+
+**4. 脚本自身踩过的两个坑（都写进了注释）**
+
+- `pwsh -File script.ps1 -Skip a,b,c` 会把参数绑成**单个元素** `"a,b,c"`，跳过逻辑全部失效 → 统一按逗号拆分。
+- `$tc = if (...) { @("+1.98.1") }` 会被 PowerShell 管道**解包成标量字符串**，
+  随后 `@tc` splat 把参数拆坏，cargo 报 `invalid toolchain name ''` → 改用 `@( if ... )` 包一层。
+- 另：输出改为**原生重定向到日志文件**。rustfmt 在 stable 上会为每个 crate 刷一串
+  "unstable features are only available in nightly" 警告，直接打终端会把结论淹掉；
+  而给长 cargo 接管道正是本项目两次误判「卡死」的根因。
+
+**5. 诚实边界**
+
+- 第 3 条的全量结果来自**日志处理修改之前**的脚本版本（门禁命令完全相同）；
+  修改后复跑了 `fmt` / `trace` / `artifacts` 三道（exit 全 0）验证新版可用，`clippy` / `test` 未重跑。
+- 本脚本**不等于 CI**：MSRV job、cross-platform 5 target、`cargo deny check` 仍只能由 CI 覆盖。
+
 
 
 

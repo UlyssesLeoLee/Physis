@@ -316,6 +316,11 @@
   不可验证（且 `21_graph_compiler_detailed_design.md:396` 声称 `Requirements satisfied: … AC-03`）；
   AC-04 当前不触发 High 门槛，但 `ONT-ISS-001` 编号撞号需先解决才能脚本化。
   **本轮未改任何验收标准。** 详见 §12.13 第 2–3 条。
+- 🧱 **基础设施补强（不改任何 work item 状态）** —— 新增 `tools/verify-gates.ps1`：
+  一条命令复现本地 6 道门禁（fmt / clippy / test × 2 / `gvpe-trace check` / 生成物逐字节比对）。
+  全量实测 **6/6 exit 0**（2s / 27s / 60s / 251s / 3s / 4s），生成物与入库版本逐字节一致。
+  **它不等于 CI**：MSRV job、cross-platform 5 target、`cargo deny check` 仍只能由 CI 覆盖。
+  详见 `5D_TUNING_REPORT.md` §12.15。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 

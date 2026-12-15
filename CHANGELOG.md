@@ -112,6 +112,16 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   **T9 broken-doc-path** 已归零。现行世代文档 66 → **67**（去重后同为 67），T6 orphan-doc 仍 20。
   按 D-03 定案，重生成的 `docs/07_traceability/TRACEABILITY.md` 与 `docs/README.md` 一并提交。
   `5D_TUNING_REPORT.md` 新增 §12.14（**追加**）。
+- **新增 `tools/verify-gates.ps1`（2026-12-14）** —— 把本地门禁固化成一条可复现命令：
+  `fmt` / `clippy --workspace --all-features --all-targets -D warnings` /
+  `test --workspace --all-features`（`RUSTFLAGS="-D warnings"`）/
+  `test --workspace --no-default-features` / `gvpe-trace check` /
+  生成物重生成并逐字节比对（写临时目录，不覆盖入库文件）。
+  显式钉工具链 `+1.98.1`、可选独立 `CARGO_TARGET_DIR`、顺序执行不并发、失败回放日志尾部。
+  全量实测 **6/6 exit 0**（2s / 27s / 60s / 251s / 3s / 4s），
+  `TRACEABILITY.md`（`CC817E681F7C`）与 `docs/README.md`（`B09C47D25212`）逐字节一致。
+  **不等于 CI**：MSRV job、cross-platform 5 target、`cargo deny check` 仍只能由 CI 覆盖。
+  `5D_TUNING_REPORT.md` 新增 §12.15（**追加**）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 
