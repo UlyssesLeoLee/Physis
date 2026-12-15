@@ -122,6 +122,13 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   `TRACEABILITY.md`（`CC817E681F7C`）与 `docs/README.md`（`B09C47D25212`）逐字节一致。
   **不等于 CI**：MSRV job、cross-platform 5 target、`cargo deny check` 仍只能由 CI 覆盖。
   `5D_TUNING_REPORT.md` 新增 §12.15（**追加**）。
+- **WBS 1.4.2 转 🟡 In Progress（2026-12-14）** —— `KNOWN_GAPS` 缺口登记盘点完成、统一方案待拍板：
+  9 个 crate 有登记（collision / constraint / dynamics / ffi / graph / island / runtime / scheduler / solver）、
+  **6 个没有**（core / it / math / memory / mock / shape，今天无法区分「没缺口」与「没登记」）；
+  格式 **4 种**（4 栏带状态 / 列名异构 / island 无状态列 / 列表型）；状态词 **4 种以上**，
+  且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。
+  **后果：没有任何工具能回答「还剩多少开放缺口」。** 本轮未改任何 crate 源码或文档注释。
+  `5D_TUNING_REPORT.md` 新增 §12.16（**追加**）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 

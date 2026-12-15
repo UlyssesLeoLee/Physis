@@ -1177,6 +1177,51 @@ T6 orphan-doc 仍为 20（未因新增编号文档而增加）。
   修改后复跑了 `fmt` / `trace` / `artifacts` 三道（exit 全 0）验证新版可用，`clippy` / `test` 未重跑。
 - 本脚本**不等于 CI**：MSRV job、cross-platform 5 target、`cargo deny check` 仍只能由 CI 覆盖。
 
+### 12.16 WBS 1.4.2 盘点：`KNOWN_GAPS` 缺口登记的现状（2026-12-14）
+
+**1. 覆盖面**
+
+有登记的 9 个 crate：`gvpe-collision` / `gvpe-constraint` / `gvpe-dynamics` / `gvpe-ffi` / `gvpe-graph` /
+`gvpe-island` / `gvpe-runtime` / `gvpe-scheduler` / `gvpe-solver`。
+**没有**登记的 6 个：`gvpe-core` / `gvpe-it` / `gvpe-math` / `gvpe-memory` / `gvpe-mock` / `gvpe-shape`
+—— 今天**无法区分「没有缺口」与「没登记」**。
+
+**2. 四种格式并存**
+
+| 格式 | crate | 表头 / 形态 |
+|---|---|---|
+| A 表格 4 栏带状态 | collision / constraint / runtime | `\| # \| 缺口 \| 状态 \| 说明 \|` |
+| B 表格但列名异构 | solver / ffi | solver 第 4 列是「实测证据」；ffi 是 5 栏（多「计划」） |
+| C 表格**无状态列** | island | `\| # \| 维度 \| v0.10 现状 \| v0.11 候选 \|` |
+| D 非表格 | dynamics / graph / scheduler | dynamics 9 条编号 + 3 条项目符号；graph 4 条；scheduler 5 条 |
+
+条目数：collision 9 / constraint 9 / runtime 10 / island 8 / ffi 5 / solver 3。
+
+**3. 状态词不统一，而且违反了自己声明的词表**
+
+`gvpe-collision` 显式写着「状态取值：**已关闭** / **部分关闭** / **开放**」，但
+`gvpe-solver` 用的是**词表外**的「**已修**」；`gvpe-runtime` #7 用「已知并接受的现状」（非加粗状态词）；
+`gvpe-island` **完全没有状态词**。
+
+**4. 后果：今天没有任何工具能回答「还剩多少开放缺口」**
+
+格式 4 种、状态词 4 种以上、island 无状态列、6 个 crate 无登记。WBS 1.4.4（T6 孤立文档逐份定性）与
+1.3.x 的需求层下探都会撞上同一堵墙 —— 缺口数据既不能汇总，也不能机检。
+
+**5. 建议的最小统一（本轮未执行）**
+
+统一为 4 栏 `| # | 缺口 | 状态 | 证据 |`；状态词收敛为 {开放, 部分关闭, 已关闭}；
+island 补状态列；solver 的「已修」改成「已关闭」；三个列表型改成同款表格；
+再给 `gvpe-trace` 加一条**只读**规则（有条目就必须有表、状态词必须落在集合内）。
+这些全是 doc comment 改动，不影响编译语义，但必须复跑门禁（T9 / T10 会扫反引号路径）。
+
+**6. 待拍板：单一真源放在哪**
+
+- ① **各 crate 表保留为真源 + 工具校验**（改动小、离代码近，漂移由门禁兜住）—— 我倾向这个；
+- ② 抽到 `docs/` 下单一文件（真源唯一，但与代码距离变远，仍要靠门禁防漂移）。
+
+**WBS 1.4.2 因此记为 🟡 In Progress**：盘点完成，统一方案待拍板。
+
 
 
 

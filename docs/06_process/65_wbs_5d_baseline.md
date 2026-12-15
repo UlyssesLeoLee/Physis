@@ -144,7 +144,7 @@
 | L2 | L3 ID | 名称 | 估时 | 实际 | 状态 | 依赖 | 证据锚点 |
 |---|---|---|---|---|---|---|---|
 | 1.4 | 1.4.1 | 各设计文档**正文章节编号体系统一**（现 doc 15 用 13.x、doc 17 用 1–14、doc 02 用 1–26、doc 19 用 19.x、doc 26 用 18.x 混用） | 3 周 | | ☐ Not Started | — | 本报告 §4.3 根因段 |
-| 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | ☐ Not Started | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处 |
+| 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | 🟡 In Progress | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处。**2026-12-14：盘点完成、统一方案待拍板** —— 实测 9 个 crate 有登记（collision / constraint / dynamics / ffi / graph / island / runtime / scheduler / solver）、**6 个没有**（core / it / math / memory / mock / shape，今天无法区分「没缺口」与「没登记」）；格式 **4 种**（A 4 栏带状态 / B 列名异构 / C island 无状态列 / D 列表型）；状态词 **4 种以上**，且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。**后果：没有任何工具能回答「还剩多少开放缺口」。** 详见 `5D_TUNING_REPORT.md` §12.16 |
 | 1.4 | 1.4.3 | 归档世代编号撞号治理（13 个编号跨世代重号：T8） | 1.5 周 | | ☐ Not Started | 1.4.1 | `docs/archive/` 13 份 `NN_PRE_*.md` |
 | 1.4 | 1.4.4 | T6 孤立文档 20 份逐份定性：该落代码 / 该归档 / 该豁免 | 1.5 周 | | ☐ Not Started | 1.4.2 | `gvpe-trace` T6 报告 |
 | 1.4 | 1.4.5 | `docs/06_process/66_faq.md` 纳入编号体系（原 `FAQ.md` 无编号、不进追踪索引） | 0.5 周 | | 🟢 Done | — | **2026-12-14：已完成** —— 无编号的 `FAQ.md` 已 `git mv` 为 `docs/06_process/66_faq.md`（保留文件历史）。编号选择有实测依据：先试 `55_faq.md` → 门禁 **T2 duplicate-doc-id = 1**（与 `04_detailed_design/55_error_code_catalog.md` 撞号）；改用 `66`（现行世代 0–65 已全占用、归档世代无 66）后 **T2 = 0**。同步更新 `43_hypercare_plan_template.md` 与 `5D_TUNING_REPORT.md` §4.5 的路径引用 —— 否则 **T9 broken-doc-path** 会红。详见 `5D_TUNING_REPORT.md` §12.14 |
@@ -321,6 +321,10 @@
   全量实测 **6/6 exit 0**（2s / 27s / 60s / 251s / 3s / 4s），生成物与入库版本逐字节一致。
   **它不等于 CI**：MSRV job、cross-platform 5 target、`cargo deny check` 仍只能由 CI 覆盖。
   详见 `5D_TUNING_REPORT.md` §12.15。
+- 🟡 **1.4.2 转 🟡 In Progress** —— `KNOWN_GAPS` 盘点完成、统一方案待拍板：9 个 crate 有登记 / 6 个没有，
+  格式 4 种、状态词 4 种以上（`gvpe-solver` 的「已修」落在 `gvpe-collision` 自声明词表之外、
+  `gvpe-island` 无状态列）。**今天没有任何工具能回答「还剩多少开放缺口」。**
+  详见 `5D_TUNING_REPORT.md` §12.16。**本轮未改任何 crate 源码或文档注释。**
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 
