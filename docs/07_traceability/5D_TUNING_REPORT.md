@@ -1045,6 +1045,61 @@ R-05 只能记为**部分缓解**：alias 降低摩擦但**不会自动执行**�
 改动后复跑：`gvpe-trace check`（0 error / 33 warning）与生成物逐字节比对（见第 3 条，零漂移）。
 `fmt` / `clippy` / `test` 未受影响（无 Rust 源码改动）。
 
+### 12.13 WBS 1.3.3 证据闭合（AC-02 派生清单覆盖面）+ 1.3.4 调查（2026-12-14）
+
+**1. 1.3.3：派生清单确实覆盖全部仿真空间 crate（实测，非引用）**
+
+按 `ci.yml:142-145` 的派生逻辑在本地逐字复算（PowerShell 等价实现）：
+
+| 项 | 数量 | 说明 |
+|---|---|---|
+| `Cargo.toml` `[workspace]` 里的 `crates/*` 成员 | 19 | 含 4 个未落地成员 |
+| `crates/` 磁盘目录 | 15 | 14 仿真空间 + `gvpe-graph` |
+| 派生结果（排除图谱空间 + 要求 `crates/$c/Cargo.toml` 存在） | **14** | 见下 |
+| 磁盘上的仿真空间 crate | **14** | — |
+| 派生**漏掉**的 | **0** | — |
+| 派生**多出**的 | **0** | — |
+
+派生清单：`gvpe-collision gvpe-constraint gvpe-core gvpe-dynamics gvpe-ffi gvpe-island
+gvpe-it gvpe-math gvpe-memory gvpe-mock gvpe-runtime gvpe-scheduler gvpe-shape gvpe-solver`
+
+未落地的 4 个 workspace 成员 = `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs`
+—— **恰好全在排除名单里**，因此「成员声明了但没落地」不会让派生漏掉任何已落地的仿真 crate。
+
+结论：§4.4 第 2 条记的「PR job 只查 3 个、full job 漏 `gvpe-constraint` / `gvpe-runtime`」已由自动派生
+根治，且覆盖面可机械复核；1.1.3 的 `ac02_sim_crates.rs` 把这条规则锁成常驻回归。
+**WBS 1.3.3 转 🟢 Done。**
+
+**2. 1.3.4 调查：AC-03 / AC-04 的现状事实（本节未改任何验收标准）**
+
+**AC-03**（`01_requirements.md:164`）要求「从 Graph 经 Compiler 编译出的 `PhysicsProfile` 与手工构造的
+同形 `PhysicsProfile` 产生逐字节一致的运行时行为」。
+
+- 事实 A：`gvpe-compiler` 在 `Cargo.toml` 的 workspace 成员里，但**磁盘上不存在**（`crates/` 的 15 个
+  目录中没有它），属 post-MVP 预留。
+- 事实 B：`docs/04_detailed_design/21_graph_compiler_detailed_design.md:396` 却写着
+  `Requirements satisfied: GVPE-GPH-001/002/003, GVPE-FR-003, AC-03, closes ONT-ISS-001.` ——
+  **文档声称满足 AC-03，而承载它的 crate 尚未落地**。这是又一条「文档声称 ≠ 仓库现状」。
+- 推论：AC-03 在 MVP 阶段**不可验证**（没有 compiler 就没有对照物）—— 既不是「已通过」也不是「已失败」。
+
+**AC-04**（`01_requirements.md:165`）要求「本体评审中不能残留任何 High 严重度未解决 `ONT-ISS-*`」。
+
+- 事实 C：`02_physics_ontology.md:92` 已给出等价判定 `AC-ONT-02`，并写明当前 `ONT-ISS-001`
+  严重度为 **Medium**（即当前不触发 AC-04 的 High 门槛）。
+- 事实 D：`27_qa_register.md:141`（QA-D-04，Blocker，Open）指出 11 类本体混淆中**只有** ONT-ISS-001
+  在代码层有 guard，其余 10 类仅逐项审过。
+- 事实 E：本报告已记录 `ONT-ISS-001` **同一编号指向两份不相干文档**（`03_graph_schema.md` 与
+  `21_graph_compiler_detailed_design.md` 各自的语境），会直接影响「按编号判定」的脚本化。
+
+**3. 处置建议（本轮未执行）**
+
+- AC-03：建议**显式 Deferred** + 写明复活条件（`gvpe-compiler` 落地 + 一条「编译产物 vs 手工构造」
+  对照测试）；并建议修正 `21_graph_compiler_detailed_design.md:396` 的 `Requirements satisfied: … AC-03`
+  措辞 —— crate 未落地时这句是不实陈述。**这两处都要动验收/设计文档口径，不自行决定。**
+- AC-04：判定逻辑可脚本化（扫 `02_physics_ontology.md` §Review 的 ONT-ISS 表，断言无 High 未关闭），
+  但**必须先解决事实 E 的编号撞号**，否则脚本会按编号取到错误目标。
+- 因此 **1.3.4 记为 🟡 In Progress**（调查完成，处置待拍板）。
+
 
 
 

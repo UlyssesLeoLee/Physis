@@ -97,6 +97,13 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   新增 `.cargo/config.toml` 的 `[alias]`：`cargo trace-report` / `cargo trace-index`，
   实测 `ALIAS_REPORT_EXIT=0` / `ALIAS_INDEX_EXIT=0`，重生成后两份生成物**零漂移**。
   `5D_TUNING_REPORT.md` 新增 §12.12（**追加**）。
+- **WBS 1.3.3 转 🟢 Done、1.3.4 转 🟡 In Progress（2026-12-14）** —— 按 `ci.yml:142-145` 派生逻辑
+  本地复算：workspace `crates/*` 成员 19（4 个未落地）、`crates/` 磁盘 15、派生 **14** ==
+  磁盘仿真空间 **14**，漏 0 / 多 0（未落地的 `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` /
+  `gvpe-3dgs` 全在排除名单内）。1.3.4 调查完成但**处置待拍板**：AC-03 因 `gvpe-compiler` 未落地
+  不可验证，而 `21_graph_compiler_detailed_design.md:396` 仍写 `Requirements satisfied: … AC-03`；
+  AC-04 当前不触发 High 门槛，但 `ONT-ISS-001` 编号撞号需先解决才能脚本化。
+  **本轮未改任何验收标准。** `5D_TUNING_REPORT.md` 新增 §12.13（**追加**）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 
