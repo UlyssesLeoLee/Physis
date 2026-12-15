@@ -1002,6 +1002,49 @@ WBS **1.1.3 转 🟢 Done**；1.1.2 仍待 D-03 拍板。
   （含 `gvpe-collision` 133 / 8 / **2（本轮 CI 反例回归）** / 24 / 1 proptest、
   `gvpe-trace` 26 + **6 ac02** + 17 gate_mutation、以及全部 doc-tests）
 
+### 12.12 D-03 代拍板「维持阻断」+ 生成物重生成 alias；WBS 1.1.2 转 🟢 Done（2026-12-14）
+
+**1. 拍板**
+
+D-03 选 **1. 维持阻断**。拍板主体是 **Mavis 代行**（依据 2026-09-08 15:19 JST 用户授权
+「所有需要 Ulysses 拍板的事都交给 Mavis」）。**必须说清的口径**：12-14 那次问卷的 60 秒超时
+自动选中**不作为授权**，本条不是把它追认为用户答复，而是一次独立的代拍板；若 Ulysses 事后改选
+「降为告警」，按 `28_workflow.md` §11.41 末尾的回退路径处理，本条随之作废。
+
+理由三条：这道逐字节 diff 是「生成物不可能与代码悄悄脱节」的唯一保障；摩擦已实测很低
+（`TRACE_DIFF_EXIT=0` / `INDEX_DIFF_EXIT=0`，未见误报）；降级是难以回退的信任损失。
+
+**2. 落地**
+
+- `28_workflow.md` §11.41 新增「D-03 拍板结果与上一小节转正」小节（原草案小节原文保留、草案标记作废，
+  建议条文转为定案）。
+- `65_wbs_5d_baseline.md`：§1 追加「D-03 拍板结果」、1.1.2 行转 🟢 Done、§7 追加状态条目、
+  §8 的 **R-05 改为「部分缓解」**。
+- `.cargo/config.toml` 新增 `[alias]`：`cargo trace-report` / `cargo trace-index`。
+
+**3. alias 实测（不是「写了就算」）**
+
+在仓库根执行两个 alias：
+
+- `cargo trace-report` → `已生成 docs/07_traceability/TRACEABILITY.md（0 error / 33 warning）`，
+  `ALIAS_REPORT_EXIT=0`
+- `cargo trace-index` → `已生成 docs/README.md`，`ALIAS_INDEX_EXIT=0`
+- 重生成后 `git status --short` **只显示 `.cargo/config.toml` 自身** —— 两份生成物与入库版本
+  逐字节一致，**零漂移**。
+
+**4. 没有缓解到位的部分（如实记录）**
+
+R-05 只能记为**部分缓解**：alias 降低摩擦但**不会自动执行**，pre-commit hook **未安装**，
+「忘记重生成」仍可能发生。CI 的阻断因此是最后一道兜底，**不得移除**。
+若要把 R-05 记为「已缓解」，需要另做 pre-commit hook 并实测它能拦住一次故意漏重生成的提交 ——
+本轮**没有做**。
+
+**5. 门禁复验**
+
+本节改动涉及 `.cargo/config.toml`（新增 `[alias]`，不影响任何构建/测试语义）与三份文档，
+改动后复跑：`gvpe-trace check`（0 error / 33 warning）与生成物逐字节比对（见第 3 条，零漂移）。
+`fmt` / `clippy` / `test` 未受影响（无 Rust 源码改动）。
+
 
 
 
