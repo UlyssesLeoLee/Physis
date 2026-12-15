@@ -21,10 +21,12 @@
 //! cargo run -p gvpe-trace -- check        # 门禁：有 error 级发现则退出码 1
 //! cargo run -p gvpe-trace -- report       # 生成 docs/07_traceability/TRACEABILITY.md
 //! cargo run -p gvpe-trace -- matrix       # 输出 JSON 追踪矩阵
+//! cargo run -p gvpe-trace -- known-gaps   # 盘点各 crate 的缺口登记形态（只读报表）
 //! ```
 
 pub mod doc_index;
 pub mod fix;
+pub mod known_gaps;
 pub mod model;
 pub mod report;
 pub mod rules;

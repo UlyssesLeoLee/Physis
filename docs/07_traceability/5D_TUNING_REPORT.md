@@ -1255,6 +1255,51 @@ island 补状态列；solver 的「已修」改成「已关闭」；三个列表
 
 **WBS 1.5.4 因此记为 🟡 In Progress**（调查完成，处置待拍板）。
 
+### 12.18 `gvpe-trace known-gaps`：把 1.4.2 的盘点变成一条命令（2026-12-14）
+
+**1. 做了什么**
+
+新增**只读**子命令 `cargo run -p gvpe-trace -- known-gaps`（`tools/gvpe-trace/src/known_gaps.rs`
++ `main.rs` 分派 + 5 条单元测试）。它**不产出 `Finding`**，因此：
+
+- 不进入 `check` 的 error / warning 计数；
+- **不改变** `TRACEABILITY.md` 与 `docs/README.md` 两份生成物。
+
+**2. 实测输出**
+
+| crate | 形态 | 条目 | 状态词 |
+|---|---|---|---|
+| `gvpe-collision` | 表格（带状态列） | 9 | 已关闭×2, 开放×3, 部分关闭×4 |
+| `gvpe-constraint` | 表格（带状态列） | 9 | 占位×1, 开放×3, 明确不做×1, 能力已落地 / 接线被上游阻塞×1, 部分关闭×3 |
+| `gvpe-core` | 无登记 | 0 | — |
+| `gvpe-dynamics` | 列表（编号 9 / 符号 3） | 12 | — |
+| `gvpe-ffi` | 表格（带状态列） | 5 | 开放×3, 明确不做×1, 部分关闭×1 |
+| `gvpe-graph` | 列表（编号 0 / 符号 4） | 4 | — |
+| `gvpe-island` | 表格（**无状态列**） | 8 | — |
+| `gvpe-it` / `gvpe-math` / `gvpe-memory` / `gvpe-mock` / `gvpe-shape` | 无登记 | 0 | — |
+| `gvpe-runtime` | 表格（带状态列） | 10 | 已关闭×1, 开放×8, 部分关闭×1 |
+| `gvpe-scheduler` | 列表（编号 0 / 符号 5） | 5 | — |
+| `gvpe-solver` | 表格（带状态列） | 3 | 已修×1, 开放×2 |
+
+合计：**15 个 crate，9 个有登记、6 个没有；登记条目合计 65 条。**
+
+**3. 自我更正（对 §12.16）**
+
+§12.16 写的是「状态词 4 种以上」，实测是 **7 种**：开放 / 部分关闭 / 已关闭 / **已修** /
+**占位** / **明确不做** / **能力已落地 / 接线被上游阻塞**。后三种**根本不是状态**，
+却被放进了「状态」列 —— 问题比「词表不统一」更严重：**状态列里混进了非状态语义**。
+条目合计 65 条（§12.16 只给了各 crate 的分项，没有合计）。
+
+**4. 为什么不做成门禁规则**
+
+`rules.rs` 的硬规矩是「每条规则必须可实证失败」，而且**「哪种格式是对的」尚未拍板** ——
+现在把它变成 error 等于替拍板。做成只读报表：结论可复现，但不预设答案。
+
+**5. 验证**
+
+`fmt --check` exit 0；`clippy -p gvpe-trace --all-features --all-targets -D warnings` exit 0；
+`test -p gvpe-trace --all-features` 全绿（**31 lib**（含 5 条新单测）+ 6 ac02 + 17 gate_mutation）。
+
 
 
 

@@ -144,7 +144,7 @@
 | L2 | L3 ID | 名称 | 估时 | 实际 | 状态 | 依赖 | 证据锚点 |
 |---|---|---|---|---|---|---|---|
 | 1.4 | 1.4.1 | 各设计文档**正文章节编号体系统一**（现 doc 15 用 13.x、doc 17 用 1–14、doc 02 用 1–26、doc 19 用 19.x、doc 26 用 18.x 混用） | 3 周 | | ☐ Not Started | — | 本报告 §4.3 根因段 |
-| 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | 🟡 In Progress | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处。**2026-12-14：盘点完成、统一方案待拍板** —— 实测 9 个 crate 有登记（collision / constraint / dynamics / ffi / graph / island / runtime / scheduler / solver）、**6 个没有**（core / it / math / memory / mock / shape，今天无法区分「没缺口」与「没登记」）；格式 **4 种**（A 4 栏带状态 / B 列名异构 / C island 无状态列 / D 列表型）；状态词 **4 种以上**，且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。**后果：没有任何工具能回答「还剩多少开放缺口」。** 详见 `5D_TUNING_REPORT.md` §12.16 |
+| 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | 🟡 In Progress | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处。**2026-12-14：盘点完成、统一方案待拍板** —— 实测 9 个 crate 有登记（collision / constraint / dynamics / ffi / graph / island / runtime / scheduler / solver）、**6 个没有**（core / it / math / memory / mock / shape，今天无法区分「没缺口」与「没登记」）；格式 **4 种**（A 4 栏带状态 / B 列名异构 / C island 无状态列 / D 列表型）；状态词 **4 种以上**，且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。**后果：没有任何工具能回答「还剩多少开放缺口」。** 详见 `5D_TUNING_REPORT.md` §12.16。**2026-12-14 追加：盘点已可一条命令复现** —— 新增只读子命令 `cargo run -p gvpe-trace -- known-gaps`（不产出 `Finding`、不改生成物）；**实测状态词是 7 种而非「4 种以上」** —— 开放 / 部分关闭 / 已关闭 / 已修 / **占位** / **明确不做** / **能力已落地 / 接线被上游阻塞**，后三种**根本不是状态**却被放进状态列；条目合计 **65** 条。详见 §12.18 |
 | 1.4 | 1.4.3 | 归档世代编号撞号治理（13 个编号跨世代重号：T8） | 1.5 周 | | ☐ Not Started | 1.4.1 | `docs/archive/` 13 份 `NN_PRE_*.md` |
 | 1.4 | 1.4.4 | T6 孤立文档 20 份逐份定性：该落代码 / 该归档 / 该豁免 | 1.5 周 | | ☐ Not Started | 1.4.2 | `gvpe-trace` T6 报告 |
 | 1.4 | 1.4.5 | `docs/06_process/66_faq.md` 纳入编号体系（原 `FAQ.md` 无编号、不进追踪索引） | 0.5 周 | | 🟢 Done | — | **2026-12-14：已完成** —— 无编号的 `FAQ.md` 已 `git mv` 为 `docs/06_process/66_faq.md`（保留文件历史）。编号选择有实测依据：先试 `55_faq.md` → 门禁 **T2 duplicate-doc-id = 1**（与 `04_detailed_design/55_error_code_catalog.md` 撞号）；改用 `66`（现行世代 0–65 已全占用、归档世代无 66）后 **T2 = 0**。同步更新 `43_hypercare_plan_template.md` 与 `5D_TUNING_REPORT.md` §4.5 的路径引用 —— 否则 **T9 broken-doc-path** 会红。详见 `5D_TUNING_REPORT.md` §12.14 |
@@ -325,6 +325,11 @@
   格式 4 种、状态词 4 种以上（`gvpe-solver` 的「已修」落在 `gvpe-collision` 自声明词表之外、
   `gvpe-island` 无状态列）。**今天没有任何工具能回答「还剩多少开放缺口」。**
   详见 `5D_TUNING_REPORT.md` §12.16。**本轮未改任何 crate 源码或文档注释。**
+- 🧱 **1.4.2 盘点可复现化（2026-12-14 追加）** —— 新增只读子命令
+  `cargo run -p gvpe-trace -- known-gaps`（`tools/gvpe-trace/src/known_gaps.rs` + 5 条单测；
+  **不产出 `Finding`、不改两份生成物**）。**自我更正**：状态词实测 **7 种**（不是「4 种以上」），
+  其中「占位」「明确不做」「能力已落地 / 接线被上游阻塞」**根本不是状态**却被放进状态列；
+  条目合计 **65** 条。详见 `5D_TUNING_REPORT.md` §12.18。
 - 🟡 **1.5.4 转 🟡 In Progress** —— 影响面调查完成、处置待拍板：仓库只有 1 个 workflow，
   门禁所在的 `pr-checks` 无 `if:` ⇒ push 覆盖**已达成**，给 `full-ci` 再加只是重复；
   `examples/` 今天 **0 处**文档引用，纳入扫描**零收益**，且 `gvpe-trace` 的 `code_roots`

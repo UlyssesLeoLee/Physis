@@ -137,6 +137,16 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   `Config::at()` 固定 `code_roots = ["crates"]`、CLI 无覆盖参数 ⇒ 纳入必须改工具代码。
   建议暂不改工具，改为登记触发条件（examples 出现第一处文档引用时再启用）。
   本轮未改任何代码。`5D_TUNING_REPORT.md` 新增 §12.17（**追加**）。
+- **新增只读子命令 `gvpe-trace known-gaps`（2026-12-14）** —— 把 WBS 1.4.2 的缺口登记盘点变成
+  一条可复现命令（`tools/gvpe-trace/src/known_gaps.rs` + `main.rs` 分派 + 5 条单元测试）。
+  **不产出 `Finding`**，因此不进入 `check` 的 error / warning 计数，也不改变
+  `TRACEABILITY.md` / `docs/README.md` 两份生成物。
+  实测：15 个 crate，**9 个有登记 / 6 个没有**，条目合计 **65** 条；
+  **自我更正** —— 状态词实测 **7 种**（开放 / 部分关闭 / 已关闭 / 已修 / 占位 / 明确不做 /
+  能力已落地 / 接线被上游阻塞），后三种**根本不是状态**却被放进状态列。
+  验证：`fmt --check` 0、`clippy -p gvpe-trace --all-features --all-targets -D warnings` 0、
+  `test -p gvpe-trace --all-features` 全绿（31 lib + 6 ac02 + 17 gate_mutation）。
+  `5D_TUNING_REPORT.md` 新增 §12.18（**追加**）。
 
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 

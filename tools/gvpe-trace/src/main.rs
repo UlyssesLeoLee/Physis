@@ -164,6 +164,19 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "known-gaps" => {
+            let code_roots: Vec<&str> = config.code_roots.iter().map(String::as_str).collect();
+            match gvpe_trace::known_gaps::inventory(&config.repo_root, &code_roots) {
+                Ok(rows) => {
+                    print!("{}", gvpe_trace::known_gaps::render_markdown(&rows));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("错误：缺口登记盘点失败：{error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         other => {
             eprintln!("未知子命令：{other}");
             print_usage();
@@ -184,6 +197,8 @@ fn print_usage() {
   gvpe-trace index  [--repo <path>]   生成 docs/README.md 文档索引
   gvpe-trace fix-paths [--repo <path>] [--apply]
                       规划（默认预览）/ 应用失效文档路径的自动修复
+  gvpe-trace known-gaps [--repo <path>]
+                      盘点各 crate 的 KNOWN_GAPS 缺口登记形态（只读报表，不改门禁）
 "
     );
 }
