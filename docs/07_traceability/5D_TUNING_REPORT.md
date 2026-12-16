@@ -1090,6 +1090,13 @@ gvpe-it gvpe-math gvpe-memory gvpe-mock gvpe-runtime gvpe-scheduler gvpe-shape g
   在代码层有 guard，其余 10 类仅逐项审过。
 - 事实 E：本报告已记录 `ONT-ISS-001` **同一编号指向两份不相干文档**（`03_graph_schema.md` 与
   `21_graph_compiler_detailed_design.md` 各自的语境），会直接影响「按编号判定」的脚本化。
+  - **2026-12-16 更正（追加，不改写上一条）**：上一条**不成立**。逐处复核全仓 `ONT-ISS-001`
+    的每一处引用（`02_physics_ontology.md` §Review / `AC-ONT-02` 条目 / `AC-ONT-04` 条目、`03_graph_schema.md`
+    §1 与追踪表、`21_graph_compiler_detailed_design.md` §21.3 / §21.6、`15_testing_strategy.md`
+    §13.4、`27_qa_register.md` QA-D-04），**指向的是同一个 issue**（Graph Node vs Runtime State
+    写入守卫的落实差距），语义唯一；代码侧 0 处引用。真正撞号的是**文档号** `GVPE-DOC-21`
+    （`21_shape_basic_design.md` 与 `21_graph_compiler_detailed_design.md`），且已在 §4.2 改号修复。
+    因此 **AC-04 的脚本化没有前置阻塞**（见 §12.25）。
 
 **3. 处置建议（本轮未执行）**
 
@@ -1366,6 +1373,9 @@ AC-03 子项已闭环；**AC-04 的脚本化仍被 `ONT-ISS-001` 编号撞号阻
 `03_graph_schema.md` 与 `21_graph_compiler_detailed_design.md` 各自的语境里指向不同对象）。
 脚本按编号取目标会取错，因此必须先解撞号再脚本化。
 
+- **2026-12-16 更正（追加，不改写上一段）**：上一段的阻塞**不存在** —— 事实 E 已被复核推翻
+  （见 §12.13 事实 E 的 2026-12-16 更正与 §12.25）。AC-04 已脚本化，**1.3.4 转 🟢 Done**。
+
 ### 12.22 WBS 1.4.2：规范定稿 + `known-gaps` 审计（2026-12-14）
 
 **1. 拍板（Mavis 代拍板，依据 2026-09-08 15:19 JST 授权）**
@@ -1477,6 +1487,39 @@ WBS 1.6.1 的证据列原本写着「`dev` 工作树里 `reg-collision` 车道�
 
 **1.6.1 转 🟢 Done**；WBS §7 同步追加「现行状态快照（2026-12-16）」，明确下方历史基线小节里的
 「🔴 1.1.1 阻塞 / 仍未做」**已过时**（原文保留），并保留「push 未做」这一仍然成立的事实。
+
+### 12.25 WBS 1.3.4：AC-04 判定脚本化 + 纠正一条「编号撞号」旧记录（2026-12-16）
+
+**1. 阻塞是记录错误，不是事实**
+
+§12.13 事实 E 与 §12.21 第 3 条都写着「AC-04 的脚本化被 `ONT-ISS-001` 编号撞号阻塞」。逐处复核：
+
+- 全仓 `ONT-ISS-001` 的每一处引用 —— `02_physics_ontology.md`（§Review 表第 11 行 / `AC-ONT-02` 条目 /
+  `AC-ONT-04` 条目 / 写入守卫段）、`03_graph_schema.md`（§1 与追踪表）、`21_graph_compiler_detailed_design.md`
+  （§21.3 / §21.6）、`15_testing_strategy.md`（§13.4 等）、`27_qa_register.md`（QA-D-04）——
+  **指向的是同一个 issue**：Graph Node vs Runtime State 写入守卫的落实差距。语义唯一；代码侧 **0 处**引用。
+- 真正撞号的是**文档号** `GVPE-DOC-21`（`21_shape_basic_design.md` 与 `21_graph_compiler_detailed_design.md`），
+  且**已在 §4.2 改号修复**（`21_shape_basic_design.md` → `64_shape_basic_design.md`，T2 由 2 → 0）。
+
+结论：AC-04 脚本化**没有前置阻塞**。两处旧结论已按「追加不改写」追加更正（§12.13 事实 E、§12.21 第 3 条）。
+
+**2. 落地的判定器**
+
+新增 `tools/gvpe-trace/tests/ac04_ontology_review.rs`（纯 `std`、只读仓库文件，**10 条用例，实测 10/10 绿**）：
+
+1. 真实 `02_physics_ontology.md` 当前**通过** AC-04（每次测试重新解析，不靠记忆）；
+2. §Review 登记表与 `**ONT-ISS-XXX**` 详情块的**编号集合必须一致** —— 有登记无详情块、有详情块未登记、
+   详情块没写「严重度」，都要报出；
+3. **正向对照**（判定器不是恒真）：High + 未关闭**必须**判出；Medium + 未关闭、High + 已关闭**不得**判出；
+   严重度大小写不敏感；
+4. 术语表（如「`ONT-ISS` 编号前缀（如 `ONT-ISS-001`）」）与正文提及**不得**被当成登记。
+
+**3. 状态**
+
+**1.3.4 转 🟢 Done**：AC-03 显式 Deferred（§12.21）+ AC-04 判定已脚本化（本节）。
+WBS §7「现行状态快照」与 `CHANGELOG.md` 同步更新（CHANGELOG 里 2026-12-14 那条「编号撞号需先解决」
+同样按追加方式更正）。
+
 
 
 

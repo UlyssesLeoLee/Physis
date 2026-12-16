@@ -148,6 +148,27 @@ Windows **确定性复现**，因此是**与平台无关的库缺陷**；上一�
   `test -p gvpe-trace --all-features` 全绿（31 lib + 6 ac02 + 17 gate_mutation）。
   `5D_TUNING_REPORT.md` 新增 §12.18（**追加**）。
 
+**AC-04 判定脚本化 + 纠正一条「编号撞号」旧记录（2026-12-16）
+
+WBS 1.3.4 由 🟡 In Progress 转 🟢 Done：AC-03 已显式 Deferred，AC-04 判定逻辑已落成可执行测试。
+
+### Added
+
+- `tools/gvpe-trace/tests/ac04_ontology_review.rs`（**10 条用例**，纯 `std`、只读仓库文件）：
+  ① 真实 `02_physics_ontology.md` 当前通过 AC-04；② §Review 登记表与 `**ONT-ISS-XXX**` 详情块的
+  编号集合必须一致（缺详情块 / 未登记 / 没写严重度都要报）；③ 正向对照（High + 未关闭**必须**判出；
+  Medium + 未关闭、High + 已关闭**不得**判出；严重度大小写不敏感）；④ 术语表与正文提及不得被当成登记。
+  实测 **10/10 绿**。
+
+### Changed
+
+- **纠正一条旧记录**：本文件 2026-12-14 条目里「`ONT-ISS-001` 编号撞号需先解决才能脚本化」
+  **不成立** —— 全仓 `ONT-ISS-001` 指向**同一个** issue（Graph Node vs Runtime State 写入守卫的落实差距），
+  语义唯一、代码侧 0 处引用；真正撞号的是**文档号** `GVPE-DOC-21`，且已在报告 §4.2 改号修复。
+  原文保留，本条为追加更正。
+- `5D_TUNING_REPORT.md` 新增 §12.25（**追加**），并在 §12.13 事实 E 与 §12.21 第 3 条后追加更正；
+  WBS 1.3.4 行与 §7「现行状态快照」同步更新。
+
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 
 唯一红测试关闭（失败测试 1 → **0**），全工作区 `clippy -D warnings` 由红转绿。

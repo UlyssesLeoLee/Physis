@@ -11,7 +11,7 @@
 | 现行文档编号（去重） | 67 |
 | 归档设计文档（份） | 13 |
 | 代码侧引用（处） | 117 |
-| 文档侧引用（处） | 975 |
+| 文档侧引用（处） | 977 |
 | error / warning | 0 / 33 |
 
 ## 2. 规则命中统计
@@ -141,7 +141,7 @@
 | GVPE-DOC-18 | `docs/02_modules/18_joints_ccd_design.md` | GVPE — Joints & CCD Detailed Design（ジョイント・CCD 詳細設計書） | 10 | 12 | 已连通 |
 | GVPE-DOC-19 | `docs/02_modules/19_softbody_xpbd_design.md` | GVPE — XPBD / Rope / Cloth / SoftBody / Particle Detailed Design（詳細設計書） | 0 | 10 | 仅文档互引 |
 | GVPE-DOC-20 | `docs/02_modules/20_shape_advanced_design.md` | GVPE — Advanced Shapes & GJK/EPA Detailed Design（詳細設計書） | 2 | 3 | 已连通 |
-| GVPE-DOC-21 | `docs/04_detailed_design/21_graph_compiler_detailed_design.md` | GVPE — Graph Store & Compiler Detailed Design（詳細設計書） | 0 | 13 | 仅文档互引 |
+| GVPE-DOC-21 | `docs/04_detailed_design/21_graph_compiler_detailed_design.md` | GVPE — Graph Store & Compiler Detailed Design（詳細設計書） | 0 | 15 | 仅文档互引 |
 | GVPE-DOC-22 | `docs/02_modules/22_vector_detailed_design.md` | GVPE — Vector Space Detailed Design（詳細設計書） | 0 | 9 | 仅文档互引 |
 | GVPE-DOC-23 | `docs/02_modules/23_energy_wave_field_process_algorithms.md` | GVPE — Energy / Wave / Field / Process Runtime Algorithms（詳細設計書） | 0 | 7 | 仅文档互引 |
 | GVPE-DOC-24 | `docs/02_modules/24_fluid_fem_reservation_design.md` | GVPE — Fluid & FEM Interface Reservation（詳細設計書） | 0 | 7 | 仅文档互引 |
@@ -247,7 +247,7 @@
 
 ## 6. 章节锚点覆盖
 
-带 `§` 章节锚点的引用：377 / 1092（34.5%）
+带 `§` 章节锚点的引用：377 / 1094（34.5%）
 
-带链接目标的引用：23 / 1092
+带链接目标的引用：23 / 1094
 
