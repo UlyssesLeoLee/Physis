@@ -461,8 +461,8 @@ pub const fn severity_name(severity: Severity) -> &'static str {
     }
 }
 
-/// 转义 Markdown 表格里的竖线。
-fn escape_pipes(text: &str) -> String {
+/// 转义 Markdown 表格里的竖线（`known_gaps` 的审计表同样需要）。
+pub(crate) fn escape_pipes(text: &str) -> String {
     text.replace('|', "\\|")
 }
 

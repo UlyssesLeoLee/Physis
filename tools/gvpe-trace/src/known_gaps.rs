@@ -9,10 +9,17 @@
 //! 本模块只做一件事：把「每个 crate 的登记长什么样」**如实盘出来**，让这个结论可以被
 //! 一条命令复现，而不是只存在于某次会话的终端输出里。
 //!
-//! # 规范（2026-12-14 定稿，Mavis 代拍板）
+//! # 规范（2026-12-14 定稿，2026-12-16 修订，Mavis 代拍板）
 //!
 //! - **单一真源 = 各 crate 自己的 `src/lib.rs` 小节**（就近原则，不抽到 `docs/` 单文件）。
-//! - **形态 = 规范 4 栏表格** [`CANONICAL_HEADER`]：`| # | 缺口 | 状态 | 说明 |`。
+//! - **形态 = 表格，且表头必须含 [`REQUIRED_COLUMNS`] 三列**（`#` / `缺口` / `状态`）；
+//!   **允许附加列**（`实测证据` / `现状 / 证据` / `计划` 等）。
+//!   - *2026-12-16 修订理由*：2026-12-14 的定稿要求「规范 4 栏 `| # | 缺口 | 状态 | 说明 |`」。
+//!     实测 `gvpe-ffi`（多出「现状 / 证据」+「计划」）与 `gvpe-solver`（多出「实测证据」）的附加列
+//!     承载了**不可丢失**的证据与计划，强行并成 4 栏会**丢信息**；而「还剩多少开放缺口」这一目标
+//!     只需要「有状态列 + 状态词在词表内」。故把表头规则从「精确等于 4 栏」放宽为「含三列必需列」。
+//!   - *表形态识别*（同批修订）：按「以 `|` 开头且下一行是分隔行」判定，**不再**要求表头以
+//!     `| # |` 开头 —— 否则缺 `#` 列的表会被误判成「非表格形态」，把修法指向错的一侧。
 //! - **状态词表 = [`CANONICAL_STATUSES`]** 四个词。只有这四个词回答「这条缺口现在算什么」；
 //!   `已修` / `占位` / `能力已落地` / `接线被上游阻塞` 这类写法**不是状态**，必须移出状态列、写进「说明」。
 //! - 没有登记小节的 crate **不补空表**：本工具无法区分「没有缺口」与「没登记」，
@@ -30,8 +37,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 规范表头（4 栏）。比对时会去掉单元格内空白。
-pub const CANONICAL_HEADER: &str = "| # | 缺口 | 状态 | 说明 |";
+/// 表头必须包含的三列（2026-12-16 修订：允许附加列）。比对时去掉单元格内空白。
+pub const REQUIRED_COLUMNS: [&str; 3] = ["#", "缺口", "状态"];
 
 /// 规范状态词表（2026-12-14 定稿）。
 pub const CANONICAL_STATUSES: [&str; 4] = ["开放", "部分关闭", "已关闭", "明确不做"];
@@ -43,10 +50,8 @@ pub enum ViolationKind {
     NoSection,
     /// 登记不是表格（编号列表 / 项目符号列表）。
     NotATable,
-    /// 表头不是规范 4 栏。
-    HeaderNotCanonical,
-    /// 表格没有「状态」列。
-    NoStatusColumn,
+    /// 表头缺 [`REQUIRED_COLUMNS`] 里的列（含「没有状态列」这一情形）。
+    MissingRequiredColumn,
     /// 状态列里出现词表之外的词。
     NonCanonicalStatus,
 }
@@ -58,8 +63,7 @@ impl ViolationKind {
         match self {
             Self::NoSection => "无登记小节",
             Self::NotATable => "非表格形态",
-            Self::HeaderNotCanonical => "表头非规范 4 栏",
-            Self::NoStatusColumn => "无状态列",
+            Self::MissingRequiredColumn => "表头缺必需列",
             Self::NonCanonicalStatus => "状态词不在词表内",
         }
     }
@@ -161,6 +165,26 @@ fn cells(line: &str) -> Vec<&str> {
     line.split('|').collect()
 }
 
+/// `section[index]` 是不是表头行：以 `|` 开头，且下一行是分隔行（只含 `|` `-` `:` 空白）。
+///
+/// 2026-12-16 修订：原先用「表头以 `| # |` 开头」判定表形态，导致**缺 `#` 列的表被误判成列表**
+/// （报「非表格形态」而不是「表头缺必需列」），修法指向错的一侧。故改为按分隔行判定。
+fn is_table_header_at(section: &[&str], index: usize) -> bool {
+    let text = strip_doc_prefix(section[index]);
+    if !text.starts_with('|') {
+        return false;
+    }
+    let Some(next) = section.get(index + 1) else {
+        return false;
+    };
+    let next = strip_doc_prefix(next);
+    next.starts_with('|')
+        && next.contains('-')
+        && next
+            .chars()
+            .all(|character| matches!(character, '|' | '-' | ':' | ' '))
+}
+
 fn bold_words(cell: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = cell;
@@ -203,12 +227,10 @@ pub fn parse_section(content: &str) -> ParsedSection {
         .map_or(lines.len(), |(index, _)| index);
     let section = &lines[start..end];
 
-    let header_line = section
-        .iter()
-        .find(|line| strip_doc_prefix(line).starts_with("| # |"))
-        .copied();
+    let header_index = (0..section.len()).find(|index| is_table_header_at(section, *index));
 
-    if let Some(header_line) = header_line {
+    if let Some(header_index) = header_index {
+        let header_line = section[header_index];
         let header_cells = cells(header_line);
         let status_index = header_cells
             .iter()
@@ -374,17 +396,7 @@ pub fn render_markdown(rows: &[CrateGaps]) -> String {
     out
 }
 
-/// 去掉表头单元格内的空白，便于与 [`CANONICAL_HEADER`] 比对。
-fn normalize_header(header: &str) -> String {
-    let mut out = String::new();
-    for cell in header.split('|') {
-        out.push('|');
-        out.push_str(cell.trim());
-    }
-    out
-}
-
-/// 按 [`CANONICAL_HEADER`] / [`CANONICAL_STATUSES`] 审计盘点结果。
+/// 按 [`REQUIRED_COLUMNS`] / [`CANONICAL_STATUSES`] 审计盘点结果。
 ///
 /// 只读：返回不合规项清单，不修改任何文件，也不产出 `Finding`。
 /// 采集范围限于**加粗**状态词（见 [`parse_section`]），未加粗的写法不在审计范围内。
@@ -403,19 +415,18 @@ pub fn audit(rows: &[CrateGaps]) -> Vec<Violation> {
                 kind: ViolationKind::NotATable,
                 detail: format!("编号 {numbered} 条 / 项目符号 {bullets} 条，须改成规范表格"),
             }),
-            Shape::Table { header, has_status } => {
-                if normalize_header(header) != normalize_header(CANONICAL_HEADER) {
+            Shape::Table { header, .. } => {
+                let cells: Vec<&str> = header.split('|').map(str::trim).collect();
+                let missing: Vec<&str> = REQUIRED_COLUMNS
+                    .iter()
+                    .copied()
+                    .filter(|column| !cells.iter().any(|cell| cell == column))
+                    .collect();
+                if !missing.is_empty() {
                     out.push(Violation {
                         crate_name: row.crate_name.clone(),
-                        kind: ViolationKind::HeaderNotCanonical,
-                        detail: format!("实际表头：{header}"),
-                    });
-                }
-                if !has_status {
-                    out.push(Violation {
-                        crate_name: row.crate_name.clone(),
-                        kind: ViolationKind::NoStatusColumn,
-                        detail: "表格没有「状态」列".to_string(),
+                        kind: ViolationKind::MissingRequiredColumn,
+                        detail: format!("缺列：{}；实际表头：{header}", missing.join(" / ")),
                     });
                 }
                 for (word, count) in &row.status_words {
@@ -434,6 +445,8 @@ pub fn audit(rows: &[CrateGaps]) -> Vec<Violation> {
 }
 
 /// 把不合规项渲染成 Markdown 表格（**只读报表**，不写任何文件）。
+///
+/// 细节里会内嵌**原始表头**（含 `|`），渲染前必须转义，否则会把本表的单元格撑破。
 #[must_use]
 pub fn render_audit(violations: &[Violation]) -> String {
     let mut out = String::new();
@@ -445,7 +458,7 @@ pub fn render_audit(violations: &[Violation]) -> String {
             "| `{}` | {} | {} |",
             violation.crate_name,
             violation.kind.label(),
-            violation.detail
+            crate::report::escape_pipes(&violation.detail)
         );
     }
     let _ = writeln!(out);
@@ -456,7 +469,7 @@ pub fn render_audit(violations: &[Violation]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{audit, parse_section, CrateGaps, Shape, ViolationKind, CANONICAL_HEADER};
+    use super::{audit, parse_section, CrateGaps, Shape, ViolationKind, REQUIRED_COLUMNS};
     use std::path::PathBuf;
 
     fn row(crate_name: &str, content: &str) -> CrateGaps {
@@ -514,7 +527,8 @@ mod tests {
     }
 
     #[test]
-    fn heterogenous_header_is_reported_with_actual_header() {
+    fn extra_columns_are_allowed_and_not_reported() {
+        // 2026-12-16 修订：附加列（实测证据 / 现状 / 计划）承载不可丢信息，不算不合规。
         let content = "\
 //! ## 已知缺口（KNOWN_GAPS）
 //!
@@ -522,14 +536,12 @@ mod tests {
 //! |---|---|---|---|
 //! | 1 | 甲 | **开放** | 证据 |
 ";
-        let violations = audit(&[row("gvpe-w", content)]);
-        assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].kind, ViolationKind::HeaderNotCanonical);
-        assert!(violations[0].detail.contains("实测证据"));
+        assert!(audit(&[row("gvpe-w", content)]).is_empty());
     }
 
     #[test]
-    fn missing_status_column_is_reported() {
+    fn missing_required_column_is_reported_with_actual_header() {
+        // 缺「状态」列（v0.10 → v0.11 路线图表）必须判出，且只报一条。
         let content = "\
 //! ## 已知缺口（KNOWN_GAPS）
 //!
@@ -538,16 +550,40 @@ mod tests {
 //! | 1 | 帧间重建 | 全量重建 | 差分 |
 ";
         let violations = audit(&[row("gvpe-v", content)]);
-        assert_eq!(
-            violations
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].kind, ViolationKind::MissingRequiredColumn);
+        // 细节必须点明「缺哪一列」——否则读者无法据表修复。
+        assert!(violations[0].detail.contains("状态"));
+        assert!(violations[0].detail.contains("实际表头"));
+    }
+
+    #[test]
+    fn every_required_column_is_guarded() {
+        // 逐列正向对照：少任何一列都必须被判出（否则等于只守住了「状态」列）。
+        for column in REQUIRED_COLUMNS {
+            let header_cells: Vec<&str> = REQUIRED_COLUMNS
                 .iter()
-                .map(|violation| violation.kind)
-                .collect::<Vec<_>>(),
-            vec![
-                ViolationKind::HeaderNotCanonical,
-                ViolationKind::NoStatusColumn
-            ]
-        );
+                .copied()
+                .filter(|candidate| *candidate != column)
+                .collect();
+            let content = format!(
+                "//! ## 已知缺口（KNOWN_GAPS）\n//!\n//! | {} |\n//! |{}|\n//! | 1 | 甲 | **开放** |\n",
+                header_cells.join(" | "),
+                "---|".repeat(header_cells.len())
+            );
+            let violations = audit(&[row("gvpe-missing", &content)]);
+            assert_eq!(
+                violations.len(),
+                1,
+                "少「{column}」列应恰好报一条，实际 {violations:?}"
+            );
+            assert_eq!(violations[0].kind, ViolationKind::MissingRequiredColumn);
+            assert!(
+                violations[0].detail.contains(column),
+                "细节应点名缺的列「{column}」，实际 {}",
+                violations[0].detail
+            );
+        }
     }
 
     #[test]
@@ -576,11 +612,7 @@ mod tests {
 
     #[test]
     fn header_comparison_ignores_cell_whitespace() {
-        // 表头比对只认单元格内容：单元格内空白差异不算不合规。
-        assert_eq!(
-            super::normalize_header("|#|缺口|状态|说明|"),
-            super::normalize_header(CANONICAL_HEADER)
-        );
+        // 表头比对只认单元格内容（trim 后逐格相等）：单元格内空白差异不算不合规。
         let content = "\
 //! ## 已知缺口（KNOWN_GAPS）
 //!
@@ -589,6 +621,31 @@ mod tests {
 //! | 1 | 甲 | **开放** | 说明甲 |
 ";
         assert!(audit(&[row("gvpe-t", content)]).is_empty());
+    }
+
+    #[test]
+    fn audit_detail_pipes_are_escaped_in_the_rendered_table() {
+        // 细节内嵌原始表头（含 `|`）；不转义就会把审计表自己的单元格撑破。
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! | # | 维度 | v0.10 现状 |
+//! |---|---|---|
+//! | 1 | 帧间重建 | 全量重建 |
+";
+        let violations = audit(&[row("gvpe-island", content)]);
+        let rendered = super::render_audit(&violations);
+        let detail_line = rendered
+            .lines()
+            .find(|line| line.contains("gvpe-island"))
+            .expect("审计表应有一行 gvpe-island");
+        let escaped = detail_line.matches("\\|").count();
+        let raw_pipes = violations[0].detail.matches('|').count();
+        assert!(raw_pipes > 0, "前置：细节里确实应有裸竖线");
+        assert_eq!(
+            escaped, raw_pipes,
+            "细节里的竖线必须全部转义：{detail_line}"
+        );
     }
 
     #[test]
