@@ -168,7 +168,9 @@ fn main() -> ExitCode {
             let code_roots: Vec<&str> = config.code_roots.iter().map(String::as_str).collect();
             match gvpe_trace::known_gaps::inventory(&config.repo_root, &code_roots) {
                 Ok(rows) => {
+                    let violations = gvpe_trace::known_gaps::audit(&rows);
                     print!("{}", gvpe_trace::known_gaps::render_markdown(&rows));
+                    print!("{}", gvpe_trace::known_gaps::render_audit(&violations));
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
@@ -198,7 +200,8 @@ fn print_usage() {
   gvpe-trace fix-paths [--repo <path>] [--apply]
                       规划（默认预览）/ 应用失效文档路径的自动修复
   gvpe-trace known-gaps [--repo <path>]
-                      盘点各 crate 的 KNOWN_GAPS 缺口登记形态（只读报表，不改门禁）
+                      盘点各 crate 的 KNOWN_GAPS 缺口登记形态 + 按规范审计不合规项
+                      （只读报表，不改门禁、不改生成物）
 "
     );
 }

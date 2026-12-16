@@ -9,17 +9,72 @@
 //! 本模块只做一件事：把「每个 crate 的登记长什么样」**如实盘出来**，让这个结论可以被
 //! 一条命令复现，而不是只存在于某次会话的终端输出里。
 //!
+//! # 规范（2026-12-14 定稿，Mavis 代拍板）
+//!
+//! - **单一真源 = 各 crate 自己的 `src/lib.rs` 小节**（就近原则，不抽到 `docs/` 单文件）。
+//! - **形态 = 规范 4 栏表格** [`CANONICAL_HEADER`]：`| # | 缺口 | 状态 | 说明 |`。
+//! - **状态词表 = [`CANONICAL_STATUSES`]** 四个词。只有这四个词回答「这条缺口现在算什么」；
+//!   `已修` / `占位` / `能力已落地` / `接线被上游阻塞` 这类写法**不是状态**，必须移出状态列、写进「说明」。
+//! - 没有登记小节的 crate **不补空表**：本工具无法区分「没有缺口」与「没登记」，
+//!   替它写「（无）」等于凭空断言。缺登记一律报为不合规，由该 crate 的负责人补。
+//!
 //! # 刻意不做的事
 //!
-//! - **不判定「哪种格式是对的」** —— 单一真源放在哪、状态词收敛成什么，属尚未拍板的
-//!   方向选择，本模块不预设答案。
 //! - **不产出 `Finding`** —— 因此不进入 `check` 的 error / warning 计数，也不改变
-//!   `TRACEABILITY.md` / `docs/README.md` 两份生成物。
+//!   `TRACEABILITY.md` / `docs/README.md` 两份生成物。`rules.rs` 要求每条门禁规则可实证失败并配
+//!   变异金丝雀；本审计尚未补金丝雀，所以先做成报表。
+//! - **不替任何 crate 改写登记内容** —— 归一化是逐 crate 的内容工作，不是工具的职责。
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// 规范表头（4 栏）。比对时会去掉单元格内空白。
+pub const CANONICAL_HEADER: &str = "| # | 缺口 | 状态 | 说明 |";
+
+/// 规范状态词表（2026-12-14 定稿）。
+pub const CANONICAL_STATUSES: [&str; 4] = ["开放", "部分关闭", "已关闭", "明确不做"];
+
+/// 不合规项的种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ViolationKind {
+    /// 没有缺口登记小节（无法区分「没有缺口」与「没登记」）。
+    NoSection,
+    /// 登记不是表格（编号列表 / 项目符号列表）。
+    NotATable,
+    /// 表头不是规范 4 栏。
+    HeaderNotCanonical,
+    /// 表格没有「状态」列。
+    NoStatusColumn,
+    /// 状态列里出现词表之外的词。
+    NonCanonicalStatus,
+}
+
+impl ViolationKind {
+    /// 报表里用的中文标签。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NoSection => "无登记小节",
+            Self::NotATable => "非表格形态",
+            Self::HeaderNotCanonical => "表头非规范 4 栏",
+            Self::NoStatusColumn => "无状态列",
+            Self::NonCanonicalStatus => "状态词不在词表内",
+        }
+    }
+}
+
+/// 一条不合规项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    /// crate 目录名。
+    pub crate_name: String,
+    /// 不合规种类。
+    pub kind: ViolationKind,
+    /// 细节（实际表头 / 实际词与次数 / 条数）。
+    pub detail: String,
+}
 
 /// 一个 crate 的缺口登记形态。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,13 +370,226 @@ pub fn render_markdown(rows: &[CrateGaps]) -> String {
         rows.len() - with_section,
         total_items
     );
-    out.push_str("注意：本表**只描述现状**，不判定哪种格式是对的。\n");
+    out.push_str("注意：本表**只描述现状**；是否合规范见下方审计表。\n");
+    out
+}
+
+/// 去掉表头单元格内的空白，便于与 [`CANONICAL_HEADER`] 比对。
+fn normalize_header(header: &str) -> String {
+    let mut out = String::new();
+    for cell in header.split('|') {
+        out.push('|');
+        out.push_str(cell.trim());
+    }
+    out
+}
+
+/// 按 [`CANONICAL_HEADER`] / [`CANONICAL_STATUSES`] 审计盘点结果。
+///
+/// 只读：返回不合规项清单，不修改任何文件，也不产出 `Finding`。
+/// 采集范围限于**加粗**状态词（见 [`parse_section`]），未加粗的写法不在审计范围内。
+#[must_use]
+pub fn audit(rows: &[CrateGaps]) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for row in rows {
+        match &row.shape {
+            Shape::Absent => out.push(Violation {
+                crate_name: row.crate_name.clone(),
+                kind: ViolationKind::NoSection,
+                detail: "无法区分「没有缺口」与「没登记」；不替它补空表".to_string(),
+            }),
+            Shape::List { numbered, bullets } => out.push(Violation {
+                crate_name: row.crate_name.clone(),
+                kind: ViolationKind::NotATable,
+                detail: format!("编号 {numbered} 条 / 项目符号 {bullets} 条，须改成规范表格"),
+            }),
+            Shape::Table { header, has_status } => {
+                if normalize_header(header) != normalize_header(CANONICAL_HEADER) {
+                    out.push(Violation {
+                        crate_name: row.crate_name.clone(),
+                        kind: ViolationKind::HeaderNotCanonical,
+                        detail: format!("实际表头：{header}"),
+                    });
+                }
+                if !has_status {
+                    out.push(Violation {
+                        crate_name: row.crate_name.clone(),
+                        kind: ViolationKind::NoStatusColumn,
+                        detail: "表格没有「状态」列".to_string(),
+                    });
+                }
+                for (word, count) in &row.status_words {
+                    if !CANONICAL_STATUSES.contains(&word.as_str()) {
+                        out.push(Violation {
+                            crate_name: row.crate_name.clone(),
+                            kind: ViolationKind::NonCanonicalStatus,
+                            detail: format!("{word}×{count}（须移出状态列、写进「说明」）"),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 把不合规项渲染成 Markdown 表格（**只读报表**，不写任何文件）。
+#[must_use]
+pub fn render_audit(violations: &[Violation]) -> String {
+    let mut out = String::new();
+    out.push_str("| crate | 不合规项 | 细节 |\n");
+    out.push_str("|---|---|---|\n");
+    for violation in violations {
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} |",
+            violation.crate_name,
+            violation.kind.label(),
+            violation.detail
+        );
+    }
+    let _ = writeln!(out);
+    let _ = writeln!(out, "合计：{} 条不合规项。", violations.len());
+    out.push_str("注意：审计只覆盖**加粗**状态词；规范本身不参与门禁判定（不产出 `Finding`）。\n");
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_section, Shape};
+    use super::{audit, parse_section, CrateGaps, Shape, ViolationKind, CANONICAL_HEADER};
+    use std::path::PathBuf;
+
+    fn row(crate_name: &str, content: &str) -> CrateGaps {
+        let parsed = parse_section(content);
+        CrateGaps {
+            crate_name: crate_name.to_string(),
+            path: PathBuf::from(format!("crates/{crate_name}/src/lib.rs")),
+            heading: parsed.heading,
+            heading_line: parsed.heading_line,
+            shape: parsed.shape,
+            items: parsed.items,
+            status_words: parsed.status_words,
+        }
+    }
+
+    fn kinds(crate_name: &str, content: &str) -> Vec<ViolationKind> {
+        audit(&[row(crate_name, content)])
+            .into_iter()
+            .map(|violation| violation.kind)
+            .collect()
+    }
+
+    #[test]
+    fn canonical_table_has_no_violations() {
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! | # | 缺口 | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | 甲 | **开放** | 说明甲 |
+//! | 2 | 乙 | **部分关闭** | 说明乙 |
+//! | 3 | 丙 | **已关闭** | 说明丙 |
+//! | 4 | 丁 | **明确不做** | 说明丁 |
+";
+        assert!(audit(&[row("gvpe-x", content)]).is_empty());
+    }
+
+    #[test]
+    fn absent_section_is_reported_without_inventing_an_empty_table() {
+        let violations = audit(&[row("gvpe-y", "//! # crate\n//!\n//! ## 用法\n")]);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].kind, ViolationKind::NoSection);
+        assert!(violations[0].detail.contains("无法区分"));
+    }
+
+    #[test]
+    fn list_shape_is_reported_as_not_a_table() {
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! 1. 第一条
+//! - 项目符号一条
+";
+        assert_eq!(kinds("gvpe-z", content), vec![ViolationKind::NotATable]);
+    }
+
+    #[test]
+    fn heterogenous_header_is_reported_with_actual_header() {
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! | # | 缺口 | 状态 | 实测证据 |
+//! |---|---|---|---|
+//! | 1 | 甲 | **开放** | 证据 |
+";
+        let violations = audit(&[row("gvpe-w", content)]);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].kind, ViolationKind::HeaderNotCanonical);
+        assert!(violations[0].detail.contains("实测证据"));
+    }
+
+    #[test]
+    fn missing_status_column_is_reported() {
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! | # | 维度 | v0.10 现状 | v0.11 候选 |
+//! |---|---|---|---|
+//! | 1 | 帧间重建 | 全量重建 | 差分 |
+";
+        let violations = audit(&[row("gvpe-v", content)]);
+        assert_eq!(
+            violations
+                .iter()
+                .map(|violation| violation.kind)
+                .collect::<Vec<_>>(),
+            vec![
+                ViolationKind::HeaderNotCanonical,
+                ViolationKind::NoStatusColumn
+            ]
+        );
+    }
+
+    #[test]
+    fn non_status_words_in_status_column_are_reported_with_counts() {
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! | # | 缺口 | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | 甲 | **已修** | 说明甲 |
+//! | 2 | 乙 | **占位** | 说明乙 |
+//! | 3 | 丙 | **开放** | 说明丙 |
+";
+        let violations = audit(&[row("gvpe-u", content)]);
+        assert_eq!(violations.len(), 2);
+        assert!(violations
+            .iter()
+            .all(|violation| violation.kind == ViolationKind::NonCanonicalStatus));
+        let details = violations
+            .iter()
+            .map(|violation| violation.detail.clone())
+            .collect::<Vec<_>>();
+        assert!(details.iter().any(|detail| detail.starts_with("已修×1")));
+        assert!(details.iter().any(|detail| detail.starts_with("占位×1")));
+    }
+
+    #[test]
+    fn header_comparison_ignores_cell_whitespace() {
+        // 表头比对只认单元格内容：单元格内空白差异不算不合规。
+        assert_eq!(
+            super::normalize_header("|#|缺口|状态|说明|"),
+            super::normalize_header(CANONICAL_HEADER)
+        );
+        let content = "\
+//! ## 已知缺口（KNOWN_GAPS）
+//!
+//! | # |  缺口  | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | 甲 | **开放** | 说明甲 |
+";
+        assert!(audit(&[row("gvpe-t", content)]).is_empty());
+    }
 
     #[test]
     fn absent_when_no_section() {

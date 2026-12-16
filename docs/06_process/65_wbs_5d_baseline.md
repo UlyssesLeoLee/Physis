@@ -136,7 +136,7 @@
 | 1.3 | 1.3.1 | 需求 ID（`GVPE-FR-*` / `NFR` / `GPH` / `VEC` / `PERF` / `LIC`）代码侧引用覆盖率 2/20 → ≥ 60% | 3 周 | | ☐ Not Started | — | `docs/00_foundation/01_requirements.md` §6-§7 |
 | 1.3 | 1.3.2 | AC-01 可验证化：落地「同 seed N 体场景两次运行」回放 harness | 2 周 | | ☐ Not Started | 1.3.1 | `docs/00_foundation/01_requirements.md` §9 |
 | 1.3 | 1.3.3 | AC-02 覆盖面补记：派生清单已覆盖全部仿真空间 crate | 0.5 周 | | 🟢 Done | 1.1.3 | 本报告 §4.4 第 2 条。**2026-12-14：已实测补记** —— 按 `ci.yml:142-145` 派生逻辑本地复算：workspace `crates/*` 成员 19（4 个未落地）、`crates/` 磁盘 15、派生结果 **14**、磁盘仿真空间 **14**，**漏 0 / 多 0**；未落地的 `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` 恰好全在排除名单内。详见 `5D_TUNING_REPORT.md` §12.13 第 1 条 |
-| 1.3 | 1.3.4 | AC-03 / AC-04 处置：AC-03 指向不存在的 `gvpe-compiler` → 改指或显式 Deferred；AC-04 判定逻辑脚本化 | 1 周 | | 🟡 In Progress | — | `docs/03_cross_cutting/27_qa_register.md` §9。**2026-12-14：调查完成、处置待拍板** —— AC-03 不可验证（`gvpe-compiler` 磁盘上不存在，而 `21_graph_compiler_detailed_design.md:396` 却写 `Requirements satisfied: … AC-03`）；AC-04 当前不触发 High 门槛（`02_physics_ontology.md:92` 记 `ONT-ISS-001` 为 Medium），但 `ONT-ISS-001` 编号跨两份文档撞号，脚本化前须先解决。详见 §12.13 第 2–3 条 |
+| 1.3 | 1.3.4 | AC-03 / AC-04 处置：AC-03 指向不存在的 `gvpe-compiler` → 改指或显式 Deferred；AC-04 判定逻辑脚本化 | 1 周 | | 🟡 In Progress | — | `docs/03_cross_cutting/27_qa_register.md` §9。**2026-12-14：调查完成、处置待拍板** —— AC-03 不可验证（`gvpe-compiler` 磁盘上不存在，而 `21_graph_compiler_detailed_design.md:396` 却写 `Requirements satisfied: … AC-03`）；AC-04 当前不触发 High 门槛（`02_physics_ontology.md:92` 记 `ONT-ISS-001` 为 Medium），但 `ONT-ISS-001` 编号跨两份文档撞号，脚本化前须先解决。详见 §12.13 第 2–3 条。**2026-12-14 追加：AC-03 子项已处置** —— Mavis 代拍板：AC-03 显式 **Deferred**（复活条件：`gvpe-compiler` 落地 + `15_testing_strategy.md` §13.5 对照测试通过）；`21_graph_compiler_detailed_design.md` 追加 §21.7 口径更正 —— 实测 `gvpe-compiler` 未落地，且 `gvpe-graph` 的 `GraphError` 无 `BulkStateWriteRejected`、全 crate 无 `write_state_batch`，故原句 `Requirements satisfied: … AC-03, closes ONT-ISS-001` 只能读作设计意图；`01_requirements.md` §9 表下追加同口径注记。**AC-04 仍待** `ONT-ISS-001` 编号撞号解决后才能脚本化 ⇒ 本行保持 🟡 In Progress。详见 `5D_TUNING_REPORT.md` §12.21 |
 | 1.3 | 1.3.5 | `gvpe-trace` 扩展需求层规则（T10 需求 ID / T11 AC 覆盖），把追踪门禁从「文档层」下探到「需求层」 | 2 周 | | ☐ Not Started | 1.3.1, 1.3.2 | `tools/gvpe-trace/src/rules.rs`。**2026-12-14 追加：行内写的规则编号已撞号** —— 实测 `model.rs` 的 `Rule::code()` 只到 **T10**，且 **T10 已被 `BrokenMarkdownLink`（相对链接失效）占用**；**T11 目前空闲**。按字面实现会覆盖既有 T10 的语义，实际可用编号是 **T11（需求 ID）/ T12（AC 覆盖）**。另：`rules.rs` 要求每条规则可实证失败，落地时必须同时补变异金丝雀（本行未写）。详见 `5D_TUNING_REPORT.md` §12.19 |
 
 ### 5.4 文档体系统一（Owner: 文档维护者 / 架构师）
@@ -144,7 +144,7 @@
 | L2 | L3 ID | 名称 | 估时 | 实际 | 状态 | 依赖 | 证据锚点 |
 |---|---|---|---|---|---|---|---|
 | 1.4 | 1.4.1 | 各设计文档**正文章节编号体系统一**（现 doc 15 用 13.x、doc 17 用 1–14、doc 02 用 1–26、doc 19 用 19.x、doc 26 用 18.x 混用） | 3 周 | | ☐ Not Started | — | 本报告 §4.3 根因段 |
-| 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | 🟡 In Progress | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处。**2026-12-14：盘点完成、统一方案待拍板** —— 实测 9 个 crate 有登记（collision / constraint / dynamics / ffi / graph / island / runtime / scheduler / solver）、**6 个没有**（core / it / math / memory / mock / shape，今天无法区分「没缺口」与「没登记」）；格式 **4 种**（A 4 栏带状态 / B 列名异构 / C island 无状态列 / D 列表型）；状态词 **4 种以上**，且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。**后果：没有任何工具能回答「还剩多少开放缺口」。** 详见 `5D_TUNING_REPORT.md` §12.16。**2026-12-14 追加：盘点已可一条命令复现** —— 新增只读子命令 `cargo run -p gvpe-trace -- known-gaps`（不产出 `Finding`、不改生成物）；**实测状态词是 7 种而非「4 种以上」** —— 开放 / 部分关闭 / 已关闭 / 已修 / **占位** / **明确不做** / **能力已落地 / 接线被上游阻塞**，后三种**根本不是状态**却被放进状态列；条目合计 **65** 条。详见 §12.18 |
+| 1.4 | 1.4.2 | `KNOWN_GAPS` 缺口登记**单一真源**（现 8 个 crate 各一张表、3 种异质格式、状态词不统一） | 3 周 | | 🟡 In Progress | — | `crates/gvpe-runtime/src/lib.rs` 等 8 处。**2026-12-14：盘点完成、统一方案待拍板** —— 实测 9 个 crate 有登记（collision / constraint / dynamics / ffi / graph / island / runtime / scheduler / solver）、**6 个没有**（core / it / math / memory / mock / shape，今天无法区分「没缺口」与「没登记」）；格式 **4 种**（A 4 栏带状态 / B 列名异构 / C island 无状态列 / D 列表型）；状态词 **4 种以上**，且 `gvpe-solver` 的「**已修**」落在 `gvpe-collision` 自声明词表之外。**后果：没有任何工具能回答「还剩多少开放缺口」。** 详见 `5D_TUNING_REPORT.md` §12.16。**2026-12-14 追加：盘点已可一条命令复现** —— 新增只读子命令 `cargo run -p gvpe-trace -- known-gaps`（不产出 `Finding`、不改生成物）；**实测状态词是 7 种而非「4 种以上」** —— 开放 / 部分关闭 / 已关闭 / 已修 / **占位** / **明确不做** / **能力已落地 / 接线被上游阻塞**，后三种**根本不是状态**却被放进状态列；条目合计 **65** 条。详见 §12.18。**2026-12-14 追加：方案已定 + 工具校验已落地** —— Mavis 代拍板：单一真源 = 各 crate 自己的 `src/lib.rs` 小节（不抽到 `docs/` 单文件）；规范 4 栏表头（`#` / `缺口` / `状态` / `说明`）；状态词表 = 开放 / 部分关闭 / 已关闭 / 明确不做 —— `已修` / `占位` / `能力已落地` / `接线被上游阻塞` **不是状态**，须移出状态列写进「说明」；无登记的 crate **不补空表**（工具无法区分「没有缺口」与「没登记」，替它写「（无）」等于凭空断言）。`known-gaps` 新增 `audit()` / `render_audit()` 与 7 条单测（lib 测试 31 → 38），仍只读、不产出 `Finding`、不改生成物。**实测 16 条不合规项 / 13 个 crate，只有 `gvpe-collision` 与 `gvpe-runtime` 完全合规**。剩余 = 按清单逐 crate 归一化（内容工作）⇒ 本行保持 🟡 In Progress。详见 `5D_TUNING_REPORT.md` §12.22 |
 | 1.4 | 1.4.3 | 归档世代编号撞号治理（13 个编号跨世代重号：T8） | 1.5 周 | | ☐ Not Started | 1.4.1 | `docs/archive/` 13 份 `NN_PRE_*.md` |
 | 1.4 | 1.4.4 | T6 孤立文档 20 份逐份定性：该落代码 / 该归档 / 该豁免 | 1.5 周 | | ☐ Not Started | 1.4.2 | `gvpe-trace` T6 报告 |
 | 1.4 | 1.4.5 | `docs/06_process/66_faq.md` 纳入编号体系（原 `FAQ.md` 无编号、不进追踪索引） | 0.5 周 | | 🟢 Done | — | **2026-12-14：已完成** —— 无编号的 `FAQ.md` 已 `git mv` 为 `docs/06_process/66_faq.md`（保留文件历史）。编号选择有实测依据：先试 `55_faq.md` → 门禁 **T2 duplicate-doc-id = 1**（与 `04_detailed_design/55_error_code_catalog.md` 撞号）；改用 `66`（现行世代 0–65 已全占用、归档世代无 66）后 **T2 = 0**。同步更新 `43_hypercare_plan_template.md` 与 `5D_TUNING_REPORT.md` §4.5 的路径引用 —— 否则 **T9 broken-doc-path** 会红。详见 `5D_TUNING_REPORT.md` §12.14 |
@@ -335,6 +335,18 @@
   `examples/` 今天 **0 处**文档引用，纳入扫描**零收益**，且 `gvpe-trace` 的 `code_roots`
   固定为 `crates`、CLI 无覆盖参数 ⇒ 纳入必须改工具代码。
   建议暂不改工具，改为登记触发条件。详见 `5D_TUNING_REPORT.md` §12.17。**本轮未改任何代码。**
+- 🟡 **1.3.4 的 AC-03 子项已处置（2026-12-14 追加，本行状态仍 🟡）** —— Mavis 代拍板：
+  AC-03 显式 **Deferred**（复活条件：`gvpe-compiler` 落地 + `15_testing_strategy.md` §13.5 对照测试通过）；
+  `21_graph_compiler_detailed_design.md` 追加 §21.7 口径更正、`01_requirements.md` §9 表下追加注记
+  （两处都是**追加**，原句与 AC 表四条一字未改）。**顺手查出第二条「文档声称 ≠ 仓库现状」**：
+  原句还写了 `closes ONT-ISS-001`，而 `gvpe-graph` 的 `GraphError` 无 `BulkStateWriteRejected`、
+  全 crate 无 `write_state_batch` ⇒ 写入守卫尚未实现。**AC-04 脚本化仍被 `ONT-ISS-001` 编号撞号阻塞。**
+  详见 `5D_TUNING_REPORT.md` §12.21。
+- 🟡 **1.4.2 方案定稿 + 工具校验落地（2026-12-14 追加，本行状态仍 🟡）** —— 单一真源 = 各 crate
+  自己的 `src/lib.rs` 小节；规范 4 栏表头 + 状态词表（开放 / 部分关闭 / 已关闭 / 明确不做）；
+  `known-gaps` 新增审计（`audit()` / `render_audit()` + 7 条单测，仍只读、不产出 `Finding`）。
+  **实测 16 条不合规项 / 13 个 crate，仅 `gvpe-collision` 与 `gvpe-runtime` 完全合规**；
+  剩余为按清单逐 crate 归一化的内容工作。详见 `5D_TUNING_REPORT.md` §12.22。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 

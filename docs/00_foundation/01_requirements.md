@@ -164,6 +164,12 @@
 | AC-03 | 从 Graph 经 Compiler 编译出的 `PhysicsProfile` 与手工构造的同形 `PhysicsProfile`，在不接触 Graph 的情况下，产生**逐字节一致**的运行时行为。 |
 | AC-04 | 在本基线被接受前，本体评审（`GVPE-DOC-02` §Review）中**不能**残留任何 High 严重度的未解决 `ONT-ISS-*` 缺陷。 |
 
+> **2026-12-14 追加（AC-03 处置，不改上表任何条目）**：AC-03 依赖的 `gvpe-compiler` 尚未落地
+> （`Cargo.toml` 中为注释状态、`crates/` 磁盘上无该目录），故 AC-03 在 MVP 阶段**不可验证**
+> —— 既不是「已通过」也不是「已失败」，而是没有对照物 —— 已显式 **Deferred**。
+> 复活条件与实测证据见 `docs/04_detailed_design/21_graph_compiler_detailed_design.md` §21.7。
+> 处置由 Mavis 代拍板（依据 2026-09-08 15:19 JST 授权）。
+
 ## 10. 关联文档
 
 - **上游（输入基线）**：

@@ -1339,6 +1339,73 @@ WBS 1.3.5 写的是「`gvpe-trace` 扩展需求层规则（**T10** 需求 ID / *
 
 纯文档注释改动，不触碰任何数值路径；`gvpe-collision` 的 fmt / clippy / 测试在改动后复跑。
 
+### 12.21 WBS 1.3.4：AC-03 显式 Deferred + 设计文档口径更正（2026-12-14）
+
+**1. 处置（Mavis 代拍板）**
+
+§12.13 第 3 条当时写的是「这两处都要动验收/设计文档口径，**不自行决定**」。本轮按
+2026-09-08 15:19 JST 授权（「所有需要 Ulysses 拍板的事都交给 Mavis」）由 Mavis 代行拍板：
+
+- **AC-03 显式 Deferred**。复活条件（两条同时满足）：
+  1. `gvpe-compiler` 落地并纳入 workspace；
+  2. `15_testing_strategy.md` §13.5 的「编译产物 vs 手工构造同形 `PhysicsProfile`」对照测试存在并通过。
+- `21_graph_compiler_detailed_design.md` **追加 §21.7 口径更正**（原句保留，不改写）。
+- `01_requirements.md` §9 表下**追加注记**（AC 表四条一字未改）。
+
+**2. 顺手查出的第二条「文档声称 ≠ 仓库现状」**
+
+原句除了 `AC-03` 还写了 `closes ONT-ISS-001`。实测 `crates/gvpe-graph/src/error.rs` 的 `GraphError`
+只有 6 个结构性变体（`UnknownNode` / `UnknownEdge` / `UnknownEndpoint` / `DuplicateNode` /
+`DuplicateEdge` / `ZeroMaxDepth`），**没有** `BulkStateWriteRejected`；全 crate 也**没有**
+`write_state_batch` ⇒ §21.3 描述的写入守卫**尚未在代码中实现**，`closes ONT-ISS-001` 与 `AC-03`
+一样只能读作设计意图。
+
+**3. 1.3.4 为什么仍是 🟡 In Progress**
+
+AC-03 子项已闭环；**AC-04 的脚本化仍被 `ONT-ISS-001` 编号撞号阻塞**（§12.13 事实 E：同一编号在
+`03_graph_schema.md` 与 `21_graph_compiler_detailed_design.md` 各自的语境里指向不同对象）。
+脚本按编号取目标会取错，因此必须先解撞号再脚本化。
+
+### 12.22 WBS 1.4.2：规范定稿 + `known-gaps` 审计（2026-12-14）
+
+**1. 拍板（Mavis 代拍板，依据 2026-09-08 15:19 JST 授权）**
+
+- **单一真源 = 各 crate 自己的 `src/lib.rs` 小节**（就近原则，**不**抽到 `docs/` 单文件）。
+- **形态 = 规范 4 栏表格** `| # | 缺口 | 状态 | 说明 |`。
+- **状态词表 = 开放 / 部分关闭 / 已关闭 / 明确不做**（四个词）。
+
+两条边界：
+
+- `已修` / `占位` / `能力已落地` / `接线被上游阻塞` **不是状态**，必须移出状态列、写进「说明」。
+- 没有登记小节的 crate **不补空表**：工具无法区分「没有缺口」与「没登记」，
+  替它写「（无）」等于凭空断言 —— 一律报为不合规，由该 crate 的负责人补。
+
+**2. 工具校验落地**
+
+`tools/gvpe-trace/src/known_gaps.rs` 新增 `CANONICAL_HEADER` / `CANONICAL_STATUSES` /
+`ViolationKind` / `Violation` / `audit()` / `render_audit()` + **7 条单测**（lib 测试 31 → 38）。
+仍**只读**：不产出 `Finding`、不改两份生成物 —— `rules.rs` 要求每条门禁规则可实证失败并配变异金丝雀，
+本审计尚未补金丝雀，所以先做成报表。
+
+**3. 实测审计结果（一条命令可复现）**
+
+`cargo run -p gvpe-trace -- known-gaps --repo <repo>` → 合计 **16 条不合规项**，涉及 **13 个 crate**；
+**只有 `gvpe-collision` 与 `gvpe-runtime` 完全合规**。
+
+| 种类 | 条数 | crate |
+|---|---|---|
+| 无登记小节 | 6 | `core` / `it` / `math` / `memory` / `mock` / `shape` |
+| 非表格形态 | 3 | `dynamics`（编号 9 + 符号 3）/ `graph`（符号 4）/ `scheduler`（符号 5） |
+| 表头非规范 4 栏 | 3 | `ffi`（多出「现状 / 证据」+「计划」两栏）/ `island`（`维度` / `v0.10 现状` / `v0.11 候选`）/ `solver`（「实测证据」） |
+| 无状态列 | 1 | `island` |
+| 状态词不在词表内 | 3 | `constraint`（`占位`×1、`能力已落地 / 接线被上游阻塞`×1）/ `solver`（`已修`×1） |
+
+**4. 1.4.2 为什么仍是 🟡 In Progress**
+
+方案与校验都已落地；**剩下的是按清单逐 crate 归一化** —— 那是内容工作（65 条登记要逐条判状态），
+不是工具工作。归一化完成后本行才能转 Done。审计的采集范围也写明了：**只覆盖加粗状态词**，
+未加粗的写法不在范围内。
+
 
 
 

@@ -394,3 +394,26 @@ fn compiled_profile_matches_hand_constructed() {
 后端选型（§21.1 的内嵌手写 store vs 外部图 DB）是 `16_dependency_license.md` 的决定，而非本文档——§21.1 的 `HashMap` 后备实现是该决定保证无论许可证审查结论如何都仍可用的具体回退方案。
 
 Requirements satisfied: GVPE-GPH-001/002/003, GVPE-FR-003, AC-03, closes ONT-ISS-001.
+
+## 21.7 口径更正：上一行是**设计意图**，不是仓库现状（2026-12-14 追加）
+
+按本仓「追加不改写」纪律，上一行原样保留；本节只更正它的**读法**，不动 §21.1–§21.6 的任何设计内容。
+
+**1. 实测证据（2026-12-14）**
+
+- `Cargo.toml` 中 `"crates/gvpe-compiler"` 处于**注释状态**（未纳入 workspace 成员），
+  `crates/` 磁盘上**不存在** `gvpe-compiler` 目录 ⇒ 承载 AC-03 的 crate 尚未落地。
+  因此 **AC-03 在 MVP 阶段不可验证**：既不是「已通过」也不是「已失败」，而是**没有对照物**。
+- `crates/gvpe-graph/src/error.rs` 的 `GraphError` 只有 6 个结构性变体
+  （`UnknownNode` / `UnknownEdge` / `UnknownEndpoint` / `DuplicateNode` / `DuplicateEdge` / `ZeroMaxDepth`），
+  **没有** `BulkStateWriteRejected`；全 crate 也**没有** `write_state_batch`
+  ⇒ §21.3 描述的写入守卫**尚未在代码中实现**，`closes ONT-ISS-001` 同样是设计意图。
+
+**2. 处置（Mavis 代拍板，依据 2026-09-08 15:19 JST 授权「所有需要 Ulysses 拍板的事都交给 Mavis」）**
+
+- **AC-03 显式 Deferred**。复活条件（两条同时满足）：
+  1. `gvpe-compiler` 落地并纳入 workspace；
+  2. `15_testing_strategy.md` §13.5 的「编译产物 vs 手工构造同形 `PhysicsProfile`」对照测试存在并通过。
+- **`ONT-ISS-001` 保持 open**：关闭它需要 `gvpe-graph` 真正实现写入守卫并通过
+  `15_testing_strategy.md` §13.4(b) 的拒绝断言；另需先解决该编号跨 `03_graph_schema.md` 与本文档的撞号
+  （见 `5D_TUNING_REPORT.md` §12.13 事实 E）。
