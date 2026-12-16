@@ -53,6 +53,22 @@
 //! | 9 | GJK 对点云凸包的**距离读数是坏的** | **开放**（2026-10-07 定位） | [`gvpe_collision::narrow_phase`] 的 `do_line` 在「原点落在 AB 方向的 voronoi region」分支里写 `*direction = cross.cross(ab)`（`gvpe-collision/src/narrow_phase.rs:281`）。按 BAC-CAB，`(ab×ao)×ab = ao·\|ab\|² − ab·(ao·ab)` = `\|ab\|² × ao_perp` —— **从未归一化**。该分支的代码注释断言「标准 GJK 推导下 `\|direction\| = \|v_closest\|`」，**该断言不成立**（只有 `do_point` 与 `do_line` 的端点分支满足）。**后果**：`Separated` 的 `distance` 被放大 `\|ab\|²` 倍。**实测**：地面盒（半尺寸 10）× 凸包、实际穿透 **0.10 m** 的配置，`gjk` 报 `Separated { distance: 608.4279 }` —— 物理上不可能（任两点最大可达约 25 m）。**方向是对的**（`normal_a_to_b = direction / distance` 仍是真单位向量，搜索方向的**符号**也保持，故收敛判据 `new_point.dot(direction) <= 0` 不受影响），**坏的是量**。**为什么至今没炸**：Box×Box 走解析裁剪、Sphere 走解析闭式，Box×Box/Sphere×Box/Sphere×Sphere 三条已接的路径都不经过 GJK；`ConvexHull × Box` 在 v0.21 之前经过，而它当时**已经因为更早的失败**（GJK 误报分离 ⇒ 流形恒 0）而不产接触。**仍未覆盖**：`ConvexHull × Sphere` / `ConvexHull × ConvexHull` 两条组合仍走 GJK + EPA，其 `Separated` 的 `distance` 与去重早退（`:153-158`）的判定都建立在坏量上，**调用方不得依赖其距离值**。**修法**：把 `do_line` 的方向改成 `-closest`（线段上距原点最近点取反）并让 `direction` 单位化，或在收敛判定处改用独立的最近点距离而非 `\|direction\|` —— 后者改动更小且不影响法向。**不在本批修**：会改 `narrow_phase` 的既有数值输出，而 `tests_v019` / `tests_v020` 有一批以当前 GJK 行为为基线的断言，需单独走一轮基线重录 |
 //! | 10 | **旋转体（yaw 后）场景求解器发散** | **开放**（2026-10-21 登记） | **实测**（240 帧 @ 60Hz，`substeps=4`，`mu=0.5`，debug profile）：两个堆叠盒叠在盒地面上，**只把 yaw 从 0 改成 30°**、其它一律不动 —— 无 yaw 的对照组 A（立方）与 C（板状）都收敛到几何上正确的静止堆叠位置（`low.y` = 盒半高、`top.y` = 低盒顶面 + 盒半高）并**入睡**；带 yaw 的 B（立方）末态 `top.y` = **22.88920**、D（板状）末态 `low.y` = **98.13714** / `top.y` = **446.65247**，两者**都不入睡**。**发散是确定性的**：同场景跑两次末态逐位相同。**迭代数从 12 提到 64 使发散恶化约 7 个数量级**（D 的 `top.y` 446 → F 的 **4.1946e9**）——「迭代越多越糟」是**发散求解器**的签名，不是抖动、不是精度不够。**#6（惯量张量仅对角）解释不了它**：本场景惯量是**各向同性**的（`BodyDesc::cube` 三轴相等），而各向同性时 `R·(c·Id)⁻¹·Rᵀ = c⁻¹·Id` **精确成立**（见 `gvpe-solver/tests/known_gap_inertia_diagonal_only.rs`），故根因必在惯量路径之外。**读数须知**：「初始重叠 0.4 m」的变体（上下盒初始就穿透）在**有 yaw 与无 yaw 时发散程度几乎相同**（实测 `\|v\|max` 58.6560 vs 58.6557）—— 那条路是由**初始穿透**驱动的，与 yaw 无关；「yaw 是开关」的结论只在**无初始重叠**的场景成立。**根因尚未证明**：候选是接触几何一侧（窄相选点 → 接触臂 `r` → 角雅可比 `r×n` → `effective_mass`），或求解器的冲量复合路径。**守护测试**：`tests/known_gap_rotated_body_instability.rs`（characterization：断言对照组收敛到静止位置并入睡、发散是确定性的、用例表保持单变量对照结构；缺陷指标只打印不断言，以免把缺陷钉成契约）。**修法未实施**：把 `inv_inertia_diag` 当作局部空间量处理会改全部既有数值输出，需重录 `golden_island_fanout` 的 123 个逐位常量 |
 //!
+//! ### #9 口径更正（2026-12-16 追加；上表 #9 原行保留，不改写）
+//!
+//! 上表 #9 描述的机制**在当前代码里已不存在**：
+//!
+//! - 它引用的 `*direction = cross.cross(ab)` 在 `crates/gvpe-collision/src/narrow_phase.rs`
+//!   里**已 0 处命中**；`do_line` 已被 1.2.1 的标准 closest-point 重写整体替换为 `reduce_simplex`
+//!   （Ericson §5.1），`Separated` 的 `distance` 现在取**最近点长度**（`narrow_phase.rs:247-251`），
+//!   不再是「未归一化的方向向量长度」。
+//! - 实测证据：`crates/gvpe-collision/tests/gjk_epa_ci_regressions.rs:174-183` 对
+//!   `ConvexHull × Box` 的分离情形断言 **GJK 分离距离 == 独立暴力真值（容差 1e-5）**，
+//!   该回归在 `dev` 上**绿**。上表 #9 记录的 `Separated { distance: 608.4279 }` 是重写**之前**的读数。
+//!
+//! **仍未单独实测**：`ConvexHull × Sphere` / `ConvexHull × ConvexHull` 两条组合的分离距离
+//! 没有对应的独立真值断言（现有回归只覆盖 hull × box）。机制上读数已由最近点长度给出、与形状无关，
+//! 但按「缺标比错标安全」，这两条组合**不据此宣告已验证**。
+//!
 //! ### #7 的修法已实现但**不可单独上线**
 //!
 //! 修法是 `World::write_back_solved_lambdas`:按 `RowPartition::bucket` 的

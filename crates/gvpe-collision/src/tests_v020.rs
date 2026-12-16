@@ -721,6 +721,11 @@ fn hull_manifold_has_no_callers_in_existing_source_files() {
 /// 该数被放大 `|ab|²`，见 `gvpe-runtime` 的 `KNOWN_GAPS` #9），因此"≤ 1 点"是
 /// **平凡满足**的 —— 真正的硬证据是上一条静态调用点审计。
 ///
+/// **2026-12-16 追加（口径更正）**：上面「实测注记」记录的是 1.2.1 重写**之前**的行为 ——
+/// `narrow_phase.rs` 里已无 `cross.cross(ab)`，`ConvexHull × Box` 的 GJK 误报分离已修
+/// （证据见 `crates/gvpe-collision/tests/gjk_epa_ci_regressions.rs`：分离情形断言 GJK 距离
+/// 等于独立暴力真值、重叠情形断言 `Intersect` + EPA 产出穿透信息）。本测试的断言（≤ 1 点）不变。
+///
 /// **2026-10-07 说明：v0.21 已把原语接进 `gvpe-runtime` 的派发表，但本测试仍是绿的
 /// —— 这不是它失灵。** 本测试直接调 `gvpe_collision::narrow_phase_manifold`，而 v0.21
 /// 的接线发生在**上一层**的 `gvpe_runtime::narrow::narrow_phase`（`match` 里给

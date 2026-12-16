@@ -1428,6 +1428,56 @@ AC-03 子项已闭环；**AC-04 的脚本化仍被 `ONT-ISS-001` 编号撞号阻
 同一轮问卷里「登记触发条件」是 60 秒超时**自动选中**（`explicitUserConfirmation=false`），
 本节据此按 Mavis 代拍板落地，**不记为用户答复**。
 
+### 12.24 WBS 1.6.1：车道对齐盘点 + 一条过期的跨车道记录（2026-12-16）
+
+**1. 旧阻塞已消失**
+
+WBS 1.6.1 的证据列原本写着「`dev` 工作树里 `reg-collision` 车道的未提交改动」。实测该工作树**已干净**，
+四条车道分支的 tip **全部已被 `dev` 包含**（`git branch --contains`）：
+
+| 车道 | tip | 已包含于 |
+|---|---|---|
+| `test/v0.22-reg-collision` | `3e769c7` | `dev` / `tune/5d-traceability` |
+| `test/v0.22-reg-solver` | `64115bb` | `dev` / `tune/5d-traceability` |
+| `test/v0.22-reg-runtime` | `7d7845b` | `dev` / `tune/5d-traceability` |
+| `test/v0.22-reg-foundation` | `7e26b12` | `dev` / `tune/5d-traceability` |
+
+`rev-list --left-right --count dev...<lane>` 四条全部是「dev 独有 / 车道独有 = 0」。
+
+**2. 有没有「两份互相冲突的修复」—— 没有**
+
+- 车道时代对 `narrow_phase.rs` / `epa.rs` 的改动只有 4 个提交，其中真正改引擎的是
+  `9e2b8c9`（EPA 初始多面体改用 GJK 终止单纯形播种）与 `76d2c67`（clippy 收敛里的 1 处真改）。
+  `dev` 的 `epa.rs` **仍含播种逻辑**（模块文档与代码都在），本车道在其之上只做了 **+37/−2**。
+- 车道自身（`fca9329` 之后）的改动落在 `gvpe-math/src/mat3.rs`（`Mat3::mul_mat3` 修正）、
+  `gvpe-solver/tests/known_gap_inertia_diagonal_only.rs`、`gvpe-runtime` 的 #10 登记与守护用例、
+  以及若干测试侧 clippy 豁免 —— 与 1.2.1–1.2.3 的修复面**不重叠**。
+- 1.2.2 / 1.2.3 经对抗审查确认是**测试侧断言写错**（引擎未改），1.2.1 是 `narrow_phase` 的
+  标准 closest-point 重写 —— 三者都在本车道完成，D-02 表里「选 1 则 1.2 整包移交」**未发生**
+  （已在 WBS §1 追加「D-02 事实记录」）。
+
+**3. 顺带抓出的一条过期跨车道记录（本次的实际发现）**
+
+`gvpe-runtime` 的 `KNOWN_GAPS` #9 仍写着「GJK 对点云凸包的**距离读数是坏的**」，并引用
+`narrow_phase.rs:281` 的 `*direction = cross.cross(ab)`。实测：
+
+- 该表达式在当前 `narrow_phase.rs` 里 **0 处命中**；`do_line` 已被 1.2.1 的 `reduce_simplex`
+  （Ericson §5.1）整体替换，`Separated` 的 `distance` 取**最近点长度**（`narrow_phase.rs:247-251`）。
+- `crates/gvpe-collision/tests/gjk_epa_ci_regressions.rs:174-183` 对 `ConvexHull × Box` 的分离情形
+  断言 **GJK 分离距离 == 独立暴力真值（容差 1e-5）**，且该回归在 `dev` 上**绿**。
+  #9 记录的 `Separated { distance: 608.4279 }` 是重写**之前**的读数。
+
+处置：按「追加不改写」，在 `gvpe-runtime/src/lib.rs`（新增「#9 口径更正」小节）与
+`gvpe-collision/src/tests_v020.rs`（同一条实测注记）两处**追加**更正，原行保留。
+**未宣告已验证的部分**：`ConvexHull × Sphere` / `ConvexHull × ConvexHull` 两条组合的分离距离
+没有独立真值断言（现有回归只覆盖 hull × box）—— 机制上读数与形状无关，但按「缺标比错标安全」，
+这两条组合**不据此宣告已验证**。
+
+**4. 状态**
+
+**1.6.1 转 🟢 Done**；WBS §7 同步追加「现行状态快照（2026-12-16）」，明确下方历史基线小节里的
+「🔴 1.1.1 阻塞 / 仍未做」**已过时**（原文保留），并保留「push 未做」这一仍然成立的事实。
+
 
 
 
