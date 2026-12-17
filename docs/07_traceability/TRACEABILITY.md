@@ -11,7 +11,7 @@
 | 现行文档编号（去重） | 67 |
 | 归档设计文档（份） | 13 |
 | 代码侧引用（处） | 117 |
-| 文档侧引用（处） | 977 |
+| 文档侧引用（处） | 978 |
 | error / warning | 0 / 33 |
 
 ## 2. 规则命中统计
@@ -146,7 +146,7 @@
 | GVPE-DOC-23 | `docs/02_modules/23_energy_wave_field_process_algorithms.md` | GVPE — Energy / Wave / Field / Process Runtime Algorithms（詳細設計書） | 0 | 7 | 仅文档互引 |
 | GVPE-DOC-24 | `docs/02_modules/24_fluid_fem_reservation_design.md` | GVPE — Fluid & FEM Interface Reservation（詳細設計書） | 0 | 7 | 仅文档互引 |
 | GVPE-DOC-25 | `docs/04_detailed_design/25_gpu_backend_detailed_design.md` | GVPE — GPU Compute Backend Detailed Design（詳細設計書） | 0 | 11 | 仅文档互引 |
-| GVPE-DOC-26 | `docs/03_cross_cutting/26_tech_selection.md` | GVPE — 技术选型（基本設計書） | 3 | 129 | 已连通 |
+| GVPE-DOC-26 | `docs/03_cross_cutting/26_tech_selection.md` | GVPE — 技术选型（基本設計書） | 3 | 130 | 已连通 |
 | GVPE-DOC-27 | `docs/03_cross_cutting/27_qa_register.md` | GVPE — 实施前 QA 登记表（基本設計書） | 0 | 39 | 仅文档互引 |
 | GVPE-DOC-28 | `docs/06_process/28_workflow.md` | GVPE — 工程工作流基线（基本設計書） | 0 | 8 | 仅文档互引 |
 | GVPE-DOC-29 | `docs/06_process/29_unit_test_spec_template.md` | 单元测试规格书模板（Unit Test Spec Template） | 0 | 2 | 仅文档互引 |
@@ -247,7 +247,7 @@
 
 ## 6. 章节锚点覆盖
 
-带 `§` 章节锚点的引用：377 / 1094（34.5%）
+带 `§` 章节锚点的引用：378 / 1095（34.5%）
 
-带链接目标的引用：23 / 1094
+带链接目标的引用：23 / 1095
 
