@@ -149,7 +149,7 @@
 
 | L2 | L3 ID | 名称 | 估时 | 实际 | 状态 | 依赖 | 证据锚点 |
 |---|---|---|---|---|---|---|---|
-| 1.3 | 1.3.1 | 需求 ID（`GVPE-FR-*` / `NFR` / `GPH` / `VEC` / `PERF` / `LIC`）代码侧引用覆盖率 2/20 → ≥ 60% | 3 周 | | ☐ Not Started | — | `docs/00_foundation/01_requirements.md` §6-§7 |
+| 1.3 | 1.3.1 | 需求 ID（`GVPE-FR-*` / `NFR` / `GPH` / `VEC` / `PERF` / `LIC`）代码侧引用覆盖率 2/20 → ≥ 60% | 3 周 | | 🟡 In Progress | — | `docs/00_foundation/01_requirements.md` §6-§7。**2026-12-18 追加：三层基线实测完成 + 判定标准定案，本行转 🟡 In Progress** —— 需求 ID 全集实测 **20 条**（`GVPE-FR-001~008` 8、`GVPE-NFR-001~004` 4、`GVPE-GPH-001~003` 3、`GVPE-VEC-001~002` 2、`GVPE-PERF-001~002` 2、`GVPE-LIC-001` 1）。按三层分别实测：① **需求→设计文档**（`docs/` 现行文档，排除 `archive/` 与 `01_requirements.md` 自身）：**20/20 = 100%**；② **需求→实现代码**（`crates/**` 非测试 `.rs`）：**2/20 = 10%**，与本行原写的「2/20」一致；③ **需求→测试代码**（`crates/**/tests/*.rs` 与 `src/tests.rs`）：**0/20 = 0%**。**更关键的是 ② 的两处命中全部是注释 / 元数据**：`gvpe-ffi/src/lib.rs:93` 与 `gvpe-graph/src/lib.rs:9` 都是 `//!` 文档注释（另有 `cbindgen.toml:4` 与 `gvpe-graph/Cargo.toml:8` 两处非 `.rs` 命中）—— **没有任何一处出现在可执行代码或测试断言里**。**判定标准（Mavis 代拍板）**：覆盖率必须**分三层计、不合并成单一数字**；且「引用」≠「实现」—— 只出现在 `//!` 注释 / `Cargo.toml` / `cbindgen.toml` 里的命中只能算「已标注」。**因此本行原目标「→ ≥ 60%」若按字面执行，等于在源码注释里补 ID 提及造出假覆盖；该口径需修订**（回退路径：若认为「标注即覆盖」才是本仓口径，改标准即可，本节三层实测数字不变）。弱链接另记：`GVPE-GPH-002` 只在 `21_graph_compiler_detailed_design.md:245` 一处、`GVPE-NFR-004` 只在 `26_tech_selection.md:572` 一处。**本行仍 🟡 In Progress**（基线与标准已定，未达原目标、且原目标口径待修订）。详见 `5D_TUNING_REPORT.md` §12.32 |
 | 1.3 | 1.3.2 | AC-01 可验证化：落地「同 seed N 体场景两次运行」回放 harness | 2 周 | | ☐ Not Started | 1.3.1 | `docs/00_foundation/01_requirements.md` §9 |
 | 1.3 | 1.3.3 | AC-02 覆盖面补记：派生清单已覆盖全部仿真空间 crate | 0.5 周 | | 🟢 Done | 1.1.3 | 本报告 §4.4 第 2 条。**2026-12-14：已实测补记** —— 按 `ci.yml:142-145` 派生逻辑本地复算：workspace `crates/*` 成员 19（4 个未落地）、`crates/` 磁盘 15、派生结果 **14**、磁盘仿真空间 **14**，**漏 0 / 多 0**；未落地的 `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` 恰好全在排除名单内。详见 `5D_TUNING_REPORT.md` §12.13 第 1 条 |
 | 1.3 | 1.3.4 | AC-03 / AC-04 处置：AC-03 指向不存在的 `gvpe-compiler` → 改指或显式 Deferred；AC-04 判定逻辑脚本化 | 1 周 | | 🟢 Done | — | `docs/03_cross_cutting/27_qa_register.md` §9。**2026-12-14：调查完成、处置待拍板** —— AC-03 不可验证（`gvpe-compiler` 磁盘上不存在，而 `21_graph_compiler_detailed_design.md:396` 却写 `Requirements satisfied: … AC-03`）；AC-04 当前不触发 High 门槛（`02_physics_ontology.md:92` 记 `ONT-ISS-001` 为 Medium），但 `ONT-ISS-001` 编号跨两份文档撞号，脚本化前须先解决。详见 §12.13 第 2–3 条。**2026-12-14 追加：AC-03 子项已处置** —— Mavis 代拍板：AC-03 显式 **Deferred**（复活条件：`gvpe-compiler` 落地 + `15_testing_strategy.md` §13.5 对照测试通过）；`21_graph_compiler_detailed_design.md` 追加 §21.7 口径更正 —— 实测 `gvpe-compiler` 未落地，且 `gvpe-graph` 的 `GraphError` 无 `BulkStateWriteRejected`、全 crate 无 `write_state_batch`，故原句 `Requirements satisfied: … AC-03, closes ONT-ISS-001` 只能读作设计意图；`01_requirements.md` §9 表下追加同口径注记。**AC-04 仍待** `ONT-ISS-001` 编号撞号解决后才能脚本化 ⇒ 本行保持 🟡 In Progress。详见 `5D_TUNING_REPORT.md` §12.21。**2026-12-16 追加：AC-04 子项已脚本化，本行转 🟢 Done** —— 复核发现所谓「`ONT-ISS-001` 编号撞号」是**记录错误**：全仓 `ONT-ISS-001` 指向**同一个** issue（Graph Node vs Runtime State 写入守卫的落实差距），语义唯一；真正撞号的是**文档号** `GVPE-DOC-21`，且已在 `docs/07_traceability/5D_TUNING_REPORT.md` §4.2 改号修复（`21_shape_basic_design.md` → `64_shape_basic_design.md`）⇒ AC-04 脚本化**无前置阻塞**。新增 `tools/gvpe-trace/tests/ac04_ontology_review.rs`（**10 条用例，实测 10/10 绿**）：① 真实文档当前通过 AC-04；② §Review 登记表与 `**ONT-ISS-XXX**` 详情块的编号集合必须一致；③ 正向对照（High + 未关闭必须判出；Medium + 未关闭、High + 已关闭**不得**判出；严重度大小写不敏感）；④ 术语表 / 正文提及不得被当成登记。详见 `5D_TUNING_REPORT.md` §12.25 |
@@ -246,6 +246,10 @@
 
 **2026-12-18 追加：上表「☐ Not Started」里的 1.4.1 已转 🟡 In Progress** —— 层级统一首批已执行
 （`18`–`21` 正文下沉到 H3），1.4.1 尚未 Done（剩 doc 26 的历史号与零散形态）。上表原文保留不改写。
+
+**2026-12-18 追加：上表「☐ Not Started」里的 1.3.1 已转 🟡 In Progress** —— 三层基线已实测
+（设计 20/20、实现 2/20、测试 0/20）+ 判定标准已定；1.3.1 尚未 Done（原 ≥60% 目标口径待修订）。
+上表原文保留不改写。
 
 **当前基线（2026-10-24）**：
 - 🟢 `18038fe` 已提交（分支 `tune/5d-traceability`，未 push）：门禁工具 9 条规则 + 变异自证 13 例、
@@ -455,6 +459,12 @@
   实测根因是 **D 盘只剩 1.89 GB**（`D:\Physis\.worktrees` 下 `.target-*` 构建缓存合计约 22 GB，
   分属不同会话 / 车道，**一个都没动**）。改用 E 盘全新独立 target 目录（`E:\Temp\gvpe-target-149`）
   重跑后 **6/6 全绿**，证明三道红与代码无关。已登记为 R-07。详见 `5D_TUNING_REPORT.md` §12.31。
+- 🟡 **1.3.1 三层基线实测 + 判定标准定案（2026-12-18 追加，本行转 🟡 In Progress）** ——
+  需求 ID 全集 **20 条**。实测：**需求→设计文档 20/20 = 100%**、**需求→实现代码 2/20 = 10%**、
+  **需求→测试代码 0/20 = 0%**；且实现侧那 2 处命中**全部是 `//!` 注释 / 清单元数据**，
+  没有一处出现在可执行代码或测试断言里。**判定标准（Mavis 代拍板）**：覆盖率分三层计、不合并成单一数字；
+  「引用」≠「实现」。**原目标「→ ≥ 60%」按字面执行会造出假覆盖，口径需修订。**
+  详见 `5D_TUNING_REPORT.md` §12.32。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 
