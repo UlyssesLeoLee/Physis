@@ -24,11 +24,13 @@
 //!
 //! ## 已知缺口（per 任务授权 2026-08-27）
 //!
-//! - 真实并行（rayon / tokio / crossbeam）留 v0.4+。
-//! - Job 调度 = 顺序执行（MVP），无 work stealing（per `09_parallel_design.md` §6.3）。
-//! - 阶段间并行可能性 = **草案**，未实施。
-//! - criterion 性能基准 = **未做**。
-//! - miri = **未做**。
+//! | # | 缺口 | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | 真实并行未实现 | **开放** | rayon / tokio / crossbeam 留 v0.4+ |
+//! | 2 | Job 调度为顺序执行 | **开放** | MVP 无 work stealing（per `09_parallel_design.md` §6.3） |
+//! | 3 | 阶段间并行未实施 | **开放** | 可能性为**草案**，未实施 |
+//! | 4 | 未做 criterion 性能基准 | **开放** | — |
+//! | 5 | 未做 miri | **开放** | — |
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]

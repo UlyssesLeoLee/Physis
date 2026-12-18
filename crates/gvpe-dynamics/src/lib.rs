@@ -40,29 +40,17 @@
 //!
 //! ## 已知缺口（KNOWN_GAPS）— DDD Review 必查
 //!
-//! 1. **基线 design doc 缺位**：`docs/02_modules/` 无 dynamics design doc
-//!    （创建 commit 时 `git ls-files 'docs/02_modules/' | Select-String 'dynamics'`
-//!    返回空，已 `git log -p --follow` 实证）。v0.3 选型与算法选型见本 crate
-//!    注释与 [`TimeStepper`] 表格，**待 DDD Review 拍板**。
-//! 2. **算法选型为草案**：半隐式 Euler vs RK4 vs Velocity Verlet 无 design doc
-//!    实证；MVP 默认半隐式 Euler（能量稳定 + 简单）。DDD Review 必查
-//!    是否有性能 / 精度 / 兼容性硬约束要求切到 RK4 / Velocity Verlet。
-//! 3. **力累加器不含陀螺力**：高速旋转刚体（`ω > 100 rad/s` 量级）会出现
-//!    数值漂移；v0.4+ 评估是否需要 `τ_gyro = ω × (I ω)`。
-//! 4. **未做 miri 测试**：本 crate 全 safe 代码，v0.8+ miri stable 后补全。
-//! 5. **未做性能基准**：`criterion` 已声明（dev-dep）但本 crate 未引入
-//!    `[[bench]]`；per-step 热路径性能基线留 v0.4+。
-//! 6. **`deterministic` feature 占位**：与 `gvpe-core` / `gvpe-collision` 对齐
-//!    （DEC-006），feature 实质效果留 v0.4+ 实测。
-//! 7. **测试覆盖边界**：
-//!    - 高速穿透（`v * dt > body_radius`）—— 未覆盖
-//!    - 数值爆炸（大力 + 长时间累积）—— 未覆盖
-//!    - 大力冲击（`F ≫ m * g`）—— 仅覆盖恒定力
-//! 8. **未桥接 `gvpe-core::RuntimeDescriptor`**：本 crate 当前仅支持
-//!    `spawn_dynamic` / `spawn_fixed` 直接构造 body；批量场景加载
-//!    `add_body` 接口留 v0.4+。
-//! 9. **未提供 `BodySpec` → `spawn_*` 适配器**：调用方需手动从
-//!    `BodySpec.profile` / `BodySpec.initial_transform` 抽字段。
+//! | # | 缺口 | 状态 | 说明 |
+//! |---|---|---|---|
+//! | 1 | 基线 design doc 缺位 | **开放** | `docs/02_modules/` 无 dynamics design doc（创建 commit 时 `git ls-files 'docs/02_modules/' \| Select-String 'dynamics'` 返回空，已 `git log -p --follow` 实证）。v0.3 选型与算法选型见本 crate 注释与 [`TimeStepper`] 表格，**待 DDD Review 拍板** |
+//! | 2 | 算法选型为草案 | **开放** | 半隐式 Euler vs RK4 vs Velocity Verlet 无 design doc 实证；MVP 默认半隐式 Euler（能量稳定 + 简单）。DDD Review 必查是否有性能 / 精度 / 兼容性硬约束要求切到 RK4 / Velocity Verlet |
+//! | 3 | 力累加器不含陀螺力 | **开放** | 高速旋转刚体（`ω > 100 rad/s` 量级）会出现数值漂移；v0.4+ 评估是否需要 `τ_gyro = ω × (I ω)` |
+//! | 4 | 未做 miri 测试 | **开放** | 本 crate 全 safe 代码，v0.8+ miri stable 后补全 |
+//! | 5 | 未做性能基准 | **开放** | `criterion` 已声明（dev-dep）但本 crate 未引入 `[[bench]]`；per-step 热路径性能基线留 v0.4+ |
+//! | 6 | `deterministic` feature 占位 | **开放** | 与 `gvpe-core` / `gvpe-collision` 对齐（DEC-006），feature 实质效果留 v0.4+ 实测 |
+//! | 7 | 测试覆盖边界 | **开放** | 高速穿透（`v * dt > body_radius`）—— 未覆盖；数值爆炸（大力 + 长时间累积）—— 未覆盖；大力冲击（`F ≫ m * g`）—— 仅覆盖恒定力 |
+//! | 8 | 未桥接 `gvpe-core::RuntimeDescriptor` | **开放** | 本 crate 当前仅支持 `spawn_dynamic` / `spawn_fixed` 直接构造 body；批量场景加载 `add_body` 接口留 v0.4+ |
+//! | 9 | 未提供 `BodySpec` → `spawn_*` 适配器 | **开放** | 调用方需手动从 `BodySpec.profile` / `BodySpec.initial_transform` 抽字段 |
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
 #![warn(non_ascii_idents)]
