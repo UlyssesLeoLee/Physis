@@ -222,7 +222,7 @@ CCD 在 `05_runtime_design.md` §5.5 步骤拆解（`... → Integrate → CCD �
 > not feature-complete, and `07号文書` §7.5 flagged both as "not a feature commitment" for the first
 > pass — this document turns that commitment into a concrete design so it is no longer missing.
 
-## 18.1 关节类型（将 `02_physics_ontology.md` §9 的约束分类扩展为运行时行）
+### 18.1 关节类型（将 `02_physics_ontology.md` §9 的约束分类扩展为运行时行）
 
 ```rust
 enum JointRow {
@@ -238,7 +238,7 @@ enum JointRow {
 
 每个关节都分解为一个或多个 `ConstraintRow`（`17_detailed_design.md` §5.1）——§18.4 的求解器从不针对关节 *类型* 特殊化处理，仅迭代行。这复用了 `gvpe-solver` 现有的 Sequential Impulse 循环而不修改（`17号文書` §6），是「添加关节无需新求解器」的具体证据。
 
-## 18.2 构建关节行
+### 18.2 构建关节行
 
 ```rust
 fn build_hinge_rows(hinge: &HingeSpec, state: &BodyStateSoA) -> JointRow {
@@ -255,11 +255,11 @@ fn build_hinge_rows(hinge: &HingeSpec, state: &BodyStateSoA) -> JointRow {
 
 限位行使用与接触摩擦行相同的 `lower`/`upper` 钳制机制（`17号文書` §6），而非新机制——一个钳制冲量抽象同时服务接触摩擦与关节限位。
 
-## 18.3 关节生命周期
+### 18.3 关节生命周期
 
 关节的创建/销毁通过 `gvpe-runtime` 的 API（`05_runtime_design.md` §5.4）执行，产出与 body 同样具备世代索引安全性的 `ConstraintHandle`（`17号文書` §1.1）。引用已被销毁 body 的关节会被自动失效（通过 `generation` 不匹配检测），不留下悬空引用。
 
-## 18.4 求解器集成
+### 18.4 求解器集成
 
 ```rust
 fn island_constraint_rows(island: &Island, contacts: &[ConstraintRow], joints: &[ConstraintRow]) -> Vec<ConstraintRow> {
@@ -273,11 +273,11 @@ fn island_constraint_rows(island: &Island, contacts: &[ConstraintRow], joints: &
 
 这是 `17_detailed_design.md` §5.1 的 `ConstraintRowKind` 枚举预先保留位置（`/* Joint 系は post-MVP */`）的原因——本文档仅填入该预留位置，不改变枚举的形状，只是新增变体。
 
-## 18.5 CCD（连续碰撞检测）
+### 18.5 CCD（连续碰撞检测）
 
 MVP 显式不实现 CCD（`07号文書` §7.5）；本节设计 CCD，使一个声称完备的物理引擎拥有真正的 CCD 算法，而非一个什么都不做的空阶段。
 
-### 18.5.1 触发条件
+#### 18.5.1 触发条件
 
 ```rust
 fn needs_ccd(body: &BodyStateSoA, i: usize, dt: f32, shape_radius: f32) -> bool {
@@ -288,7 +288,7 @@ fn needs_ccd(body: &BodyStateSoA, i: usize, dt: f32, shape_radius: f32) -> bool 
 
 仅超过阈值的 body 才承担 CCD 成本——大多数 body 在大多数帧中完全跳过，保持普通情况的低成本（与 `14_performance_budget.md`「测量，不要假设」的纪律一致：`CCD_TRAVEL_RATIO` 是待根据真实基准数据校准的可调常数，不在这里手拍）。
 
-### 18.5.2 算法：保守推进
+#### 18.5.2 算法：保守推进
 
 ```rust
 fn ccd_resolve(body: &mut BodyRecord, others: &[BodyRecord], dt: f32) -> f32 {
@@ -305,11 +305,11 @@ fn ccd_resolve(body: &mut BodyRecord, others: &[BodyRecord], dt: f32) -> f32 {
 
 CCD 的输出是修正后的位置/TOI，回馈到同一积分步骤（`17_detailed_design.md` §4.2）——它不绕过约束求解器，而是在求解器看到（已经穿透的）状态前阻止穿透。
 
-### 18.5.3 执行图位置
+#### 18.5.3 执行图位置
 
 CCD 在 `05_runtime_design.md` §5.5 步骤拆解（`... → Integrate → CCD → Output`）中的阶段在主 integrate 之后执行，仅作用于 §18.5.1 标记的 body 子集——保持 Execution Graph 形状（`03_graph_schema.md` §1.C）不变，CCD 是现有阶段内的条件性 fan-out，而非新阶段类型。
 
-## 18.6 欠 `15_testing_strategy.md` 的测试夹具
+### 18.6 欠 `15_testing_strategy.md` 的测试夹具
 
 - 一个不启用 CCD 会穿透薄板的高速球，启用 CCD 后必须不穿透（回归夹具）。
 - 一个在重力下由铰链关节将两个 body 固定在固定角度偏移的配置，验证其与手算预期静止配置一致（与 `15号文書` §15.6「验证真实求解器运行，不手编魔法数字」同一纪律）。

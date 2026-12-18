@@ -282,7 +282,7 @@ fn compiled_profile_matches_hand_constructed() {
 > "all detailed design complete", even though `gvpe-graph`/`gvpe-compiler` remain outside the MVP
 > runtime-acceptance gate (`01_requirements.md` §11).
 
-## 21.1 存储引擎（后备路径，per `16_dependency_license.md` §16.4）
+### 21.1 存储引擎（后备路径，per `16_dependency_license.md` §16.4）
 
 ```rust
 struct GraphStore {
@@ -304,7 +304,7 @@ enum NodeKind {   // 与 02_physics_ontology.md §1 的顶层概念 1:1 完全�
 
 `NodeKind` 是闭枚举，恰好枚举 `02_physics_ontology.md` §1 的列表——添加不在该本体中的节点类型会导致编译错误，这是存储层将本体作为"Node 是什么"的唯一真相的执行机制（将 `03_graph_schema.md` §2 的决策规则提升到类型层，而不仅是设计指南）。
 
-## 21.2 受限遍历查询（实现 `03_graph_schema.md` §6）
+### 21.2 受限遍历查询（实现 `03_graph_schema.md` §6）
 
 ```rust
 fn bounded_traverse(store: &GraphStore, start: NodeId, max_depth: u32,
@@ -329,7 +329,7 @@ fn bounded_traverse(store: &GraphStore, start: NodeId, max_depth: u32,
 
 这是 `08_PRE_Detailed_Design.md` 归档的 `traverse()`（`docs/archive/`）在 graph-store 层的孪生——PRE 工作为自身图构建功能建立的深度限制纪律在此以相同形态重申，因为它是与项目本体无关的正确模式。条件边（§21.1 的 `Edge.condition`）实现 `02_physics_ontology.md` §22 的「条件关系支持」要求（如 `HigherTemperature DECREASES Viscosity` 仅在条件为真时成立）。
 
-## 21.3 写入路径守卫（关闭 `02_physics_ontology.md` ONT-ISS-001）
+### 21.3 写入路径守卫（关闭 `02_physics_ontology.md` ONT-ISS-001）
 
 ```rust
 fn write_state_batch(store: &mut GraphStore, states: &[StateWrite]) -> Result<(), GraphError> {
@@ -346,7 +346,7 @@ fn write_state_batch(store: &mut GraphStore, states: &[StateWrite]) -> Result<()
 
 这是 `02_physics_ontology.md` §Review 中 ONT-ISS-001 所述缺失的具体执行——单帧批量 `State` 写入现在是被拒绝的 `GraphError`，而非仅是文档化的规则。`15_testing_strategy.md` §15.4(b) 的测试断言此拒绝；该测试现在可以针对真实代码编写，按其自身的关闭条件关闭 ONT-ISS-001。
 
-## 21.4 物理编译器算法
+### 21.4 物理编译器算法
 
 ```rust
 fn compile(store: &GraphStore, entity: NodeId) -> Result<PhysicsProfile, CompileError> {
@@ -375,7 +375,7 @@ fn compile(store: &GraphStore, entity: NodeId) -> Result<PhysicsProfile, Compile
 
 `CompileError::UnsupportedModel` 是 `04_architecture.md` §4.5 的 Law→Model→Solver 追溯表在运行时的强制执行方式——声明一个 `PhysicalModel` 节点类型却在该表中没有对应 Solver 条目会导致编译显式失败，而非静默生成无意义的 `PhysicsProfile`。
 
-## 21.5 编译往返保证（实现 `15_testing_strategy.md` §15.5）
+### 21.5 编译往返保证（实现 `15_testing_strategy.md` §15.5）
 
 ```rust
 #[test]
@@ -389,13 +389,13 @@ fn compiled_profile_matches_hand_constructed() {
 
 `PhysicsProfile`（`17_detailed_design.md` §1.2）特意派生 `PartialEq` 以使该断言可行——这是 §1.2 原定义未显式但 AC-03 可在代码中检查（而非仅在文档中断言）所必需的细节。
 
-## 21.6 显式非范围（刻意推迟，非遗漏）
+### 21.6 显式非范围（刻意推迟，非遗漏）
 
 后端选型（§21.1 的内嵌手写 store vs 外部图 DB）是 `16_dependency_license.md` 的决定，而非本文档——§21.1 的 `HashMap` 后备实现是该决定保证无论许可证审查结论如何都仍可用的具体回退方案。
 
 Requirements satisfied: GVPE-GPH-001/002/003, GVPE-FR-003, AC-03, closes ONT-ISS-001.
 
-## 21.7 口径更正：上一行是**设计意图**，不是仓库现状（2026-12-14 追加）
+### 21.7 口径更正：上一行是**设计意图**，不是仓库现状（2026-12-14 追加）
 
 按本仓「追加不改写」纪律，上一行原样保留；本节只更正它的**读法**，不动 §21.1–§21.6 的任何设计内容。
 

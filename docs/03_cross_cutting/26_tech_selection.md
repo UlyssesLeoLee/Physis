@@ -446,7 +446,7 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **评估项**：`tracing`（`tokio-rs/tracing`，MIT）——若未来需要结构化日志（事件、性能 span），可作为 feature-gated 可选依赖；
 - **不**引入 `log`（生态更老、`tracing` 已是事实标准）。
 
-#### 18.8.2 风险与缓解
+#### 18.9.2 风险与缓解
 
 - **风险**：核心 crate 静默失败 → 显式 `Result` + 错误传播 + FFI 边界错误码即足够；日志不是 silent failure 的修复方式。
 

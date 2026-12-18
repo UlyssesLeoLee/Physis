@@ -201,11 +201,11 @@ fn xpbd_step(particles: &mut ParticleStateSoA, rows: &mut [ConstraintRow], subst
 > this solver (`01_requirements.md` NG1), but "complete as a physics engine" requires the *design* to
 > exist and to be provably compatible with the Generation-1 data model, not just promised in passing.
 
-## 19.1 为什么是 XPBD，以及为何不需要新架构
+### 19.1 为什么是 XPBD，以及为何不需要新架构
 
 `ConstraintRow.compliance`（`17_detailed_design.md` §5.1）已承载与 XPBD 兼容的 compliance 参数——Gen 1（`gvpe-solver` §6）将其置为 `0.0`（刚性），Gen 2 在同一行 `delta_lambda /= 1.0 + row.compliance`（`17号文書` §6 已通用化地写好）中使用非零值。本节设计 XPBD 约束所作用的 *粒子* 表示；*求解循环* 相对 `17号文書` §6 保持不变。
 
-## 19.2 粒子表示（新的 body 种类，而非新求解器）
+### 19.2 粒子表示（新的 body 种类，而非新求解器）
 
 ```rust
 struct ParticleStateSoA {
@@ -217,7 +217,7 @@ struct ParticleStateSoA {
 
 粒子是与 `BodyStateSoA`（`17号文書` §4.1）不同的 SoA 存储——刚体与粒子是不同的 `MechanicalBehavior` 种类（`02_physics_ontology.md` §4），积分方案也不同，分开存储可避免 Gen 1 热路径被 Gen 1 永不使用的字段污染。
 
-## 19.3 XPBD 求解循环
+### 19.3 XPBD 求解循环
 
 ```rust
 fn xpbd_step(particles: &mut ParticleStateSoA, rows: &mut [ConstraintRow], substeps: u32, dt: f32) {
@@ -238,7 +238,7 @@ fn xpbd_step(particles: &mut ParticleStateSoA, rows: &mut [ConstraintRow], subst
 
 此函数在结构上刻意与 `17号文書` §6 的 `solve_island` 并行——相同的 predict → 迭代行 → apply 模式，未知数（位置 vs 速度）与每种约束的 `generalized_inv_mass` / `constraint_value` 不同，这正是 `ConstraintRow` 已抽象的差异点。
 
-## 19.4 约束种类（将 `02_physics_ontology.md` §9 的语义列表扩展为 XPBD 行）
+### 19.4 约束种类（将 `02_physics_ontology.md` §9 的语义列表扩展为 XPBD 行）
 
 ```rust
 enum XpbdConstraintKind {
@@ -249,23 +249,23 @@ enum XpbdConstraintKind {
 }
 ```
 
-### 19.4.1 绳索：连续粒子间的 `Distance` 链 + 固定端的一个 `Attachment`（若有）。
+#### 19.4.1 绳索：连续粒子间的 `Distance` 链 + 固定端的一个 `Attachment`（若有）。
 
-### 19.4.2 布料：粒子网格，沿结构（横/纵）与剪切（对角）边的 `Distance` 约束，每个内部边对的 `Bending` 约束——`02_physics_ontology.md` §4 中 `Cloth` / `Membrane` 的网格拓扑相同，区分仅在弯曲阻力的刚度（`compliance`）取值；约束 *种类* 相同。
+#### 19.4.2 布料：粒子网格，沿结构（横/纵）与剪切（对角）边的 `Distance` 约束，每个内部边对的 `Bending` 约束——`02_physics_ontology.md` §4 中 `Cloth` / `Membrane` 的网格拓扑相同，区分仅在弯曲阻力的刚度（`compliance`）取值；约束 *种类* 相同。
 
-### 19.4.3 软体：四面体网格，tet 边上的 `Distance` 约束 + 每个四面体的 `Volume` 约束（`04号文書` §4.5 的 Law→Model→Solver 表中 `PBDModel` / `XPBDModel` 行在此获得具体 Solver 条目）。
+#### 19.4.3 软体：四面体网格，tet 边上的 `Distance` 约束 + 每个四面体的 `Volume` 约束（`04号文書` §4.5 的 Law→Model→Solver 表中 `PBDModel` / `XPBDModel` 行在此获得具体 Solver 条目）。
 
-### 19.4.4 颗粒：仅有 `Distance` 风格的短程排斥（无持久结构约束）——颗粒材料最接近 XPBD「约束」的概念是瞬态接触约束，复用 §19.4 的接触处理路径，不需第五种。
+#### 19.4.4 颗粒：仅有 `Distance` 风格的短程排斥（无持久结构约束）——颗粒材料最接近 XPBD「约束」的概念是瞬态接触约束，复用 §19.4 的接触处理路径，不需第五种。
 
-## 19.5 软体碰撞
+### 19.5 软体碰撞
 
 粒子对刚体、粒子对粒子的接触复用 `gvpe-collision` 的窄阶段（`17号文書` §3），将粒子视为零半径（或颗粒时小半径）球——无需新碰撞算法，仅新增 `ShapeDesc` 变体（`Particle { radius: f32 }`，`06_collision_design.md` §6.2 扩展）。
 
-## 19.6 明确不在范围内
+### 19.6 明确不在范围内
 
 流体（SPH 或网格法）与完整 FEM **不**在本文档设计范围——`01_requirements.md` NG1 将二者排除在 §19 给 Rope/Cloth/SoftBody 的预留接口之外，原因是与 XPBD 族固体不同，流体求解器不是现有 `ConstraintRow` / 粒子抽象的数据模型扩展；它需要独立的数值方法（压力投影或 SPH 核函数评估），无法复用 §19.3 的任何内容。这属于未来文档的工作，待有驱动用例时再写，不在此推测（与 `12_energy_wave_field_design.md` §12.6 已用于 Energy/Wave/Field 数值方法的纪律相同）。
 
-## 19.7 欠 `15_testing_strategy.md` 的测试夹具
+### 19.7 欠 `15_testing_strategy.md` 的测试夹具
 
 - N 段绳索在重力下落到预期悬链线静止形态，容差内收敛。
 - 布料网格固定两角，固定步数内无爆炸（粒子速度有界）——XPBD 等价于 `18_joints_ccd_design.md` §18.6 的刚体夹具纪律。

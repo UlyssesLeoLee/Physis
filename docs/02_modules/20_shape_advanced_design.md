@@ -227,7 +227,7 @@ SAT 仍是 MVP 形状三件套的快速路径（更廉价且已实现，`17号�
 > or simulation actually uses — Capsule, Convex Hull, Triangle Mesh, Heightfield, Compound — not just
 > the three MVP primitives.
 
-## 20.1 形状描述扩展
+### 20.1 形状描述扩展
 
 ```rust
 enum ShapeDesc {
@@ -246,7 +246,7 @@ enum ShapeDesc {
 
 较重的变体上使用 `Arc` 避免多 body 共享资产时的复制——这是与 `08_memory_design.md` §8.1 热路径纪律一致的分配策略：`Arc` 的 clone 本身不在热路径上（形状不会逐帧变化），热路径上仅 *针对* 它们的碰撞查询。
 
-## 20.2 GJK（Gilbert-Johnson-Keerthi）—— 凸-凸距离/相交
+### 20.2 GJK（Gilbert-Johnson-Keerthi）—— 凸-凸距离/相交
 
 ```rust
 fn gjk_intersect(a: &SupportFn, b: &SupportFn) -> GjkResult {
@@ -269,7 +269,7 @@ trait SupportFn { fn support(&self, direction: [f32; 3]) -> [f32; 3]; }
 
 所有凸 `ShapeDesc` 变体（Sphere/Box/Capsule/ConvexHull）都实现 `SupportFn`——GJK 本身与形状无关，这正是新增凸原语时仅需新增 `SupportFn` 实现而不修改本函数的原因（与 `18_joints_ccd_design.md` §18.1 中"关节行 vs 求解器"相同的"算法不针对形状种类特殊化"纪律）。
 
-## 20.3 EPA（Expanding Polytope Algorithm）—— 穿透深度（基于 GJK 重叠单纯形）
+### 20.3 EPA（Expanding Polytope Algorithm）—— 穿透深度（基于 GJK 重叠单纯形）
 
 ```rust
 fn epa_penetration(simplex: Simplex, a: &SupportFn, b: &SupportFn) -> ContactManifold {
@@ -286,7 +286,7 @@ fn epa_penetration(simplex: Simplex, a: &SupportFn, b: &SupportFn) -> ContactMan
 
 GJK+EPA 联合替代 SAT（`17号文書` §3.3）专门用于 SAT 无法处理的形状对（任何涉及 Capsule 或 ConvexHull 的组合）——SAT 在 Box-Box/Box-Plane/Sphere-Box 路径上保持不变（这些情况下更廉价），依 §20.4 的派发表。
 
-## 20.4 窄阶段派发（扩展 `17号文書` §3.3，非替换）
+### 20.4 窄阶段派发（扩展 `17号文書` §3.3，非替换）
 
 ```rust
 fn narrow_phase(a: &ShapeDesc, xf_a: &Transform, b: &ShapeDesc, xf_b: &Transform) -> Option<ContactManifold> {
@@ -304,11 +304,11 @@ fn narrow_phase(a: &ShapeDesc, xf_a: &Transform, b: &ShapeDesc, xf_b: &Transform
 
 SAT 仍是 MVP 形状三件套的快速路径（更廉价且已实现，`17号文書` §3.3）——GJK/EPA 是新增而非替代，正如 `06_collision_design.md` §6.3 已承诺的（「GJK/EPA：为凸包支持保留（post-MVP）」）。
 
-## 20.5 宽阶段隐含影响
+### 20.5 宽阶段隐含影响
 
 `Arc<[[f32;3]]>` 后端的形状（mesh/heightfield）几乎都是 **静态** body（`06号文書` 不强制要求，但绝大多数情况如此）——宽阶段（`17号文書` §3.2 SAP）将静态 AABB 视为永不重排序，这正是 SAP 的 insertion sort 在零速度条目上的行为（无需设计变更，此处仅作显式说明以使交互明确而非偶然）。
 
-## 20.6 欠 `15_testing_strategy.md` 的测试夹具
+### 20.6 欠 `15_testing_strategy.md` 的测试夹具
 
 - GJK/EPA 与 SAT 在 Box-Box case 上交叉验证——法线与穿透深度在容差内一致（两个路径相互交叉验证）。
 - 一个胶囊在高度场上稳定静止 N 步，无抖动、无隧道。
