@@ -51,6 +51,11 @@
 按上表影响面与 `28_workflow.md` §11.41 末尾的回退路径处理，本条随之作废。
 定案条文与理由见 `28_workflow.md` §11.41 的「D-03 拍板结果与上一小节转正」小节。
 
+**D-03 追认（2026-12-17 追加，不改写上表与上面两段）**：Ulysses 于 2026-12-17 明确回复
+「按照你的推荐即可」，而 D-03 的推荐项即 **1. 维持阻断** —— 本条据此把上一条的
+「Mavis **代行**拍板」转为**已获 Ulysses 追认**，D-03 终态 = **维持阻断**，1.1.2 的 🟢 Done 成立。
+若 Ulysses 日后改选「降为告警」，仍按上表影响面与 `28_workflow.md` §11.41 末尾的回退路径处理。
+
 **D-02 事实记录（2026-12-16 追加，不改写上表）**：上表把 D-02 记为「推荐 1（并入 `reg-*` 车道）」，
 但**实际执行结果与推荐不同**，如实记录如下（Mavis 代拍板记录事实，依据 2026-09-08 15:19 JST 授权）：
 
@@ -233,6 +238,11 @@
 1.1.1 现为 🟢 Done（见 §5.1 行，以及 `5D_TUNING_REPORT.md` §12.5 的 2026-12-12 更正与 §12.9 第 4 条）；
 原文保留不改写。**注意**：`5D_TUNING_REPORT.md` §12.5 里「push 未做」一行**仍然成立** ——
 `dev` 领先 `origin/dev` 16 个提交，尚未 push。
+
+**2026-12-17 追加：上段「push 未做」已过时** —— `dev` 的 22 个提交**已 push** 到 `origin/dev`
+（`9379061..077b0b9`，实测 `git rev-list --left-right --count origin/dev...dev` = `0 0`）；
+真实 CI run **50135420932**（head `077b0b9`，event `push`）**8 个 job 全绿**。
+原文保留不改写。**本快照自此起「push 未做」不再成立。**
 
 **当前基线（2026-10-24）**：
 - 🟢 `18038fe` 已提交（分支 `tune/5d-traceability`，未 push）：门禁工具 9 条规则 + 变异自证 13 例、
@@ -417,6 +427,13 @@
   「本批提交并 ff-merge 后为 **19** 个」，该数字在 `0f53d62`（1.4.1 基线重定）合入后**已过时**：
   该批合入后实测 `git rev-list --left-right --count origin/dev...dev` = `0 20`（`dev` tip = `0f53d62`），
   本批 `1d4f9e2` 提交并 ff-merge 后为 **21** 个。原文保留不改写。**「push 未做」这一事实仍然成立。**
+- 🟢 **push 已做 + 真实 CI 复跑 8 job 全绿（2026-12-17 追加）** —— `dev` 的 22 个提交已 push 到
+  `origin/dev`（`9379061..077b0b9`），实测 `rev-list --left-right --count origin/dev...dev` = `0 0`；
+  真实 CI run **50135420932**（head `077b0b9`）**8 个 job 全绿**（`PR Checks (Core)` / `Full CI (main / dev)` /
+  `Integration Tests (gvpe-it + gvpe-mock)` / `Cross-Platform Build` × 5，含 macOS x86_64 与 arm64、Windows、Linux x86_64 与 arm64）。
+  本批起「push 未做」不再成立。详见 `5D_TUNING_REPORT.md` §12.29。
+- 🟢 **D-03 获追认（2026-12-17 追加）** —— Ulysses 明确回复「按照你的推荐即可」，推荐项即
+  **1. 维持阻断**；D-03 由「Mavis 代行拍板」转为**已获追认**，1.1.2 的 🟢 Done 成立（见 §1）。
 
 更新频率：每周（周会时）。**每条状态变更必须同时更新 §8 的风险与 `27_qa_register.md`**。
 

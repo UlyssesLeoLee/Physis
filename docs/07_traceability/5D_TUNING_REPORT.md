@@ -1666,6 +1666,56 @@ doc 02 用 1–26、doc 19 用 19.x、doc 26 用 18.x 混用）」，估时 3 �
 该批合入后实测 `git rev-list --left-right --count origin/dev...dev` = `0 20`（`dev` tip = `0f53d62`），
 本批 `1d4f9e2` 提交并 ff-merge 后为 **21** 个。原文保留不改写；**「push 未做」这一事实仍然成立**。
 
+### 12.29 push 已做 + 真实 CI 复跑 8 job 全绿；D-03 获追认（2026-12-17）
+
+**1. push**
+
+`dev` 的 22 个提交已 push 到 `origin/dev`：`9379061..077b0b9`（快进，无重写）。
+实测 `git rev-list --left-right --count origin/dev...dev` = `0 0`，`dev` 与 `origin/dev` 完全同步，
+两个工作树均干净。此前各节里所有「push 未做 / 尚未 push」的记录**自本节起过时**
+（原文按「追加不改写」纪律保留）。
+
+**2. 真实 CI 复跑结果**
+
+run **50135420932**（head `077b0b9`，event `push`，2026-12-17 19:13 UTC）—— **8 个 job 全绿**：
+
+| job | 结论 |
+|---|---|
+| `PR Checks (Core)` | ✅ success |
+| `Full CI (main / dev)` | ✅ success |
+| `Integration Tests (gvpe-it + gvpe-mock)` | ✅ success |
+| `Cross-Platform Build (ubuntu-latest / x86_64-unknown-linux-gnu)` | ✅ success |
+| `Cross-Platform Build (ubuntu-22.04-arm / aarch64-unknown-linux-gnu)` | ✅ success |
+| `Cross-Platform Build (macos-latest / x86_64-apple-darwin)` | ✅ success |
+| `Cross-Platform Build (macos-latest / aarch64-apple-darwin)` | ✅ success |
+| `Cross-Platform Build (windows-latest / x86_64-pc-windows-msvc)` | ✅ success |
+
+**3. 这次复跑覆盖了什么**
+
+这 22 个提交里包含：1.6.1 车道对齐盘点（§12.24）、AC-04 判定脚本化（§12.25）、
+1.4.2 known-gaps 规范修订（§12.26，含工具侧 `REQUIRED_COLUMNS` 重构与单测 38 → 40）、
+1.4.1 基线实测重定（§12.27）、1.4.2 内容归一化首批（§12.28）。
+因此本节同时是**这五项的 CI 侧证据** —— 本地 6 道门禁（fmt / clippy / test-all / test-nodef / trace / artifacts）
+与真实 CI 8 个 job **均全绿**，两侧无分歧。
+
+**4. 覆盖不到的部分（如实记录）**
+
+本地无法复现、只能由 CI 覆盖的三类检查，本节是它们的**首次在合并后 dev 上的实证**：
+cross-platform 5 target 矩阵（含 macOS x86_64 / arm64）、MSRV build check、`cargo deny check`。
+本次三者均 ✅。
+
+**5. D-03 获追认**
+
+Ulysses 于 2026-12-17 明确回复「按照你的推荐即可」，D-03 的推荐项即 **1. 维持阻断**。
+D-03 由「Mavis 代行拍板」转为**已获追认**，终态 = **维持阻断**；`65_wbs_5d_baseline.md` 的 1.1.2（🟢 Done）成立。
+若日后改选「降为告警」，回退路径仍按 `28_workflow.md` §11.41 末尾处理。
+
+**6. 仍未闭合（不因本节而变）**
+
+- 1.4.1 编号统一方向**仍未执行**（本轮未改任何章节编号）。
+- 1.4.2 仍 🟡 In Progress（剩 1 条状态词待判 + 6 个无登记 crate + 3 个列表型 + 1 个缺列）。
+- 1.3.1 / 1.3.2 / 1.3.5 / 1.4.3 / 1.4.4 / 1.5.2 / 1.5.3 / 1.6.2 / 1.6.4 仍 ☐ Not Started。
+
 
 
 
