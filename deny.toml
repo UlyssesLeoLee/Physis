@@ -1,5 +1,5 @@
 # cargo-deny configuration for GVPE
-# 见 `GVPE-DOC-16`（依赖许可证）、`GVPE-DOC-26` §18.13（拒绝清单）、
+# 见 `GVPE-DOC-16`（依赖许可证）、`GVPE-DOC-26` §26.13（拒绝清单）、
 # `GVPE-DOC-60` §8（CI 验证）
 # GitHub: https://github.com/EmbarkStudios/cargo-deny
 
@@ -52,7 +52,7 @@ multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"
 deny = [
-    # 物理引擎（PROHIBIT-01 / 02）— 详见 GVPE-DOC-26 §18.13
+    # 物理引擎（PROHIBIT-01 / 02）— 详见 GVPE-DOC-26 §26.13
     { crate = "rapier*" },
     { crate = "rapier3d*" },
     { crate = "rapier2d*" },
@@ -65,13 +65,13 @@ deny = [
     { crate = "nphysics*" },
     { crate = "parry*" },
 
-    # 数学核心（PROHIBIT-01 推论）— 详见 GVPE-DOC-26 §18.5
+    # 数学核心（PROHIBIT-01 推论）— 详见 GVPE-DOC-26 §26.5
     { crate = "glam" },
     { crate = "nalgebra" },
     { crate = "cgmath" },
     { crate = "ultraviolet" },
 
-    # 异步 runtime（GVPE-DOC-26 §18.6.3）
+    # 异步 runtime（GVPE-DOC-26 §26.6.3）
     { crate = "tokio" },
     { crate = "async-std" },
     { crate = "smol" },
@@ -86,7 +86,7 @@ deny = [
     { crate = "ort" },
     { crate = "tract" },
 
-    # 锁原语（GVPE-DOC-26 §18.6.2 — 核心 crate 拒绝）
+    # 锁原语（GVPE-DOC-26 §26.6.2 — 核心 crate 拒绝）
     { crate = "parking_lot" },
     { crate = "parking_lot_core" },
     { crate = "crossbeam-channel" },
@@ -94,20 +94,20 @@ deny = [
     { crate = "crossbeam-epoch" },
     { crate = "crossbeam-utils" },
 
-    # 错误处理（GVPE-DOC-26 §18.8.2 — 核心 crate 拒绝）
+    # 错误处理（GVPE-DOC-26 §26.8.2 — 核心 crate 拒绝）
     { crate = "anyhow" },
     { crate = "eyre" },
 
-    # 序列化（GVPE-DOC-26 §18.13 — 核心 crate 拒绝 serde）
+    # 序列化（GVPE-DOC-26 §26.13 — 核心 crate 拒绝 serde）
     { crate = "serde" },
     { crate = "serde_json" },
     { crate = "bincode" },
     { crate = "postcard" },
 
-    # 日志（GVPE-DOC-26 §18.9）
+    # 日志（GVPE-DOC-26 §26.9）
     { crate = "log" },  # tracing 替代
 
-    # 加密 / 网络（GVPE-DOC-26 §18.13）
+    # 加密 / 网络（GVPE-DOC-26 §26.13）
     { crate = "openssl" },
     { crate = "openssl-sys" },
     { crate = "ring" },
@@ -117,7 +117,7 @@ deny = [
     { crate = "tokio" },  # 重复
     { crate = "async-channel" },
 
-    # GUI（GVPE-DOC-26 §18.13）
+    # GUI（GVPE-DOC-26 §26.13）
     { crate = "egui" },
     { crate = "iced" },
     { crate = "tauri" },
@@ -125,7 +125,7 @@ deny = [
 
     # 随机数（核心路径不需要；仅测试）
     # `rand` / `fastrand` 已从 deny 段移除 — 是 `proptest` (dev-deps) 间接依赖
-    # (per GVPE-DOC-26 §18.13 注释"仅测试")，runtime 不直接依赖
+    # (per GVPE-DOC-26 §26.13 注释"仅测试")，runtime 不直接依赖
     # 历史：v0.10 加固测试引入 proptest，proptest 传递依赖 rand 0.9.5 + fastrand 2.5
     # 决策：dev-deps 的传递依赖不强制 ban（per proptest 必要传递链）
     # 监控点：若 rand/fastrand 进入 runtime 依赖（proptest 之外的来源），CI bans 会自动捕获

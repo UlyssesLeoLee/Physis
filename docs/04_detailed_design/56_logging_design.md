@@ -2,7 +2,7 @@
 
 > **用途**：GVPE 的日志、追踪、性能分析、崩溃诊断的统一设计。
 > **对应工作流步骤**：51 ログ設計 → `28_workflow.md` §10.4 步 51。
-> **关联**：`GVPE-DOC-17` §10（FFI 边界）；`GVPE-DOC-26` §18.9（`tracing` 评估）；`GVPE-DOC-27` §9.4（P 类性能 QA）。
+> **关联**：`GVPE-DOC-17` §10（FFI 边界）；`GVPE-DOC-26` §26.9（`tracing` 评估）；`GVPE-DOC-27` §9.4（P 类性能 QA）。
 
 ## 0. 元数据
 
@@ -13,7 +13,7 @@
 | 版本 | v0.1 |
 | 状态 | Draft |
 | 适用阶段 | MVP |
-| 上游文档 | `GVPE-DOC-17`, `GVPE-DOC-26` §18.9 |
+| 上游文档 | `GVPE-DOC-17`, `GVPE-DOC-26` §26.9 |
 | 下游文档 | 实施期 PR / `38_code_review_checklist.md` |
 
 ## 1. 总体策略
@@ -208,7 +208,7 @@ void gvpe_runtime_set_log_level(gvpe_runtime_t rt, gvpe_log_level_t level);
 ## 9. 关联
 
 - `GVPE-DOC-17` §10（FFI 边界 + panic 安全）
-- `GVPE-DOC-26` §18.9（`tracing` 选型）
+- `GVPE-DOC-26` §26.9（`tracing` 选型）
 - `55_error_code_catalog.md`（错误码）
 - `28_workflow.md` §10.4 步 51
 

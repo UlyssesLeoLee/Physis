@@ -2,7 +2,7 @@
 
 > **用途**：所有 crate 的错误类型、错误码、触发条件、恢复建议、FFI 映射的**权威登记表**。
 > **对应工作流步骤**：44 クラス設計、50 エラー処理設計 → `28_workflow.md` §10.4 步 44/50。
-> **关联**：`GVPE-DOC-17` §13（错误模型总览）；`GVPE-DOC-10`（C ABI 错误码）；`GVPE-DOC-26` §18.8（`thiserror` 选型）；`GVPE-DOC-27` §9.2（I 类 QA 项）；`MOCK_TEST_DESIGN.md` §2.2 错误码矩阵。
+> **关联**：`GVPE-DOC-17` §13（错误模型总览）；`GVPE-DOC-10`（C ABI 错误码）；`GVPE-DOC-26` §26.8（`thiserror` 选型）；`GVPE-DOC-27` §9.2（I 类 QA 项）；`MOCK_TEST_DESIGN.md` §2.2 错误码矩阵。
 
 ## 0. 元数据
 
@@ -13,7 +13,7 @@
 | 版本 | v0.3 (per 2026-10-05 §55-error-catalog 修订：v0.13 C ABI 接帧循环) |
 | 状态 | Draft → Review-pending |
 | 适用阶段 | MVP / 详细设计 / 集成期 |
-| 上游文档 | `GVPE-DOC-17` §13, `GVPE-DOC-10`, `GVPE-DOC-26` §18.8 |
+| 上游文档 | `GVPE-DOC-17` §13, `GVPE-DOC-10`, `GVPE-DOC-26` §26.8 |
 | 下游文档 | 各 crate 实现、`gvpe-ffi` 头文件生成、`gvpe-mock` 错误码回归 |
 | 编写者 | Mavis 接手 agent per DEC-008 |
 | 审批者 | 架构师（Mavis 接手 agent per DEC-008）（per 2026-08-26 08:40 JST 代签新规） |
@@ -302,7 +302,7 @@ pub extern "C" fn gvpe_step(rt: *mut Runtime, dt: f32) -> u32 {
 ## 4. 错误处理最佳实践
 
 - **crate 内部**：`Result<T, E>` + `?` + `thiserror::Error`；
-- **不**在核心 crate 使用 `anyhow`（与 `26_tech_selection.md` §18.8 一致）；
+- **不**在核心 crate 使用 `anyhow`（与 `26_tech_selection.md` §26.8 一致）；
 - **不**在核心 crate 使用 `unwrap` / `expect`（除非有充分理由并 `// SAFETY:` 注释）；
 - **错误信息** 应可定位（包含字段名 / 索引 / 数值等）；
 - **集成方文档**：所有 `GVPE_E_*` 错误码在头文件 doc 中说明。
@@ -311,7 +311,7 @@ pub extern "C" fn gvpe_step(rt: *mut Runtime, dt: f32) -> u32 {
 
 - `GVPE-DOC-17` §13（错误模型总览）
 - `GVPE-DOC-10`（C ABI 错误传递）
-- `GVPE-DOC-26` §18.8（`thiserror` 选型）
+- `GVPE-DOC-26` §26.8（`thiserror` 选型）
 - `28_workflow.md` §10.4 步 50（エラー処理設計）
 
 ## 6. 审批

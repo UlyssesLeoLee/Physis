@@ -264,8 +264,8 @@ DDD Review(步骤 52)可直接打回。
 | 31 | 基本设计 | 数据模型设计 | データモデル設計 | ER | `GVPE-DOC-02`（本体）+ `GVPE-DOC-17` §1.2（PhysicsProfile） | ✅ | 数据模型 = 本体 + POD 数据结构。 |
 | 32 | 基本设计 | 批次设计 | バッチ設計 | Batch | — | ❌ | 库产品：实时求解，无批处理。 |
 | 33 | 基本设计 | 权限设计 | 権限設計 | — | — | ❌ | 库产品：无认证/权限。 |
-| 34 | 基本设计 | 安全设计 | セキュリティ設計 | — | `GVPE-DOC-16` + `GVPE-DOC-26` §18.7（FFI 边界）+ `GVPE-DOC-26` §18.8（错误处理） | ✅ | 库产品的"安全" = 输入校验 + 许可证 + UB-free。 |
-| 35 | 基本设计 | 基础设施基本设计 | インフラ基本設計 | Infra | `GVPE-DOC-26` §18.4（目标平台） | ✅ | 基础设施 = 目标 OS / arch。 |
+| 34 | 基本设计 | 安全设计 | セキュリティ設計 | — | `GVPE-DOC-16` + `GVPE-DOC-26` §26.7（FFI 边界）+ `GVPE-DOC-26` §26.8（错误处理） | ✅ | 库产品的"安全" = 输入校验 + 许可证 + UB-free。 |
+| 35 | 基本设计 | 基础设施基本设计 | インフラ基本設計 | Infra | `GVPE-DOC-26` §26.4（目标平台） | ✅ | 基础设施 = 目标 OS / arch。 |
 | 36 | 基本设计 | 网络基本设计 | ネットワーク基本設計 | NW | — | ❌ | 库产品：无网络。 |
 | 37 | 基本设计 | 运用设计 | 運用設計 | — | — | ❌ | 库产品：无运行设计。 |
 | 38 | 基本设计 | 监视设计 | 監視設計 | — | — | ❌ | 库产品：无监视。 |
@@ -285,20 +285,20 @@ DDD Review(步骤 52)可直接打回。
 | 47 | 详细设计 | DB 详细设计 | DB詳細設計 | — | `GVPE-DOC-21` §2（GraphStore 内部） | ✅ | 图存储内部结构在 21 号。 |
 | 48 | 详细设计 | SQL 设计 | SQL設計 | — | — | ❌ | 库产品：无 SQL。 |
 | 49 | 详细设计 | 批次详细设计 | バッチ詳細設計 | — | — | ❌ | 库产品：无批处理。 |
-| 50 | 详细设计 | 错误处理设计 | エラー処理設計 | — | `GVPE-DOC-17` §13（错误模型）+ `GVPE-DOC-26` §18.8（thiserror） | ✅ | 错误模型在两文档协同。 |
-| 51 | 详细设计 | 日志设计 | ログ設計 | — | `GVPE-DOC-26` §18.9（tracing 评估） | ✅ | 日志设计在 26 号 §18.9。 |
+| 50 | 详细设计 | 错误处理设计 | エラー処理設計 | — | `GVPE-DOC-17` §13（错误模型）+ `GVPE-DOC-26` §26.8（thiserror） | ✅ | 错误模型在两文档协同。 |
+| 51 | 详细设计 | 日志设计 | ログ設計 | — | `GVPE-DOC-26` §26.9（tracing 评估） | ✅ | 日志设计在 26 号 §26.9。 |
 | 52 | 详细设计 | 详细设计评审 | 詳細設計レビュー | DD Review | 各详细设计 §审批 | 📋 | 流程定义见 §11.5。 |
 
 ### 10.5 阶段 5：实现（Implementation，53–58）
 
 | 步 | 阶段 | 名称（中） | 名称（日） | 略称 | GVPE 对应 | 状态 | 备注 |
 |---|---|---|---|---|---|---|---|
-| 53 | 实现 | 开发环境构建 | 開発環境構築 | — | `GVPE-DOC-26` §18.3（Cargo workspace）+ §18.12（CI） | ✅ | 构建系统 / CI 在 26 号。 |
+| 53 | 实现 | 开发环境构建 | 開発環境構築 | — | `GVPE-DOC-26` §26.3（Cargo workspace）+ §26.12（CI） | ✅ | 构建系统 / CI 在 26 号。 |
 | 54 | 实现 | 编码 | コーディング | PG | （实施期活动，无产出文档） | 📋 | 流程定义见 §11.6。 |
-| 55 | 实现 | 静态解析 | 静的解析 | SAST | `GVPE-DOC-26` §18.11（rustfmt + clippy + miri） | ✅ | 静态分析工具链在 26 号。 |
+| 55 | 实现 | 静态解析 | 静的解析 | SAST | `GVPE-DOC-26` §26.11（rustfmt + clippy + miri） | ✅ | 静态分析工具链在 26 号。 |
 | 56 | 实现 | 代码评审 | コードレビュー | CR | （PR 流程） | 📋 | 流程定义见 §11.7。 |
-| 57 | 实现 | 构建 | ビルド | Build | `GVPE-DOC-26` §18.3（cargo + cdylib / staticlib / rlib） | ✅ | 构建产物形态在 26 号。 |
-| 58 | 实现 | CI | CI | CI | `GVPE-DOC-26` §18.12（GitHub Actions 矩阵） | ✅ | CI 矩阵在 26 号。 |
+| 57 | 实现 | 构建 | ビルド | Build | `GVPE-DOC-26` §26.3（cargo + cdylib / staticlib / rlib） | ✅ | 构建产物形态在 26 号。 |
+| 58 | 实现 | CI | CI | CI | `GVPE-DOC-26` §26.12（GitHub Actions 矩阵） | ✅ | CI 矩阵在 26 号。 |
 
 ### 10.6 阶段 6：单元测试（Unit Testing，59–65）
 
@@ -318,7 +318,7 @@ DDD Review(步骤 52)可直接打回。
 |---|---|---|---|---|---|---|---|
 | 66 | 集成测试 | 集成测试计划 | 結合試験計画 | IT Plan | `GVPE-DOC-15` §4 | ✅ | 集成测试计划在 15 号。 |
 | 67 | 集成测试 | 集成测试规格书 | 結合試験仕様書作成 | IT | （跨 crate 测试套件） | ⚠️ | 待补：MVP 前需起草 IT spec 模板。 |
-| 68 | 集成测试 | 集成测试环境构建 | 結合試験環境構築 | — | `GVPE-DOC-26` §18.3（Cargo workspace） | ✅ | 集成测试环境 = workspace。 |
+| 68 | 集成测试 | 集成测试环境构建 | 結合試験環境構築 | — | `GVPE-DOC-26` §26.3（Cargo workspace） | ✅ | 集成测试环境 = workspace。 |
 | 69 | 集成测试 | 内部集成测试 | 内部結合試験 | ITa | （同 crate 多模块） | 📋 | 流程定义见 §11.12。 |
 | 70 | 集成测试 | 外部集成测试 | 外部結合試験 | ITb | （跨 crate） | 📋 | 流程定义见 §11.13。 |
 | 71 | 集成测试 | API 集成测试 | API結合試験 | — | `GVPE-DOC-15` §5（FFI 测试） + `GVPE-DOC-10` | ✅ | FFI 集成测试在 10 / 15 号。 |
@@ -335,10 +335,10 @@ DDD Review(步骤 52)可直接打回。
 | 77 | 系统测试 | 系统测试规格书 | システム試験仕様書作成 | ST | （实施期活动） | ⚠️ | 待补：MVP 前需起草 ST spec 模板。 |
 | 78 | 系统测试 | 功能测试 | 機能試験 | — | （端到端功能验证） | 📋 | 流程定义见 §11.15。 |
 | 79 | 系统测试 | 场景测试 | シナリオ試験 | — | （典型游戏场景） | ⚠️ | 待补：MVP 前需与集成方对齐典型场景。 |
-| 80 | 系统测试 | 性能测试 | 性能試験 | PT | `GVPE-DOC-14`（性能预算） + `GVPE-DOC-26` §18.10（criterion） | ✅ | 性能测试方法在 14 / 26 号。 |
-| 81 | 系统测试 | 负荷测试 | 負荷試験 | Load Test | `GVPE-DOC-14` §5 + `GVPE-DOC-26` §18.12.1（CI bench） | ✅ | 负荷测试在 14 号。 |
+| 80 | 系统测试 | 性能测试 | 性能試験 | PT | `GVPE-DOC-14`（性能预算） + `GVPE-DOC-26` §26.10（criterion） | ✅ | 性能测试方法在 14 / 26 号。 |
+| 81 | 系统测试 | 负荷测试 | 負荷試験 | Load Test | `GVPE-DOC-14` §5 + `GVPE-DOC-26` §26.12.1（CI bench） | ✅ | 负荷测试在 14 号。 |
 | 82 | 系统测试 | 压力测试 | ストレス試験 | Stress | `GVPE-DOC-14` §6（worst-case） | ✅ | 压力测试在 14 号。 |
-| 83 | 系统测试 | 安全测试 | セキュリティ試験 | Security | `GVPE-DOC-16`（许可证） + `GVPE-DOC-26` §18.7（FFI 安全） | ✅ | 库产品的"安全测试" = 许可证 + FFI 健壮性。 |
+| 83 | 系统测试 | 安全测试 | セキュリティ試験 | Security | `GVPE-DOC-16`（许可证） + `GVPE-DOC-26` §26.7（FFI 安全） | ✅ | 库产品的"安全测试" = 许可证 + FFI 健壮性。 |
 | 84 | 系统测试 | 障碍测试 | 障害試験 | — | （异常输入 / NaN / denormal 等） | 📋 | 流程定义见 §11.16。 |
 | 85 | 系统测试 | 恢复测试 | 復旧試験 | Recovery | — | ❌ | 库产品：无恢复场景。 |
 | 86 | 系统测试 | 备份 / 恢复测试 | バックアップ・リストア試験 | B/R | — | ❌ | 库产品：无备份。 |
@@ -481,7 +481,7 @@ DDD Review(步骤 52)可直接打回。
 
 - **触发**：每次详细设计文档（42 ~ 51 步对应文档）变更后 / 实施启动前；
 - **评审人**：架构师 + 对应 crate 实现者；
-- **流程**：检查 `GVPE-DOC-17` ~ `25` 的 §审批；检查 `GVPE-DOC-26` §18 选型是否在详细设计中正确应用；检查 `GVPE-DOC-27` §9 中对应 I / T 类 QA 项是否在设计中得到回应；
+- **流程**：检查 `GVPE-DOC-17` ~ `25` 的 §审批；检查 `GVPE-DOC-26` §26 选型是否在详细设计中正确应用；检查 `GVPE-DOC-27` §9 中对应 I / T 类 QA 项是否在设计中得到回应；
 - **产出**：评审纪要 + 签字。
 
 ### 11.6 编码（54）
@@ -493,7 +493,7 @@ DDD Review(步骤 52)可直接打回。
   - PR 描述：动机、改动点、关联 ID（`GVPE-FR-XXX` / `GVPE-NFR-XXX` / `GVPE-PROHIBIT-XX` / `QA-X-NN`）、影响范围、是否破坏 ABI；
   - 任何 `unsafe` 必须有 `// SAFETY:` 注释；
   - 热路径无 `String` / `Vec` / `HashMap`（除非在冷路径或经设计评审特批）；
-  - 关联 `GVPE-DOC-26` §18 选型：禁止使用 §18.13 拒绝清单中的任何库。
+  - 关联 `GVPE-DOC-26` §26 选型：禁止使用 §26.13 拒绝清单中的任何库。
 
 ### 11.7 代码评审 / 单测评审（56 / 61）
 
@@ -982,13 +982,13 @@ DDD Review(步骤 52)可直接打回。
 
 | 编号 | 决策 | 选择 | 关联节 | 缓解的 QA 项 |
 |---|---|---|---|---|
-| DEC-007 | `cargo tree` artifact review 机制 | CI 在 PR / main 上跑 `cargo tree`，diff 输出到 artifact，架构师 review | `D-26 §18.12.1` | QA-D-01, QA-Q-02, QA-T-04 |
+| DEC-007 | `cargo tree` artifact review 机制 | CI 在 PR / main 上跑 `cargo tree`，diff 输出到 artifact，架构师 review | `D-26 §26.12.1` | QA-D-01, QA-Q-02, QA-T-04 |
 | DEC-006 | `feature = "deterministic"` 骨架化 | **是**——feature 已就位但 MVP 仅 `BestEffort` 实现；架构上区分 Fast / Deterministic Mode | `D-05 §5.3`, `D-26 §6` | QA-D-10, QA-I-06 |
-| DEC-005 | 核心 crate panic 政策 | **panic = bug**（视为代码错误，CI 测试覆盖）；冷路径（场景加载 / 配置解析）允许 panic；FFI 边界 `catch_unwind` + `panic = "abort"` | `D-26 §18.7.1`, `D-26 §18.8` | QA-F-02, QA-F-03 |
+| DEC-005 | 核心 crate panic 政策 | **panic = bug**（视为代码错误，CI 测试覆盖）；冷路径（场景加载 / 配置解析）允许 panic；FFI 边界 `catch_unwind` + `panic = "abort"` | `D-26 §26.7.1`, `D-26 §26.8` | QA-F-02, QA-F-03 |
 | DEC-004 | C ABI 版本号机制 | `extern "C" fn gvpe_abi_version() -> u32`，返回 `GVPE_ABI_VERSION` 编译期常量；集成方启动时检查 | `D-10 §10` | QA-F-01 |
 | DEC-003 | CCD MVP 范围 | **推迟到 Phase 2**；MVP 仅离散 broad + narrow phase | `D-18 §18`, `D-13 §13` | QA-I-04 |
 | DEC-002 | `PhysicsSignature` 组合查询 API 形状 | 闭 enum `SignatureQuery`，变体 `And(Vec<SubQuery>)` / `Or(Vec<SubQuery>)` / `Not(Box<SubQuery>)` / 子类型 `SubQuery::Material(...)` 等；类型层 `#[non_exhaustive]` | `D-11 §11.1` | QA-D-03, QA-VEC-002 |
-| DEC-001 | MSRV 首发版本 | **1.75.0**（stable，patch 锁定），`rust-toolchain.toml` 同步 —— **2026-10-06 修订为 `1.98.1`**，见 §16.3 变更记录 `DEC-001-R1` | `D-26 §18.2.1` | QA-T-06, QA-T-13 |
+| DEC-001 | MSRV 首发版本 | **1.75.0**（stable，patch 锁定），`rust-toolchain.toml` 同步 —— **2026-10-06 修订为 `1.98.1`**，见 §16.3 变更记录 `DEC-001-R1` | `D-26 §26.2.1` | QA-T-06, QA-T-13 |
 
 ### 16.2 决策详情
 
@@ -1002,7 +1002,7 @@ DDD Review(步骤 52)可直接打回。
 - **理由**：
   - 1.75 稳定、生态成熟（cbindgen / criterion / cargo-deny 全支持）；
   - 集成方（Unity / Unreal）通常滞后 Rust 版本，1.75 兼容性好；
-  - `portable SIMD`（`core::simd`）即便 1.75 也不稳定，已决定全走 vendor intrinsics（与 `D-26 §18.5.1` 一致）；
+  - `portable SIMD`（`core::simd`）即便 1.75 也不稳定，已决定全走 vendor intrinsics（与 `D-26 §26.5.1` 一致）；
   - Patch 版本锁定避免 rustup 自动升级引入编译器回归。
 - **影响范围**：所有 17 个 crate、CI 工具链、集成方 MSRV 期望。
 - **缓解**：[QA-T-06] [QA-T-13] [QA-T-01]（SIMD 仍走 vendor intrinsics）。

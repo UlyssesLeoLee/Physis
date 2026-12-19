@@ -77,7 +77,7 @@
 
 ## 7. Feature-gate 验证
 
-> 关键 feature-gate 验证（与 `GVPE-DOC-26` §18 选型对齐）。
+> 关键 feature-gate 验证（与 `GVPE-DOC-26` §26 选型对齐）。
 
 | 命令 | 期望 | 关联 |
 |---|---|---|
@@ -103,7 +103,7 @@
 ## 10. 关联
 
 - `GVPE-DOC-15` §3（单元测试策略）
-- `GVPE-DOC-26` §18.10（criterion / cargo test / miri / proptest 选型）
+- `GVPE-DOC-26` §26.10（criterion / cargo test / miri / proptest 选型）
 - `GVPE-DOC-27` §9.2 / §9.6（I / Q 类 QA 项）
 - `28_workflow.md` §11.6 ~ §11.11
 

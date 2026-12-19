@@ -1,6 +1,6 @@
 //! `gvpe-math`：自研向量 / 四元数 / 矩阵 / 几何原语。
 //!
-//! 依据 `GVPE-DOC-26` §18.5 选型决策：自研数学库，**不**使用 glam / nalgebra 等第三方库。
+//! 依据 `GVPE-DOC-26` §26.5 选型决策：自研数学库，**不**使用 glam / nalgebra 等第三方库。
 //! 依据 `GVPE-DOC-58` 数据布局图谱：所有公开类型为 POD-friendly（`bytemuck::Pod`），
 //! 默认 scalar 实现，可选 `simd` feature 切换 vendor intrinsics。
 //!
@@ -17,7 +17,7 @@
 //! ## 性能原则
 //!
 //! - 所有操作 `#[inline]`，允许 LLVM 内联 + 常量折叠；
-//! - 标量回退默认（无 SIMD 依赖），`simd` feature 启用 vendor intrinsics（见 `GVPE-DOC-26` §18.5）；
+//! - 标量回退默认（无 SIMD 依赖），`simd` feature 启用 vendor intrinsics（见 `GVPE-DOC-26` §26.5）；
 //! - 不分配；所有输入输出按值传递（类型都很小）。
 //!
 //! ## 未来扩展

@@ -2,7 +2,7 @@
 
 > **用途**：所有公共 struct 的内存布局、对齐、padding、SoA/AoSoA 策略的**权威登记**。
 > **对应工作流步骤**：44 クラス設計、46 API詳細設計 → `28_workflow.md` §10.4 步 44/46。
-> **关联**：`GVPE-DOC-17` §1（核心 struct）；`GVPE-DOC-26` §18.5（SIMD 策略）；`GVPE-DOC-25`（GPU 上传性）；`57_coding_standards.md`（unsafe 政策）。
+> **关联**：`GVPE-DOC-17` §1（核心 struct）；`GVPE-DOC-26` §26.5（SIMD 策略）；`GVPE-DOC-25`（GPU 上传性）；`57_coding_standards.md`（unsafe 政策）。
 
 ## 0. 元数据
 
@@ -13,7 +13,7 @@
 | 版本 | v0.1 |
 | 状态 | Draft |
 | 适用阶段 | MVP / 实施期 |
-| 上游文档 | `GVPE-DOC-17` §1, `GVPE-DOC-26` §18.5, `GVPE-DOC-25` |
+| 上游文档 | `GVPE-DOC-17` §1, `GVPE-DOC-26` §26.5, `GVPE-DOC-25` |
 | 下游文档 | 实施期 PR / `38_code_review_checklist.md` |
 
 ## 1. 布局原则
@@ -300,7 +300,7 @@ CI 必须跑此测试，确保布局不漂移。
 ## 7. 关联
 
 - `GVPE-DOC-17` §1（核心 struct 定义）
-- `GVPE-DOC-26` §18.5（SIMD 策略）
+- `GVPE-DOC-26` §26.5（SIMD 策略）
 - `GVPE-DOC-25`（GPU 上传性）
 - `57_coding_standards.md`（unsafe 政策）
 - `55_error_code_catalog.md`（错误类型布局）

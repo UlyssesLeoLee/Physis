@@ -2,7 +2,7 @@
 
 > **用途**：GVPE 全套 crate 的编码规范——风格、命名、错误处理、unsafe 政策、模块组织、文档。
 > **对应工作流步骤**：44 クラス設計、45 ロジック設計 → `28_workflow.md` §10.4 步 44/45。
-> **关联**：`GVPE-DOC-26` §18.11（lint 配置）；`GVPE-DOC-17`（详细设计）；`38_code_review_checklist.md`（review 用）；`62_unsafe_inventory.md`（unsafe 政策）。
+> **关联**：`GVPE-DOC-26` §26.11（lint 配置）；`GVPE-DOC-17`（详细设计）；`38_code_review_checklist.md`（review 用）；`62_unsafe_inventory.md`（unsafe 政策）。
 
 ## 0. 元数据
 
@@ -13,7 +13,7 @@
 | 版本 | v0.1 |
 | 状态 | Draft |
 | 适用阶段 | MVP / 实施期 |
-| 上游文档 | `GVPE-DOC-26` §18.11, `GVPE-DOC-17` |
+| 上游文档 | `GVPE-DOC-26` §26.11, `GVPE-DOC-17` |
 | 下游文档 | 实施期 PR / `CONTRIBUTING.md` / `38_code_review_checklist.md` |
 
 ## 1. 工具链规范
@@ -122,7 +122,7 @@ crates/gvpe-xxx/
 - **crate 边界**：转换为 `gvpe-core` 统一错误（详见 `55_error_code_catalog.md`）；
 - **FFI 边界**：`u32` 错误码 + `catch_unwind`；
 - **测试代码**：`unwrap` / `expect` 允许；
-- **不**在核心 crate 使用 `anyhow`（与 `26_tech_selection.md` §18.8 一致）。
+- **不**在核心 crate 使用 `anyhow`（与 `26_tech_selection.md` §26.8 一致）。
 
 ### 4.2 错误信息
 
@@ -182,7 +182,7 @@ let value = *slab.get_unchecked(index);
 ### 6.1 同步原语
 
 - 仅使用 `std::sync`（`Mutex`, `RwLock`, `Arc`, `Atomic*`）；
-- **不**使用 `parking_lot` / `crossbeam` 进核心（与 `26_tech_selection.md` §18.6.2 一致）；
+- **不**使用 `parking_lot` / `crossbeam` 进核心（与 `26_tech_selection.md` §26.6.2 一致）；
 - 锁粒度：尽量小，**不**持锁跨函数调用边界。
 
 ### 6.2 Send / Sync
@@ -193,7 +193,7 @@ let value = *slab.get_unchecked(index);
 
 ### 6.3 async
 
-- **不**使用 `async` / `await`（与 `26_tech_selection.md` §18.6.3 一致）；
+- **不**使用 `async` / `await`（与 `26_tech_selection.md` §26.6.3 一致）；
 - 用 callback / channel 表达异步（如需要）；
 - scheduler 用 task DAG（`gvpe-scheduler`）而非 async runtime。
 
@@ -269,13 +269,13 @@ let value = *slab.get_unchecked(index);
 ## 11. 依赖
 
 - 新增依赖必须先在 `16_dependency_license.md` 矩阵通过审查；
-- 严格遵守 `26_tech_selection.md` §18.13 拒绝清单；
+- 严格遵守 `26_tech_selection.md` §26.13 拒绝清单；
 - 依赖更新谨慎（semver 兼容 + 测试通过）。
 
 ## 12. 关联
 
 - `GVPE-DOC-17`（详细设计）
-- `GVPE-DOC-26` §18.11（lint 配置）
+- `GVPE-DOC-26` §26.11（lint 配置）
 - `38_code_review_checklist.md`（review 用）
 - `55_error_code_catalog.md`（错误处理）
 - `56_logging_design.md`（日志）

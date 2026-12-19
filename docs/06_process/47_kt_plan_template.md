@@ -42,7 +42,7 @@
 | `01_requirements` | 必读 | 通读 |
 | `04_architecture` | 必读 | 通读 + 重点记忆 §4.4 Compiler 边界 |
 | `17_detailed_design` | 必读 | 通读 + 重点 §1-§10 |
-| `26_tech_selection` | 必读 | 重点 §18.13 拒绝清单 + §18 选型理由 |
+| `26_tech_selection` | 必读 | 重点 §26.13 拒绝清单 + §26 选型理由 |
 | `27_qa_register` | 必读 | 重点 Blocker / High 项 |
 | `28_workflow` | 必读 | 通读 + 重点 §11 流程定义 |
 | `39_release_checklist` | 必读 | 通读 |

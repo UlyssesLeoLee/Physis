@@ -2,7 +2,7 @@
 
 > **用途**：17 个 crate 的完整依赖图、各 crate 职责、允许/禁止的依赖关系、编译期不变式。
 > **对应工作流步骤**：42 プログラム構造設計、43 モジュール設計 → `28_workflow.md` §10.4 步 42/43。
-> **关联**：`GVPE-DOC-04` §4.1-§4.3（crate map + 依赖方向）；`GVPE-DOC-26` §18.6（crate 拓扑）；`28_workflow.md` §10.4 步 42/43。
+> **关联**：`GVPE-DOC-04` §4.1-§4.3（crate map + 依赖方向）；`GVPE-DOC-26` §26.6（crate 拓扑）；`28_workflow.md` §10.4 步 42/43。
 >
 > **crate 数量口径（2026-10-24 澄清）**：本文件描述的是**目标拓扑**（17 个 crate），
 > 其中 `gvpe-vector` / `gvpe-compiler` / `gvpe-inference` / `gvpe-3dgs` 四个
@@ -137,7 +137,7 @@ gvpe-vector, gvpe-graph, gvpe-compiler, gvpe-inference, gvpe-3dgs
 
 （理由：仿真空间必须是 hot-path self-contained，不允许任何 inference 引用）
 
-### 4.3 异步运行时禁止（`26_tech_selection.md` §18.6.3）
+### 4.3 异步运行时禁止（`26_tech_selection.md` §26.6.3）
 
 任何 crate **不**允许依赖：
 
@@ -169,7 +169,7 @@ tch, candle-core, candle-nn, burn, ort, tract
 glam, nalgebra, cgmath, ultraviolet
 ```
 
-（`gvpe-math` 自研；详见 `26_tech_selection.md` §18.5.2）
+（`gvpe-math` 自研；详见 `26_tech_selection.md` §26.5.2）
 
 ### 4.7 `parking_lot` / `crossbeam` 核心禁止
 
@@ -179,7 +179,7 @@ glam, nalgebra, cgmath, ultraviolet
 parking_lot, crossbeam-channel, crossbeam-queue
 ```
 
-（详见 `26_tech_selection.md` §18.6.2）
+（详见 `26_tech_selection.md` §26.6.2）
 
 ## 5. 允许但有条件（feature-gated）
 
@@ -264,7 +264,7 @@ deny = [
     # 物理引擎（PROHIBIT-01）
     { crate = "rapier*" },
     { crate = "bullet*" },
-    # ... 完整列表见 26_tech_selection.md §18.13
+    # ... 完整列表见 26_tech_selection.md §26.13
 ]
 
 [advisories]
@@ -284,13 +284,13 @@ unmaintained = "warn"
 ## 9. 变更管理
 
 - 任何 crate 拓扑变化 → 走 `42_change_request_form.md`；
-- 任何新增依赖 → 走 `26_tech_selection.md` §18.15 流程；
+- 任何新增依赖 → 走 `26_tech_selection.md` §26.15 流程；
 - 重大依赖变化（新增一级依赖）→ 架构师 + 许可证负责人双签。
 
 ## 10. 关联
 
 - `GVPE-DOC-04` §4.1-§4.3（crate map + 依赖方向）
-- `GVPE-DOC-26` §18.6（crate 拓扑 + 拒绝清单）
+- `GVPE-DOC-26` §26.6（crate 拓扑 + 拒绝清单）
 - `55_error_code_catalog.md`（错误类型布局）
 - `28_workflow.md` §10.4 步 42/43
 

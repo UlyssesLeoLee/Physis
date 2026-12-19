@@ -1,5 +1,5 @@
 # GVPE CI workflow
-# 见 `GVPE-DOC-26` §18.12 + `GVPE-DOC-39` §1
+# 见 `GVPE-DOC-26` §26.12 + `GVPE-DOC-39` §1
 
 name: CI
 

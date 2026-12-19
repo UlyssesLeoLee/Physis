@@ -2,7 +2,7 @@
 
 > **用途**：GVPE 所有 `unsafe` 块的权威登记——位置、不变式、miri 验证、review 要求。
 > **对应工作流步骤**：44 クラス設計、45 ロジック設計 → `28_workflow.md` §10.4 步 44/45。
-> **关联**：`GVPE-DOC-17` §1-§2（核心类型与分配器）；`GVPE-DOC-26` §18.7（FFI）；`GVPE-DOC-57` §5（unsafe 政策）；`58_data_layout_atlas.md`（POD）；`38_code_review_checklist.md`（review）。
+> **关联**：`GVPE-DOC-17` §1-§2（核心类型与分配器）；`GVPE-DOC-26` §26.7（FFI）；`GVPE-DOC-57` §5（unsafe 政策）；`58_data_layout_atlas.md`（POD）；`38_code_review_checklist.md`（review）。
 
 ## 0. 元数据
 
@@ -13,7 +13,7 @@
 | 版本 | v0.1 |
 | 状态 | Draft |
 | 适用阶段 | MVP / 实施期 |
-| 上游文档 | `GVPE-DOC-17`, `GVPE-DOC-26` §18.7, `GVPE-DOC-57` §5 |
+| 上游文档 | `GVPE-DOC-17`, `GVPE-DOC-26` §26.7, `GVPE-DOC-57` §5 |
 | 下游文档 | 实施期 / `38_code_review_checklist.md` |
 
 ## 1. 总原则（重申）
@@ -200,7 +200,7 @@ let mut buf: [MaybeUninit<ConstraintRow>; 1024] = unsafe {
 | `gvpe-runtime` | ✅ | ✅ |
 | 其他 | （按需） | |
 
-CI 步骤（`26_tech_selection.md` §18.12.1 / 9）：
+CI 步骤（`26_tech_selection.md` §26.12.1 / 9）：
 
 ```bash
 cargo +nightly miri test -p gvpe-memory
@@ -245,7 +245,7 @@ cargo +nightly miri test -p gvpe-runtime
 ## 8. 关联
 
 - `GVPE-DOC-17`（详细设计）
-- `GVPE-DOC-26` §18.7（FFI 边界）
+- `GVPE-DOC-26` §26.7（FFI 边界）
 - `GVPE-DOC-57` §5（unsafe 政策）
 - `58_data_layout_atlas.md`（POD 派生）
 - `38_code_review_checklist.md`（review 要求）

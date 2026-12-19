@@ -1,5 +1,5 @@
 # Cargo configuration for GVPE
-# 见 `GVPE-DOC-26` §18.3 (build) + §18.11 (lint) + §18.12 (CI)
+# 见 `GVPE-DOC-26` §26.3 (build) + §26.11 (lint) + §26.12 (CI)
 
 [target.'cfg(all())']
 # 全平台共享

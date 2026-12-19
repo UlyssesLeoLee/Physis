@@ -2,7 +2,7 @@
 
 > **用途**：GVPE 性能工程的方法论、基线、测量、profiling、优化技术。
 > **对应工作流步骤**：45 ロジック設計、42 プログラム構造設計 → `28_workflow.md` §10.4 步 42/45。
-> **关联**：`GVPE-DOC-14`（性能预算）；`GVPE-DOC-17` §3-§8（详细算法）；`GVPE-DOC-26` §18.5（SIMD）；`32_system_test_spec_template.md`（ST 性能测试）；`58_data_layout_atlas.md`（数据布局）。
+> **关联**：`GVPE-DOC-14`（性能预算）；`GVPE-DOC-17` §3-§8（详细算法）；`GVPE-DOC-26` §26.5（SIMD）；`32_system_test_spec_template.md`（ST 性能测试）；`58_data_layout_atlas.md`（数据布局）。
 
 ## 0. 元数据
 
@@ -13,7 +13,7 @@
 | 版本 | v0.1 |
 | 状态 | Draft |
 | 适用阶段 | MVP / 优化期 |
-| 上游文档 | `GVPE-DOC-14`, `GVPE-DOC-17`, `GVPE-DOC-26` §18.5 |
+| 上游文档 | `GVPE-DOC-14`, `GVPE-DOC-17`, `GVPE-DOC-26` §26.5 |
 | 下游文档 | 实施期 / `32_system_test_spec_template.md` |
 
 ## 1. 性能目标
@@ -127,7 +127,7 @@ Criterion 自动报告性能变化（绿色 / 黄色 / 红色）。
 
 ### 4.3 SIMD 优化
 
-详见 `26_tech_selection.md` §18.5：
+详见 `26_tech_selection.md` §26.5：
 - vendor intrinsics（首选）：x86_64 SSE / AVX2 / AVX-512 + aarch64 NEON；
 - `core::simd`（评估中）；
 - 标量回退必备；
@@ -249,7 +249,7 @@ debug = true             # 保留调试符号（profiling 用）
 - `GVPE-DOC-14`（性能预算）
 - `GVPE-DOC-15`（测试策略）
 - `GVPE-DOC-17`（详细设计）
-- `GVPE-DOC-26` §18.5（SIMD 选型）
+- `GVPE-DOC-26` §26.5（SIMD 选型）
 - `GVPE-DOC-25`（GPU 后端）
 - `58_data_layout_atlas.md`（数据布局）
 - `32_system_test_spec_template.md`（ST 性能测试）

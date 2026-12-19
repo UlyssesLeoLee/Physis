@@ -24,7 +24,7 @@
 | 版本 | 日期 | 修改者 | 修改内容 |
 |---|---|---|---|
 | v0.1 | 2026-08-19 | — | 初稿：基于 `GVPE-DOC-01` v0.2 已登记的 FR / NFR / GPH / VEC / PERF / LIC 给出技术栈决策基线；明确 Rust 主语言、自研数学库与调度器、cbindgen FFI、thiserror 错误模型；附"显式拒绝清单"。 |
-| v0.2 | 2026-10-06 | Ulysses / 审批: 架构师(Mavis 接手 agent per DEC-008) | §18.2.1 MSRV 由 `1.75` 校准为 `1.98.1`;§18.2.4 CI 矩阵固定版本由 `1.75.x` 改为 `1.98.1` 并补记「钉死 patch」的逐位断言理由与「放弃覆盖更老编译器」这条兼容性论据;§18.3.1 工具链文件由「锁定 stable channel」改为「锁定 `1.98.1`」;§18.12.1 CI 工具链由 `stable` 改为 `1.98.1`。原 `1.75` 取值的理由与存废判断见 `GVPE-DOC-28` §16.2 DEC-001「修订记录 DEC-001-R1」与 §16.3 变更记录表 |
+| v0.2 | 2026-10-06 | Ulysses / 审批: 架构师(Mavis 接手 agent per DEC-008) | §26.2.1 MSRV 由 `1.75` 校准为 `1.98.1`;§26.2.4 CI 矩阵固定版本由 `1.75.x` 改为 `1.98.1` 并补记「钉死 patch」的逐位断言理由与「放弃覆盖更老编译器」这条兼容性论据;§26.3.1 工具链文件由「锁定 stable channel」改为「锁定 `1.98.1`」;§26.12.1 CI 工具链由 `stable` 改为 `1.98.1`。原 `1.75` 取值的理由与存废判断见 `GVPE-DOC-28` §16.2 DEC-001「修订记录 DEC-001-R1」与 §16.3 变更记录表 |
 
 ## 2. 文档目的
 
@@ -89,11 +89,11 @@
 
 ## 6. 系统架构 / 技术栈总览
 
-GVPE 技术栈自底向上分以下层；每层选型在正文 §18 中详细论证。
+GVPE 技术栈自底向上分以下层；每层选型在正文 §26 中详细论证。
 
 | 层 | 选型 | 决策类别 |
 |---|---|---|
-| 主语言 | Rust（stable） | **强制**（`GVPE-PROHIBIT-01` 推论 + 见正文 §18.1） |
+| 主语言 | Rust（stable） | **强制**（`GVPE-PROHIBIT-01` 推论 + 见正文 §26.1） |
 | 编译器 | rustc stable，MSRV 锁定（见 §7.2） | 强制 |
 | 构建系统 | Cargo（rustc 内置）+ workspace | 强制 |
 | crate 产物形态 | `cdylib`（`gvpe-ffi`）、`staticlib`（`gvpe-ffi`，可选）、`rlib`（其它 crate） | 强制 |
@@ -152,7 +152,7 @@ GVPE 技术栈自底向上分以下层；每层选型在正文 §18 中详细论
 
 ### 9.2 依赖引入流程
 
-1. 提案者在本文件 §18 添加候选，附：理由、对应需求 ID、许可证、是否 feature-gated、是否进入热路径；
+1. 提案者在本文件 §26 添加候选，附：理由、对应需求 ID、许可证、是否 feature-gated、是否进入热路径；
 2. 若候选为图 / 向量数据库，**必须**先在 `GVPE-DOC-16` §2 矩阵全项通过；
 3. 维护者 review；本文件修订号 +1；
 4. 引入 `Cargo.toml` 后，跑 `cargo deny` 与 `cargo tree` 验证 `AC-02` 仍然成立。
@@ -172,7 +172,7 @@ GVPE 技术栈自底向上分以下层；每层选型在正文 §18 中详细论
 | `thiserror` 错误模型，拒绝 `anyhow` 进核心 | `GVPE-NFR-002`, `GVPE-PROHIBIT-06` |
 | `criterion` 基准 | `GVPE-PERF-001`, `GVPE-PERF-002` |
 | 自研确定性回放 harness | `GVPE-FR-001`, `GVPE-NFR-001`, `AC-01` |
-| 显式拒绝的依赖（见正文 §18.13） | `GVPE-PROHIBIT-01` ~ `GVPE-PROHIBIT-06`, `GVPE-LIC-001` |
+| 显式拒绝的依赖（见正文 §26.13） | `GVPE-PROHIBIT-01` ~ `GVPE-PROHIBIT-06`, `GVPE-LIC-001` |
 | 拒绝 copyleft / 网络条款传染型许可证 | `GVPE-LIC-001` |
 | 依赖审查联动 `GVPE-DOC-16` | `GVPE-LIC-001` |
 
@@ -205,9 +205,9 @@ GVPE 技术栈自底向上分以下层；每层选型在正文 §18 中详细论
 
 > 本节按"主语言 → 工具链 → 库选型 → 显式拒绝"的顺序展开。每条选型给出：决策、理由（含对应需求 ID）、候选与拒绝项、风险与缓解。
 
-### 18.1 主语言：Rust
+### 26.1 主语言：Rust
 
-#### 18.1.1 决策
+#### 26.1.1 决策
 
 GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe-collision`, `gvpe-dynamics`, `gvpe-constraint`, `gvpe-solver`, `gvpe-island`, `gvpe-scheduler`, `gvpe-runtime`, `gvpe-ffi`）**全部**用 **Rust（stable）**实现。其它语言只在以下位置出现：
 
@@ -215,18 +215,18 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - 离线 / 工具脚本（Python / shell，可选，不进入发行包）；
 - 基准脚本与 CI YAML（不计入"产品代码"）。
 
-#### 18.1.2 候选与拒绝
+#### 26.1.2 候选与拒绝
 
 | 候选 | 评估 | 决策 |
 |---|---|---|
-| **Rust** | 见 §18.1.3 | **采纳** |
+| **Rust** | 见 §26.1.3 | **采纳** |
 | C++（C++20/23） | 成熟物理引擎生态（PhysX / Jolt / Bullet）；ABI 复杂、UB 静默、宏/模板心智负担；与 `GVPE-NFR-002` 零分配 + `GVPE-PROHIBIT-02` 自研纯洁性存在张力。 | **拒绝** |
 | C（plain C11/17） | 与 C ABI 友好；但无所有权 / 借用检查，热路径易引入 use-after-free / data race；构建系统分裂；现代 SIMD 抽象贫弱。 | **拒绝** |
 | Zig | 现代系统语言；与 C ABI 极佳；但 2026 年生态仍较小，物理 / 数值生态几乎为零；与 Rust 互操作（`extern "C"`）可行但增量收益不抵风险。 | **拒绝** |
 | Julia | 数值原型语言；JIT 引入不可预测暂停（违反 `GVPE-PERF-002` GC-like pause 红线）；与游戏引擎 ABI 不友好。 | **拒绝** |
 | Mojo / 其他 | 2026 年仍属早期评估；无成熟物理生态。 | **拒绝** |
 
-#### 18.1.3 选择 Rust 的具体理由
+#### 26.1.3 选择 Rust 的具体理由
 
 - **无 GC、零成本抽象**：`GVPE-NFR-001` / `GVPE-NFR-002` / `GVPE-PERF-002` 三条都强约束热路径无 GC 暂停；Rust 编译期即决定对象生命周期。
 - **所有权 + 借用检查**：编译期排除大多数 data race；与 `GVPE-NFR-003` 的"无全局可变状态"目标天然契合。
@@ -236,41 +236,41 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **构建 / 工具链统一**：Cargo + workspace 单一来源；不引入 CMake / Make / Bazel。
 - **社区与生态**：物理 / 数值 / SIMD / FFI 库丰富（虽然本项目自研核心数学与调度，但周边工具链—`criterion`, `thiserror`, `cbindgen`, `tracing`, `proptest`, `bytemuck`—成熟稳定）。
 
-#### 18.1.4 不使用 Rust 的领域
+#### 26.1.4 不使用 Rust 的领域
 
 - **GUI / 编辑器**：编辑器侧（如果未来有）允许使用其它语言（如 TypeScript + Tauri / Electron），但**不得**进入发行物理库；
 - **离线工具**：脚本、CI 工具、数据导入导出工具可使用 Python / shell；
 - **3DGS / ML 流水线**：`GVPE-PROHIBIT-05` 禁止 LLM 替代基础数值物理；但 3DGS 重建作为离线工具（`GVPE-DOC-13`）可使用 Python（PyTorch / OpenCV）实现，**不**与 Rust 求解器共享进程边界。
 
-### 18.2 编译器与 MSRV
+### 26.2 编译器与 MSRV
 
-#### 18.2.1 决策
+#### 26.2.1 决策
 
 - **编译器**：`rustc` stable channel（**不**锁定 nightly）；
 - **MSRV**：`1.98.1`（2026-10-06 修订，原记为 `1.75`；实际取值已写入 `rust-toolchain.toml` 与 `Cargo.toml` 的 `package.rust-version`，并由 CI 的 MSRV job 以 `--all-targets` 门禁验证，三者一致）；
 - **Edition**：2021（`Cargo.toml` 中 `edition = "2021"`）；当 2024 edition 在本项目目标 MSRV 上稳定后（评估窗口 6 个月），再切换。
 
-#### 18.2.2 候选与拒绝
+#### 26.2.2 候选与拒绝
 
 - **stable**：采纳，理由：与 `cargo` 生态、`cbindgen` 工具链、`miri` 工具链兼容性最广；
 - **beta / nightly**：拒绝，理由：`GVPE-PROHIBIT-06`（不牺牲稳定性 / 可复现性换取"新特性"），CI 复现性下降，crate 消费者同步 nightly 成本高。
 
-#### 18.2.3 MSRV 升级政策
+#### 26.2.3 MSRV 升级政策
 
 - 升级窗口：每年评估一次（写入 release notes）；
 - 触发条件：旧 MSRV 不再受 Rust 官方支持、所需依赖的 MSRV 超过本项目 MSRV、`cbindgen` 工具链需新 MSRV；
 - 旧 MSRV 维护期：自宣布升级起，旧 MSRV 维护 6 个月；
 - 本项目不承诺支持 EOL 的 Rust 版本。
 
-#### 18.2.4 风险与缓解
+#### 26.2.4 风险与缓解
 
 - **风险**：Rust 生态偶尔引入新行为（编译器错误信息、trait 推导差异）→ CI 锁定 patch 版本号；CI 矩阵中固定 `1.98.1`（2026-10-06 修订，原为 `1.75.x`）。钉死 patch 的理由不止「生态偶发行为」：本仓有大量逐位比较断言（动量逐位守恒、入睡后速度逐位零、两次独立构造的世界逐位一致），依赖 `f32` 末位行为，而 `f32` 中间精度、`mul_add` 是否融合、`const` 求值时机随编译器版本变化——浮动 channel 会让这批断言在一次与代码无关的工具链更新后集体变红，而红的原因不在代码；那种红会训练团队忽略红灯；
 - **风险**：MSRV 抬高到 `1.98.1` 放弃了「覆盖更老编译器 / 迁就滞后集成方」这条兼容性论据（`GVPE-DOC-28` §16.2 DEC-001 理由 2 已被显式放弃）→ 当前可接受，因仓库 `publish = false`、从未发版（`git tag -l` 为空）、无外部消费者；将来若出现需要更老编译器的消费者，需走 `28_workflow.md` §16.3 变更流程回退；
 - **风险**：MSRV 升级与下游集成方同步 → 在 release notes 与 CHANGELOG 显式提示。
 
-### 18.3 构建系统：Cargo
+### 26.3 构建系统：Cargo
 
-#### 18.3.1 决策
+#### 26.3.1 决策
 
 - **构建系统**：`cargo`（Rust 官方）；
 - **Workspace 结构**：`gvpe/` 根目录一个 `Cargo.toml` workspace，包含 17 个 crate（`gvpe-math` ~ `gvpe-3dgs`，见 `GVPE-DOC-04` §4.1）；
@@ -281,21 +281,21 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **工具链文件**：仓库根 `rust-toolchain.toml` 锁定 `1.98.1`（2026-10-06 修订，原为锁定 `stable` channel）；
 - **不**引入：Make / CMake / Bazel / Meson / Ninja 作为主构建；`build.rs` 仅用于 `cbindgen` 调用、链接系统库（按需），不作为通用构建逻辑。
 
-#### 18.3.2 候选与拒绝
+#### 26.3.2 候选与拒绝
 
 - **Cargo**：采纳；
 - **Bazel**：拒绝（与 Cargo 生态分裂，规模化收益在本项目当前阶段不显著）；
 - **CMake + Cargo 子进程**：拒绝（构建路径分裂，CI 维护成本高）；
 - **Nix / Nix flake**：可选（评估），但不强制；本文件不强制开发者使用 Nix。
 
-#### 18.3.3 风险与缓解
+#### 26.3.3 风险与缓解
 
 - **风险**：`build.rs` 滥用 → 限制 `build.rs` 用途清单，写入项目根 `CONTRIBUTING.md`；
 - **风险**：`cdylib` / `staticlib` 在不同 OS 上对 panic 与线程局部存储的默认行为不一致 → 显式配置 `[profile.release]` 与 `panic = "abort"`（仅在 `gvpe-ffi` 中），详见 `GVPE-DOC-10`。
 
-### 18.4 目标平台
+### 26.4 目标平台
 
-#### 18.4.1 决策
+#### 26.4.1 决策
 
 | 维度 | 目标 |
 |---|---|
@@ -303,21 +303,21 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | 架构 | `x86_64`（主力）、`aarch64`（次主力，覆盖 Apple Silicon 与 ARM 服务器） |
 | Rust target | `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `aarch64-unknown-linux-gnu` |
 
-#### 18.4.2 不承诺
+#### 26.4.2 不承诺
 
 - **i686 / 32-bit x86**：不维护；如有需求方提议，需先通过 `GVPE-DOC-16` + 本文件双重评估；
 - **WASM**：MVP 不支持；`gvpe-ffi` 的设计不阻止未来添加，但本轮不投入；
 - **Android / iOS 移动 native ABI**：MVP 不交付；游戏引擎侧通过平台抽象层调用本库，不要求 GVPE 自身编译到移动 native；
 - **Windows MSVC < 2019 / Linux glibc < 2.31 / macOS < 12**：不维护。
 
-#### 18.4.3 风险与缓解
+#### 26.4.3 风险与缓解
 
 - **风险**：macOS universal binary 构建复杂 → 暂以 `x86_64-apple-darwin` + `aarch64-apple-darwin` 双 target + lipo 合并（CI 中评估）；
 - **风险**：Windows MSVC 工具链许可 → CI 使用 GitHub Actions 默认 MSVC；文档要求开发者本地安装 Visual Studio Build Tools。
 
-### 18.5 数学与 SIMD
+### 26.5 数学与 SIMD
 
-#### 18.5.1 决策
+#### 26.5.1 决策
 
 - **数学库**：**自研** `gvpe-math` crate，提供：
   - 向量：`Vec2`, `Vec3`, `Vec4`（`f32` / `f64`）；
@@ -330,9 +330,9 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
   - **首选** `portable SIMD`（`std::simd`）——目前 nightly 评估，**不**作为稳定依赖；
   - **次选** vendor intrinsics（`x86_64` 的 SSE / AVX2 / AVX-512；`aarch64` 的 NEON）——稳定可用，按目标平台 `cfg` 分支；
   - 标量回退：所有 SIMD 路径必须有标量实现；
-- **不**依赖外部数学库作为核心：见 §18.5.2 拒绝项。
+- **不**依赖外部数学库作为核心：见 §26.5.2 拒绝项。
 
-#### 18.5.2 候选与拒绝
+#### 26.5.2 候选与拒绝
 
 | 候选 | 评估 | 决策 |
 |---|---|---|
@@ -342,28 +342,28 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | `cgmath` | 较老；维护频率低 | **拒绝** |
 | `ultraviolet` | 与 glam 类似，生态较小 | **拒绝** |
 
-#### 18.5.3 SIMD 使用边界
+#### 26.5.3 SIMD 使用边界
 
 - 仅在**热路径**（broad phase sweep、narrow phase SAT、积分、约束求解）启用 SIMD；
 - 冷路径（编辑器、加载、调试打印）**不**引入 SIMD 复杂度；
 - SIMD 路径必须可被 `cargo test --no-default-features --features simd-only` 单独验证（确保 SIMD 代码本身正确，对应 `GVPE-FR-001` feature-gate 精神）。
 
-#### 18.5.4 风险与缓解
+#### 26.5.4 风险与缓解
 
 - **风险**：`portable SIMD` 仍在 nightly → vendor intrinsics 为主，portable SIMD 作为评估项；
 - **风险**：跨平台 SIMD 行为差异（NaN 处理、denormal flush）→ 制定 `gvpe-math` 浮点行为规约（见 `GVPE-DOC-05` §5 与 `GVPE-DOC-14` 性能测试），写入 `CONTRIBUTING.md`；
 - **风险**：依赖外部数学库会引入许可证复杂 → 自研 + 仅依赖 Rust 标准库 + `bytemuck`（用于安全 `Pod` cast）。
 
-### 18.6 并发与并行
+### 26.6 并发与并行
 
-#### 18.6.1 决策
+#### 26.6.1 决策
 
 - **调度器**：**自研** `gvpe-scheduler` crate，work-stealing 任务调度（详见 `GVPE-DOC-09` 与 `GVPE-DOC-17` §8）；
 - **任务 DAG**：物理岛（physics island）作为并行单位；岛内顺序、岛间并行（`GVPE-DOC-09` §9）；
 - **线程模型**：固定大小线程池（默认 = `num_physical_cores`），由 `gvpe-runtime` 持有；可由宿主通过 `RuntimeDescriptor.thread_pool_size` 覆盖；
 - **同步原语**：仅使用 `std::sync`（`Mutex`, `RwLock`, `Arc`, `AtomicU32/U64`）与自研无锁结构；**不**使用第三方并发原语库作为热路径依赖。
 
-#### 18.6.2 候选与拒绝
+#### 26.6.2 候选与拒绝
 
 | 候选 | 评估 | 决策 |
 |---|---|---|
@@ -374,20 +374,20 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | `crossbeam`（channel / queue） | 评估中；若自研 work-stealing 队列需借鉴其 API，可作为内部子模块参考实现，但**不**作为公共依赖 | 评估 |
 | `parking_lot` | 性能更优的 `Mutex`；但 `GVPE-NFR-003` 要求"无全局状态"——标准 `std::sync::Mutex` 已足够；引入额外 crate 增加许可证面 | **拒绝**作为核心；可作为**离线工具** dev-dep 评估 |
 
-#### 18.6.3 不使用 async runtime 的具体理由
+#### 26.6.3 不使用 async runtime 的具体理由
 
 - `GVPE-NFR-002` 零分配 + `GVPE-PERF-002` 无 GC-like pause：async runtime 的 future 状态机在跨 await 点有栈分配 / 堆分配开销，且调度器本身有不可预测的唤醒延迟；
 - `GVPE-GPH-003` 图**不得**被 per-frame 热路径查询：async 模型的"await on graph query"会反向鼓励热路径触达 Graph；
 - 物理仿真本质是**每帧严格预算**的计算图，dataflow 风格（task DAG）比 async-await 更贴切。
 
-#### 18.6.4 风险与缓解
+#### 26.6.4 风险与缓解
 
 - **风险**：自研 work-stealing 队列 bug 引入 use-after-free / data race → `miri` 在 CI 评估运行；`cargo test --all-features` 含并发测试；fuzzing（`cargo-fuzz`，评估）；
 - **风险**：跨平台线程亲和性 / NUMA 差异 → 评估 `core_affinity`（dev-dep，仅工具），不作为核心依赖。
 
-### 18.7 FFI 与 C ABI
+### 26.7 FFI 与 C ABI
 
-#### 18.7.1 决策
+#### 26.7.1 决策
 
 - **C ABI 表面**：仅在 `gvpe-ffi` crate 暴露 `extern "C"` 函数 + `#[repr(C)]` 类型；
 - **头文件生成**：`cbindgen`（Mozilla / `dtolnay` 维护，MPL-2.0）；
@@ -397,7 +397,7 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **不**使用 `bindgen`（仅消费 C 头，不提供）；
 - **不**使用 `cxx` / `autocxx`（无 C++ 互操作需求）。
 
-#### 18.7.2 候选与拒绝
+#### 26.7.2 候选与拒绝
 
 | 候选 | 评估 | 决策 |
 |---|---|---|
@@ -406,24 +406,24 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | `cxx` / `autocxx` | C++ 互操作专用；本项目无 C++ 侧需求 | **拒绝** |
 | `bindgen` | 反向工具（消费 C 头）；本项目不消费 C 库 | **拒绝** |
 
-#### 18.7.3 风险与缓解
+#### 26.7.3 风险与缓解
 
 - **风险**：`cbindgen` 与 Rust 新版本不兼容 → CI 锁定 `cbindgen` 版本号；
 - **风险**：跨平台 C 调用约定差异（x86_64 SysV / Windows x64 / aarch64 AAPCS）→ 严格使用 `#[repr(C)]` + 平台无关的 POD 类型；CI 矩阵覆盖三大 OS。
 
-### 18.8 错误处理
+### 26.8 错误处理
 
-#### 18.8.1 决策
+#### 26.8.1 决策
 
 - **核心 crate 错误模型**：使用 `thiserror`（derive `Error` trait）定义具体错误类型（`CompileError`, `RuntimeError`, `ShapeError` 等），公开 `Result<T, ErrorType>`；
 - **`anyhow`**：**不**在核心 crate 引入；**仅**允许在 `gvpe-inference`（未来）/ 离线工具 / 测试代码中使用 `anyhow::Result`；
 - **panic 政策**：
   - 核心 crate（`gvpe-*` 求解相关）：**panic = bug**；`#[deny(unsafe_op_in_unsafe_fn)]` 等 deny lint 强制；
   - 测试代码：允许 `unwrap` / `expect`；
-  - FFI 边界：使用 `catch_unwind` 转换为错误码（见 §18.7.1）；
+  - FFI 边界：使用 `catch_unwind` 转换为错误码（见 §26.7.1）；
 - **Option vs Result**：用 `Option<T>` 表示"值可能不存在"（如查找未命中），用 `Result<T, E>` 表示"操作可能失败"（如形状不支持）。
 
-#### 18.8.2 候选与拒绝
+#### 26.8.2 候选与拒绝
 
 | 候选 | 评估 | 决策 |
 |---|---|---|
@@ -433,26 +433,26 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | `snafu` | 上下文丰富；但增加 crate 数量与心智负担 | **拒绝**（评估中） |
 | 手工 `enum Error { ... }` | 完全可控；但样板代码多 | 部分采纳（与 `thiserror` 配合，`thiserror` 解决样板） |
 
-#### 18.8.3 风险与缓解
+#### 26.8.3 风险与缓解
 
 - **风险**：跨 crate 错误类型不兼容 → 所有核心错误类型在 `gvpe-core` crate 集中定义，公共 trait 暴露；
 - **风险**：panic 泄漏 → `gvpe-ffi` 必须使用 `catch_unwind`（CI 测试覆盖）。
 
-### 18.9 日志与追踪（评估）
+### 26.9 日志与追踪（评估）
 
-#### 18.9.1 决策
+#### 26.9.1 决策
 
 - **MVP**：**不**引入日志库到核心 crate；`println!` / `eprintln!` 仅允许在 `gvpe-inference` / 离线工具 / dev-dep 中；
 - **评估项**：`tracing`（`tokio-rs/tracing`，MIT）——若未来需要结构化日志（事件、性能 span），可作为 feature-gated 可选依赖；
 - **不**引入 `log`（生态更老、`tracing` 已是事实标准）。
 
-#### 18.9.2 风险与缓解
+#### 26.9.2 风险与缓解
 
 - **风险**：核心 crate 静默失败 → 显式 `Result` + 错误传播 + FFI 边界错误码即足够；日志不是 silent failure 的修复方式。
 
-### 18.10 测试与基准
+### 26.10 测试与基准
 
-#### 18.10.1 决策
+#### 26.10.1 决策
 
 - **单元测试 / 集成测试**：`cargo test`（内置）；
 - **基准**：`criterion`（`bheisler/criterion.rs`，MIT/Apache-2.0）——用于性能回归与 `GVPE-DOC-14` 性能预算验证；
@@ -462,7 +462,7 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **覆盖率**：`cargo-llvm-cov`（CI 中评估）；
 - **不**依赖 GUI 测试框架；游戏引擎集成测试在引擎侧处理。
 
-#### 18.10.2 候选与拒绝
+#### 26.10.2 候选与拒绝
 
 | 候选 | 评估 | 决策 |
 |---|---|---|
@@ -473,14 +473,14 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | `quickcheck` | 类 proptest；生态较老 | **拒绝**（`proptest` 已覆盖） |
 | `mockall` | mock 框架；本项目核心算法不依赖外部接口 mock，物理仿真难以 mock | **拒绝**（评估） |
 
-#### 18.10.3 风险与缓解
+#### 26.10.3 风险与缓解
 
 - **风险**：自研 determinism harness 维护成本 → 仅覆盖关键不变量（broad phase 输出、求解器状态哈希、约束满足度），不全量重放；
 - **风险**：`criterion` 与 `cargo test` 在热路径上有微小差异 → benchmark 与 test 分离，CI 跑两遍。
 
-### 18.11 代码质量与 lint
+### 26.11 代码质量与 lint
 
-#### 18.11.1 决策
+#### 26.11.1 决策
 
 - **格式化**：`cargo fmt`（基于 `rustfmt`），CI 必须通过；`rustfmt.toml` 锁定风格（max width = 100, tab_spaces = 4, edition = 2021）；
 - **Lint**：`cargo clippy --all-targets --all-features -- -D clippy::pedantic -D clippy::nursery`（pedantic + nursery 作为 deny）；
@@ -493,13 +493,13 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 - **不**强制 `clippy::restriction`（过于严苛，与实用主义冲突）；
 - **Miri**：`cargo +nightly miri test` 在核心 `unsafe` crate 的 CI 中评估运行。
 
-#### 18.11.2 风险与缓解
+#### 26.11.2 风险与缓解
 
 - **风险**：`clippy::pedantic` 升级引发大量新警告 → 升级窗口写入 release notes；先 warn 后 deny 灰度。
 
-### 18.12 CI
+### 26.12 CI
 
-#### 18.12.1 决策
+#### 26.12.1 决策
 
 - **CI 平台**：**GitHub Actions**（与项目仓库托管位置保持一致；如未来迁移 GitLab，迁移 CI 配置）；
 - **CI 矩阵**（最小集）：
@@ -517,14 +517,14 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
   9. `cargo +nightly miri test`（仅核心 unsafe crate，评估）
 - **不**强制自托管 runner；如未来需要更长 benchmark 时间或自托管 GPU runner，再评估。
 
-#### 18.12.2 候选与拒绝
+#### 26.12.2 候选与拒绝
 
 - **GitHub Actions**：采纳；
 - **GitLab CI**：评估（如未来迁移 GitLab）；
 - **Jenkins / Buildkite / CircleCI**：拒绝（生态分裂，维护成本高）；
 - **Drone / Travis**：拒绝（已不推荐使用）。
 
-### 18.13 显式拒绝清单（按需复查）
+### 26.13 显式拒绝清单（按需复查）
 
 > 本节是 `GVPE-PROHIBIT-*` 在 crate / library 层的具体落地。任何后续变更都需要在 `GVPE-DOC-16` 重新审查 + 本文件更新。
 
@@ -552,52 +552,52 @@ GVPE 核心 crate（`gvpe-math`, `gvpe-core`, `gvpe-memory`, `gvpe-shape`, `gvpe
 | 拷贝型许可证 | `GPL-*`, `AGPL-*`, `LGPL`（静态链接场景） | `GVPE-LIC-001` + 游戏引擎分发兼容性 |
 | 源代码传染 | `SSPL`, `BUSL`, `Elastic License`, `Commons Clause` | 同上 + 商业风险 |
 
-### 18.14 附录：选型与需求 ID 速查
+### 26.14 附录：选型与需求 ID 速查
 
 > 与 §10 关联需求表互补，按"选型决策"反向索引。
 
 | 需求 ID | 对应选型（节号） |
 |---|---|
-| `GVPE-FR-001` | §18.1 (Rust), §18.5 (自研 math), §18.10 (determinism harness) |
-| `GVPE-FR-002` | §18.5 (math), §18.6 (scheduler) |
-| `GVPE-FR-003` | §18.7 (FFI), §18.8 (typed errors) |
-| `GVPE-FR-004` | §18.5 (schema completeness 不在本文件，引用 GVPE-DOC-02) |
-| `GVPE-FR-005` | §18.6 (scheduler 与 graph 完全分离) |
-| `GVPE-FR-006` | §18.1 (Rust 类型系统), §18.5 (math) |
-| `GVPE-FR-007` | §18.5 (PhysicsLOD 在数据结构层预留，引用 GVPE-DOC-17) |
-| `GVPE-FR-008` | §18.7 (cbindgen + extern "C") |
-| `GVPE-NFR-001` | §18.6 (无 async), §18.10 (determinism harness) |
-| `GVPE-NFR-002` | §18.1 (Rust 无 GC), §18.6 (无 async), §18.8 (panic 政策) |
-| `GVPE-NFR-003` | §18.3 (Cargo workspace), §18.6 (scheduler 自研), §18.13 (拒绝 tokio 等) |
-| `GVPE-NFR-004` | §18.13 (许可证策略), §18.7 (依赖审查联动 GVPE-DOC-16) |
-| `GVPE-GPH-003` | §18.6 (无 async), §18.13 (拒绝图数据库进核心) |
-| `GVPE-VEC-001` | §18.6 (无 async), §18.13 (拒绝向量数据库进核心) |
-| `GVPE-VEC-002` | §18.1 (Rust 类型系统), §18.5 (math 闭 enum) |
-| `GVPE-PERF-001` | §18.1 (Rust zero-cost), §18.5 (SIMD), §18.6 (并行) |
-| `GVPE-PERF-002` | §18.1 (Rust 无 GC), §18.6 (无 async), §18.8 (panic → error) |
-| `GVPE-LIC-001` | §18.13 (拒绝清单), §18.7 (依赖审查联动) |
-| `GVPE-PROHIBIT-01` | §18.13 (拒绝清单) |
-| `GVPE-PROHIBIT-02` | §18.5 (自研 math), §18.6 (自研 scheduler) |
-| `GVPE-PROHIBIT-03` | §18.13 (拒绝图数据库进核心) |
-| `GVPE-PROHIBIT-04` | §18.13 (拒绝向量数据库进核心) |
-| `GVPE-PROHIBIT-05` | §18.13 (拒绝 ML / 推理) |
-| `GVPE-PROHIBIT-06` | §18.1 (Rust 而非 C++ 模板), §18.6 (自研 scheduler 而非"更优雅但慢"的抽象) |
-| `AC-01` | §18.10 (determinism harness) |
-| `AC-02` | §18.3 (cargo tree artifact), §18.6 (依赖方向机械验证) |
-| `AC-03` | §18.1 (Rust repr(C) POD), §18.7 (FFI 一致性) |
+| `GVPE-FR-001` | §26.1 (Rust), §26.5 (自研 math), §26.10 (determinism harness) |
+| `GVPE-FR-002` | §26.5 (math), §26.6 (scheduler) |
+| `GVPE-FR-003` | §26.7 (FFI), §26.8 (typed errors) |
+| `GVPE-FR-004` | §26.5 (schema completeness 不在本文件，引用 GVPE-DOC-02) |
+| `GVPE-FR-005` | §26.6 (scheduler 与 graph 完全分离) |
+| `GVPE-FR-006` | §26.1 (Rust 类型系统), §26.5 (math) |
+| `GVPE-FR-007` | §26.5 (PhysicsLOD 在数据结构层预留，引用 GVPE-DOC-17) |
+| `GVPE-FR-008` | §26.7 (cbindgen + extern "C") |
+| `GVPE-NFR-001` | §26.6 (无 async), §26.10 (determinism harness) |
+| `GVPE-NFR-002` | §26.1 (Rust 无 GC), §26.6 (无 async), §26.8 (panic 政策) |
+| `GVPE-NFR-003` | §26.3 (Cargo workspace), §26.6 (scheduler 自研), §26.13 (拒绝 tokio 等) |
+| `GVPE-NFR-004` | §26.13 (许可证策略), §26.7 (依赖审查联动 GVPE-DOC-16) |
+| `GVPE-GPH-003` | §26.6 (无 async), §26.13 (拒绝图数据库进核心) |
+| `GVPE-VEC-001` | §26.6 (无 async), §26.13 (拒绝向量数据库进核心) |
+| `GVPE-VEC-002` | §26.1 (Rust 类型系统), §26.5 (math 闭 enum) |
+| `GVPE-PERF-001` | §26.1 (Rust zero-cost), §26.5 (SIMD), §26.6 (并行) |
+| `GVPE-PERF-002` | §26.1 (Rust 无 GC), §26.6 (无 async), §26.8 (panic → error) |
+| `GVPE-LIC-001` | §26.13 (拒绝清单), §26.7 (依赖审查联动) |
+| `GVPE-PROHIBIT-01` | §26.13 (拒绝清单) |
+| `GVPE-PROHIBIT-02` | §26.5 (自研 math), §26.6 (自研 scheduler) |
+| `GVPE-PROHIBIT-03` | §26.13 (拒绝图数据库进核心) |
+| `GVPE-PROHIBIT-04` | §26.13 (拒绝向量数据库进核心) |
+| `GVPE-PROHIBIT-05` | §26.13 (拒绝 ML / 推理) |
+| `GVPE-PROHIBIT-06` | §26.1 (Rust 而非 C++ 模板), §26.6 (自研 scheduler 而非"更优雅但慢"的抽象) |
+| `AC-01` | §26.10 (determinism harness) |
+| `AC-02` | §26.3 (cargo tree artifact), §26.6 (依赖方向机械验证) |
+| `AC-03` | §26.1 (Rust repr(C) POD), §26.7 (FFI 一致性) |
 | `AC-04` | 引用 `GVPE-DOC-02` §Review；本文件不重复本体评审 |
 
-### 18.15 附录：选型变更流程
+### 26.15 附录：选型变更流程
 
-1. 提案者在本文件 §6 总览表 + §18 正文相应小节添加候选，附理由、关联 ID、许可证、feature-gate 方案；
+1. 提案者在本文件 §6 总览表 + §26 正文相应小节添加候选，附理由、关联 ID、许可证、feature-gate 方案；
 2. 若候选为图 / 向量数据库 / 任何 LLM 相关：**必须**先在 `GVPE-DOC-16` §2 矩阵全项通过，否则不得进入本文件登记；
 3. 维护者 review（PR 流程）；通过后本文件修订号 +1，候选从"评估"转为"采纳"或"拒绝"；
 4. 引入 `Cargo.toml` 后，跑 `cargo deny` 与 `cargo tree` 验证 `AC-02` 仍成立；
 5. CI 矩阵追加测试用例（如适用）。
 
-### 18.16 附录：与未来阶段的衔接
+### 26.16 附录：与未来阶段的衔接
 
 - **Phase 1+**：若引入 GPU compute 后端（`NG3` 当前禁止），本文件需补充 `wgpu` / `cuda-rs` / `vulkano` 等评估节；本轮不预留选型；
 - **Phase 1+**：若引入 3DGS 流水线（`NG2` 当前禁止），本文件需补充 Python / C++ 互操作评估节；本轮不预留选型；
-- **Phase 1+**：若 `GVPE-DOC-16` 通过的图 / 向量数据库候选浮现，本文件 §18.13 拒绝清单可逐项解除（需附许可证 + 性能 + 维护性评估）；
-- **Phase 1+**：若 Rust Edition 2024 在目标 MSRV 上稳定且 crate 生态适配，本文件 §18.2.1 升级 Edition 评估。
+- **Phase 1+**：若 `GVPE-DOC-16` 通过的图 / 向量数据库候选浮现，本文件 §26.13 拒绝清单可逐项解除（需附许可证 + 性能 + 维护性评估）；
+- **Phase 1+**：若 Rust Edition 2024 在目标 MSRV 上稳定且 crate 生态适配，本文件 §26.2.1 升级 Edition 评估。

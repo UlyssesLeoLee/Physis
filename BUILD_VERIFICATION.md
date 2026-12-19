@@ -1173,7 +1173,7 @@ cargo test -p gvpe-it
 
 - 声明含义:使用低于 Rust 1.98.1 的编译器消费本仓 crate,cargo 会直接拒绝
   (`package.rust-version` 不满足时报错),而不是编译到一半才失败;
-- 与既有政策的关系:`26_tech_selection.md` §18.2.3 的 MSRV 升级政策要求
+- 与既有政策的关系:`26_tech_selection.md` §26.2.3 的 MSRV 升级政策要求
   「旧 MSRV 维护期 6 个月」「在 release notes 与 CHANGELOG 显式提示」。本仓
   **尚无任何 git tag、无已发布版本**(§6.1 第 4 条),因此「维护期」目前没有
   实际发布物需要维护,但**发布前必须**在 release notes 与 `CHANGELOG.md`
