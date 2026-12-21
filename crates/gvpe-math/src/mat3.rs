@@ -19,6 +19,7 @@ pub struct Mat3 {
 
 // SAFETY: `Mat3` 仅含 `Vec3` 字段，标准布局，无 padding。
 unsafe impl Pod for Mat3 {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for Mat3 {}
 
 impl Mat3 {

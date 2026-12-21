@@ -23,6 +23,7 @@ pub struct Quat {
 
 // SAFETY: `Quat` 仅含 `f32` 字段，align(16) 无 padding，`bytemuck::Pod` 安全。
 unsafe impl Pod for Quat {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for Quat {}
 
 impl Quat {

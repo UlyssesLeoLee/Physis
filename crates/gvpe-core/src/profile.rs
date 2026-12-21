@@ -74,6 +74,7 @@ pub struct PhysicsProfile {
 
 // SAFETY: 所有字段为 `Pod`（f32 / u16 / u8），`_padding` 显式，无隐式 padding。
 unsafe impl Pod for PhysicsProfile {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for PhysicsProfile {}
 
 impl PhysicsProfile {

@@ -254,7 +254,9 @@ fn abi_snapshot_gvpe_transform_offsets() {
     let base = std::ptr::addr_of!(sample).cast::<u8>();
     let t_ptr = std::ptr::addr_of!(sample.translation).cast::<u8>();
     let r_ptr = std::ptr::addr_of!(sample.rotation).cast::<u8>();
+    // SAFETY: t_ptr 指向 `sample.translation`（`addr_of!` 不产生借用）,与 base 同属一次分配。
     let t_offset = unsafe { t_ptr.offset_from(base) } as usize;
+    // SAFETY: r_ptr 指向 `sample.rotation`（`addr_of!` 不产生借用）,与 base 同属一次分配。
     let r_offset = unsafe { r_ptr.offset_from(base) } as usize;
     assert_eq!(t_offset, 0, "translation 偏移应为 0, got {t_offset}");
     assert_eq!(

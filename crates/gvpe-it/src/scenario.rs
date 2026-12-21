@@ -35,6 +35,9 @@ impl StepScenario {
     /// # Safety
     ///
     /// 调用方负责 `StepScenario::drop` / `destroy` 释放 runtime。
+    ///
+    /// 另需保证 `desc` 在本次调用期间是存活的借用(函数内部只克隆它,不保留引用);
+    /// 返回的 `StepScenario` 独占新建的 runtime 句柄,调用方须在结束时 `destroy()`。
     pub unsafe fn from_descriptor(desc: &RuntimeDescriptor) -> Self {
         let expected = desc.body_count() as u32;
         let handle = GvpeRuntime::with_descriptor(desc.clone());
@@ -120,6 +123,8 @@ mod tests {
         let desc = IntegrationFixture::builder()
             .body_count(3)
             .build_descriptor();
+        // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+        // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
         let scenario = unsafe { StepScenario::from_descriptor(&desc) };
         assert_eq!(scenario.body_count(), 3, "body_count 应 = 3");
 
@@ -143,6 +148,8 @@ mod tests {
             .translation(Vec3::new(1.5, -2.5, 3.5))
             .rotation_ypr([0.1, 0.2, 0.3])
             .build_descriptor();
+        // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+        // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
         let scenario = unsafe { StepScenario::from_descriptor(&desc) };
 
         let actual = scenario.get_transform(0).expect("idx=0 应成功");
@@ -165,6 +172,8 @@ mod tests {
         let desc = IntegrationFixture::builder()
             .body_count(1)
             .build_descriptor();
+        // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+        // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
         let scenario = unsafe { StepScenario::from_descriptor(&desc) };
         let rc = scenario.get_transform(99);
         assert!(rc.is_err());

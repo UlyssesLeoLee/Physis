@@ -1237,6 +1237,12 @@ fn check_mock_flags(inner: &mut RuntimeInner) -> Option<FfiError> {
     None
 }
 
+/// mock 钩子:把句柄标记为已销毁,用于触发 `DanglingHandle` 错误码。
+///
+/// # Safety
+///
+/// `handle` 必须来自 `gvpe_ffi_runtime_create` 且尚未被 destroy;调用方需独占该句柄,
+/// 本次调用期间不得与其他线程并发访问同一 runtime。
 #[cfg(feature = "mock")]
 #[doc(hidden)]
 #[no_mangle]
@@ -1244,11 +1250,21 @@ pub unsafe extern "C" fn gvpe_ffi_mock_mark_destroyed(handle: *mut GvpeRuntime) 
     if handle.is_null() {
         return;
     }
+    // SAFETY: 上面的 null 检查已排除空指针;`handle` 来自 create 且未被 destroy 两次,
+    // 解引用得到存活的 `GvpeRuntime`。
     let runtime = unsafe { &mut *handle };
+    // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 的前提
+    // (句柄来自 create、未被 destroy 两次、本次调用独占)均已满足。
     let inner = unsafe { runtime.inner_mut() };
     inner.mock_mark_destroyed = true;
 }
 
+/// mock 钩子:注入一个 Core 错误码,用于验证 `Core` 错误路径。
+///
+/// # Safety
+///
+/// `handle` 必须来自 `gvpe_ffi_runtime_create` 且尚未被 destroy;调用方需独占该句柄,
+/// 本次调用期间不得与其他线程并发访问同一 runtime。
 #[cfg(feature = "mock")]
 #[doc(hidden)]
 #[no_mangle]
@@ -1256,11 +1272,21 @@ pub unsafe extern "C" fn gvpe_ffi_mock_inject_core_error(handle: *mut GvpeRuntim
     if handle.is_null() {
         return;
     }
+    // SAFETY: 上面的 null 检查已排除空指针;`handle` 来自 create 且未被 destroy 两次,
+    // 解引用得到存活的 `GvpeRuntime`。
     let runtime = unsafe { &mut *handle };
+    // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 的前提
+    // (句柄来自 create、未被 destroy 两次、本次调用独占)均已满足。
     let inner = unsafe { runtime.inner_mut() };
     inner.mock_inject_core_error = Some(code);
 }
 
+/// mock 钩子:让下一次 `step` 抛出 panic,用于验证 `catch_unwind` → `FfiError::Panic` 路径。
+///
+/// # Safety
+///
+/// `handle` 必须来自 `gvpe_ffi_runtime_create` 且尚未被 destroy;调用方需独占该句柄,
+/// 本次调用期间不得与其他线程并发访问同一 runtime。
 #[cfg(feature = "mock")]
 #[doc(hidden)]
 #[no_mangle]
@@ -1268,11 +1294,21 @@ pub unsafe extern "C" fn gvpe_ffi_mock_panic_on_next(handle: *mut GvpeRuntime) {
     if handle.is_null() {
         return;
     }
+    // SAFETY: 上面的 null 检查已排除空指针;`handle` 来自 create 且未被 destroy 两次,
+    // 解引用得到存活的 `GvpeRuntime`。
     let runtime = unsafe { &mut *handle };
+    // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 的前提
+    // (句柄来自 create、未被 destroy 两次、本次调用独占)均已满足。
     let inner = unsafe { runtime.inner_mut() };
     inner.mock_panic_on_next = true;
 }
 
+/// mock 钩子:开启一次性严格空 runtime 模式,用于验证 `EmptyRuntime` 错误路径。
+///
+/// # Safety
+///
+/// `handle` 必须来自 `gvpe_ffi_runtime_create` 且尚未被 destroy;调用方需独占该句柄,
+/// 本次调用期间不得与其他线程并发访问同一 runtime。
 #[cfg(feature = "mock")]
 #[doc(hidden)]
 #[no_mangle]
@@ -1280,7 +1316,11 @@ pub unsafe extern "C" fn gvpe_ffi_mock_strict_empty_once(handle: *mut GvpeRuntim
     if handle.is_null() {
         return;
     }
+    // SAFETY: 上面的 null 检查已排除空指针;`handle` 来自 create 且未被 destroy 两次,
+    // 解引用得到存活的 `GvpeRuntime`。
     let runtime = unsafe { &mut *handle };
+    // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 的前提
+    // (句柄来自 create、未被 destroy 两次、本次调用独占)均已满足。
     let inner = unsafe { runtime.inner_mut() };
     inner.mock_strict_empty_once = true;
 }
@@ -1739,6 +1779,8 @@ pub extern "C" fn gvpe_ffi_body_count(handle: *mut GvpeRuntime) -> i32 {
         }
         // SAFETY: 同 `gvpe_ffi_step` —— handle 有效,仅读取 body storage。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,此处只读 body storage。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -1787,6 +1829,8 @@ pub extern "C" fn gvpe_ffi_body_get_transform(
         }
         // SAFETY: handle 有效;仅读取 storage 与 out（写 out 单独走下方 unsafe 块）。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,此处只读 body storage。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -1850,6 +1894,8 @@ pub extern "C" fn gvpe_ffi_body_set_transform(
         }
         // SAFETY: handle 有效;仅取借用 mutate。transform 的解引用在下方单独 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -1922,6 +1968,8 @@ pub extern "C" fn gvpe_ffi_collision_query(
         }
         // SAFETY: handle 有效;仅取借用读 storage。query / out 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,此处只读 body storage。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2026,6 +2074,8 @@ pub extern "C" fn gvpe_ffi_step_advanced(
         }
         // SAFETY: handle 有效;仅取借用 mutate。params 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2123,6 +2173,8 @@ pub extern "C" fn gvpe_ffi_add_body(handle: *mut GvpeRuntime, desc: *const GvpeB
         }
         // SAFETY: handle 有效;仅取借用 mutate。desc 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2181,6 +2233,8 @@ pub extern "C" fn gvpe_ffi_remove_body(handle: *mut GvpeRuntime, body_idx: u32) 
         }
         // SAFETY: handle 有效;仅取借用 mutate。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2226,6 +2280,8 @@ pub extern "C" fn gvpe_ffi_set_gravity(handle: *mut GvpeRuntime, gx: f32, gy: f3
         }
         // SAFETY: handle 有效;仅取借用 mutate。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2285,6 +2341,8 @@ pub extern "C" fn gvpe_ffi_body_set_velocity(
         }
         // SAFETY: handle 有效;仅取借用 mutate。velocity 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2350,6 +2408,8 @@ pub extern "C" fn gvpe_ffi_body_get_velocity(
         }
         // SAFETY: handle 有效;仅读取 storage。out_velocity 的写入在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,此处只读 body storage。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2597,6 +2657,8 @@ pub extern "C" fn gvpe_ffi_step_world(
         // SAFETY: handle 有效;仅取借用 mutate。params / out_stats 的解引用在下方
         // unsafe 块,均在写入前完成校验。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2695,6 +2757,8 @@ pub extern "C" fn gvpe_ffi_body_set_inertia(
         }
         // SAFETY: handle 有效;仅取借用 mutate。inertia 的解引用在下方 unsafe 块。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // mock feature hook: DanglingHandle / Core / Panic three-way immediate return.
@@ -2861,6 +2925,8 @@ pub extern "C" fn gvpe_ffi_add_joint(handle: *mut GvpeRuntime, desc: *const Gvpe
         // SAFETY: handle 有效;仅取借用 mutate。desc 的解引用在下方 unsafe 块,
         // 在任何状态写入之前完成。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
 
         // SAFETY: 调用方保证 desc 指向至少 1 个 GvpeJointDesc 大小的有效可读
@@ -2932,6 +2998,8 @@ pub extern "C" fn gvpe_ffi_remove_joint(handle: *mut GvpeRuntime, joint_id: u32)
         }
         // SAFETY: handle 有效;仅取借用 mutate。
         let runtime = unsafe { &mut *handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&mut GvpeRuntime`;`inner_mut` 把 `inner`
+        // 裸指针还原成存活的 `&mut RuntimeInner`,本次调用独占该句柄故可变借用成立。
         let inner = unsafe { runtime.inner_mut() };
         if inner.joint(joint_id).is_none() {
             return Err(FfiError::InvalidArgument {
@@ -2965,6 +3033,8 @@ pub extern "C" fn gvpe_ffi_joint_count(handle: *mut GvpeRuntime, out_count: *mut
         }
         // SAFETY: handle 有效;仅取借用。
         let runtime = unsafe { &*handle };
+        // SAFETY: `runtime` 是上面拿到的有效 `&GvpeRuntime`;`inner_ref` 是 `inner_mut`
+        // 的只读对应,把 `inner` 裸指针还原成存活的 `&RuntimeInner`,此处只读 joint 表。
         let inner = unsafe { runtime.inner_ref() };
         let n = inner.joint_count();
         // SAFETY: 调用方保证 out_count 指向至少 1 个 u32 大小的有效可写内存,

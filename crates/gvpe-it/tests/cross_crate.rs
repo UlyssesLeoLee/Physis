@@ -83,6 +83,8 @@ fn case_it_02_core_to_ffi_data_flow() {
         .rotation_ypr([0.0, 0.0, 0.0])
         .build_descriptor();
 
+    // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+    // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
     checker.check_body_count_eq("body_count_one", 1, scenario.body_count() as u32);
 
@@ -108,6 +110,8 @@ fn case_it_03_ffi_error_codes_through_crate_boundary() {
     let desc = IntegrationFixture::builder()
         .body_count(1)
         .build_descriptor();
+    // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+    // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
 
     // happy path step
@@ -146,6 +150,8 @@ fn case_it_04_random_50_body_invariants() {
     let desc = IntegrationFixture::random_50();
     checker.check_body_count_eq("random_50_count", 50, desc.body_count() as u32);
 
+    // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+    // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
 
     // 50 次 step 全部成功
@@ -198,6 +204,8 @@ fn case_it_05_byte_layout_consistency() {
     );
 
     // 验证 rotation 字段偏移 = 12(translation 后)
+    // SAFETY: `GvpeTransform` 仅含 `f32` 数组字段,全零位模式是合法值
+    // (translation = [0.0; 3],rotation = [0.0; 4]),故 `mem::zeroed` 安全。
     let t: GvpeTransform = unsafe { mem::zeroed() };
     let translation_ptr = t.translation.as_ptr() as usize;
     let rotation_ptr = t.rotation.as_ptr() as usize;
@@ -209,6 +217,8 @@ fn case_it_05_byte_layout_consistency() {
         .body_count(1)
         .rotation_ypr([0.5, 0.6, 0.7])
         .build_descriptor();
+    // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+    // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
 
     let actual = scenario.get_transform(0).expect("idx=0 应成功");
@@ -235,6 +245,8 @@ fn case_it_06_end_to_end_round_trip() {
     let desc = IntegrationFixture::builder()
         .body_count(5)
         .build_descriptor();
+    // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+    // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
     checker.check_body_count_eq("round_trip_count", 5, scenario.body_count() as u32);
 
@@ -371,6 +383,8 @@ fn case_it_09_step_preserves_body_count() {
     let desc = IntegrationFixture::builder()
         .body_count(10)
         .build_descriptor();
+    // SAFETY: `desc` 是存活的 `RuntimeDescriptor` 借用,`from_descriptor` 只克隆它;
+    // 返回的 `StepScenario` 独占 runtime,由本用例末尾的 `destroy()` 负责释放。
     let scenario = unsafe { StepScenario::from_descriptor(&desc) };
     checker.check_body_count_eq("pre_step_count", 10, scenario.body_count() as u32);
 

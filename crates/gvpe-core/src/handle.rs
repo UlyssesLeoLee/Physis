@@ -17,6 +17,7 @@ pub struct BodyHandle {
 
 // SAFETY: 仅 u32 字段，标准布局。
 unsafe impl Pod for BodyHandle {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for BodyHandle {}
 
 impl BodyHandle {
@@ -60,7 +61,10 @@ pub struct ConstraintHandle {
     pub generation: u32,
 }
 
+// SAFETY: `ConstraintHandle` 是 `#[repr(C)]`，两个字段均为 `u32`（`Pod`），无 padding，
+// 故任意位模式都是合法值，`bytemuck::Pod` 成立。
 unsafe impl Pod for ConstraintHandle {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for ConstraintHandle {}
 
 impl ConstraintHandle {
@@ -97,7 +101,10 @@ pub struct IslandHandle(
     pub u32,
 );
 
+// SAFETY: `IslandHandle` 是 `#[repr(C)]`，唯一字段为 `u32`（`Pod`），无 padding，
+// 故任意位模式都是合法值，`bytemuck::Pod` 成立。
 unsafe impl Pod for IslandHandle {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for IslandHandle {}
 
 impl IslandHandle {

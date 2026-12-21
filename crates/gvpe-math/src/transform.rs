@@ -17,6 +17,7 @@ pub struct Transform {
 // SAFETY: `Vec3` 12 字节后由编译器插入 4 字节 padding，将 `rotation` 起始对齐到 16 字节；
 // 整体布局稳定，所有字段为 `Pod`，`bytemuck::Pod` 安全。
 unsafe impl Pod for Transform {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for Transform {}
 
 impl Transform {

@@ -21,6 +21,7 @@ pub struct Vec3 {
 
 // SAFETY: `Vec3` 仅含 `f32` 字段，标准布局，无 padding，`bytemuck::Pod` 安全。
 unsafe impl Pod for Vec3 {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for Vec3 {}
 
 impl Vec3 {

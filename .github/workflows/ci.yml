@@ -87,6 +87,32 @@ jobs:
       - name: Clippy (PR)
         run: cargo clippy --workspace --all-features --all-targets
 
+      # ==========================================================================
+      # unsafe 清单一致性门禁 (2026-12-21 新增)
+      #
+      # 两条互补的检查:
+      #   1. clippy 的 `undocumented_unsafe_blocks` —— **工具权威**判据:
+      #      每个 `unsafe { }` / `unsafe fn` / `unsafe impl` 的紧邻上一行必须有
+      #      含 `SAFETY:` 的注释。这两个 lint 属于 clippy 的 restriction 组,
+      #      **默认是 allow**,所以全局的 `RUSTFLAGS=-D warnings` 拦不住它们 ——
+      #      必须显式 `-D`。不显式 `-D` 时,全局 `-D warnings` 对 clippy 自身
+      #      的 lint 是不生效的。
+      #   2. `tools/check-unsafe-inventory.mjs` —— **登记一致性**判据:
+      #      实测 unsafe 块/fn/impl 数量必须与
+      #      `docs/04_detailed_design/62_unsafe_inventory.md` 里登记的基线块
+      #      完全一致,否则说明有人加了 unsafe 却没登记(或登记了已删除的)。
+      #
+      # 为什么第 2 条必须存在:本文件此前声称「所有 unsafe 块均有 SAFETY 注释」
+      # 且「CI 必跑 miri」,实测两者都不成立(54 处缺 SAFETY 注释;
+      # ci.yml 从不跑 miri)。本门禁把两条口头约定变成可执行检查。
+      # ==========================================================================
+      - name: unsafe 清单一致性门禁 (SAFETY 注释覆盖 + 登记基线)
+        run: |
+          cargo clippy --workspace --all-features --all-targets -- \
+            -D clippy::undocumented_unsafe_blocks \
+            -D clippy::missing_safety_doc
+          node tools/check-unsafe-inventory.mjs --repo .
+
       - name: Test (PR — all features)
         run: cargo test --workspace --all-features
 
@@ -204,6 +230,16 @@ jobs:
       - name: Clippy (all features, all targets, deny warnings)
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
 
+      # 与 pr-checks 同一条门禁:main / dev 上同样要拦住「unsafe 改了没登记」。
+      # `undocumented_unsafe_blocks` / `missing_safety_doc` 是 clippy restriction
+      # 组的 lint(默认 allow),`-D warnings` 不会自动启用,故必须显式 `-D`。
+      - name: unsafe 清单一致性门禁 (SAFETY 注释覆盖 + 登记基线)
+        run: |
+          cargo clippy --workspace --all-features --all-targets -- \
+            -D clippy::undocumented_unsafe_blocks \
+            -D clippy::missing_safety_doc
+          node tools/check-unsafe-inventory.mjs --repo .
+
       - name: Test (all combinations)
         run: |
           cargo test --workspace --all-features
@@ -311,3 +347,45 @@ jobs:
 
       - name: Test (smoke)
         run: cargo test --workspace --all-features --target ${{ matrix.target }} -- --test-threads=1
+
+  # ========== miri:unsafe 代码的未定义行为检查(main / dev)==========
+  #
+  # `62_unsafe_inventory.md` §4 声称「CI 必跑 miri」—— 2026-12-21 实测发现
+  # **ci.yml 从来没有 miri 步骤**,该表整列 ✅ 是未兑现的承诺。本 job 把它兑现。
+  #
+  # 两个必要的设计取舍:
+  #   1. **只跑 `--lib`**:`proptest` 只出现在 `tests/proptest_allocator.rs`
+  #      (独立集成测试目标)。proptest 在 miri 下是数量级灾难(每个 case 都要
+  #      解释执行),而它验的是分配器的逻辑正确性 —— 那部分由常规 `cargo test`
+  #      覆盖。`--lib` 跑的 `src/tests.rs` 才是**真正执行 unsafe 块**的那批
+  #      (arena 的裸指针写入 / 游标读写),正是 miri 该查的地方。
+  #   2. **清空 `RUSTFLAGS`**:全局 env 是 `RUSTFLAGS="-D warnings"`,而
+  #      `cargo miri setup` 会用同一份 RUSTFLAGS 去构建 std 的 miri sysroot,
+  #      std 内部的任何一条 warning 都会把 sysroot 构建搞挂(与本仓代码无关)。
+  #      故在本 job 内覆盖为空。
+  #
+  # 只在 main / dev 上跑:PR 门禁要在几分钟内给反馈,miri 的 sysroot 构建 +
+  # 解释执行要慢得多。
+  miri:
+    name: Miri (gvpe-memory unsafe 路径)
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly + miri)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+          components: miri
+
+      - name: Cache cargo registry
+        uses: Swatinem/rust-cache@v2
+
+      - name: miri test (gvpe-memory, lib target)
+        run: |
+          cargo +nightly miri setup
+          cargo +nightly miri test -p gvpe-memory --lib
+

@@ -321,6 +321,7 @@ fn case_13_full_7_code_matrix_regression() {
 
     // 2: DanglingHandle —— 在新句柄上 mark
     let h2 = gvpe_ffi::gvpe_ffi_runtime_create();
+    // SAFETY: h2 来自 create 且未销毁,指向有效的 `GvpeRuntime`。
     unsafe { gvpe_ffi::gvpe_ffi_mock_mark_destroyed(h2) };
     let r2 = gvpe_ffi_step(h2, 1.0 / 60.0);
     report.add(if r2 == DANGLING {
@@ -332,6 +333,7 @@ fn case_13_full_7_code_matrix_regression() {
 
     // 3: EmptyRuntime —— 严格模式 + 空 runtime
     let h3 = gvpe_ffi::gvpe_ffi_runtime_create();
+    // SAFETY: h3 来自 create 且未销毁,指向有效的 `GvpeRuntime`。
     unsafe { gvpe_ffi::gvpe_ffi_mock_strict_empty_once(h3) };
     let r3 = gvpe_ffi_step(h3, 1.0 / 60.0);
     report.add(if r3 == EMPTY {
@@ -357,6 +359,7 @@ fn case_13_full_7_code_matrix_regression() {
 
     // 5: Core
     let h5 = gvpe_ffi::gvpe_ffi_runtime_create();
+    // SAFETY: h5 来自 create 且未销毁,指向有效的 `GvpeRuntime`。
     unsafe { gvpe_ffi::gvpe_ffi_mock_inject_core_error(h5, 0) };
     let r5 = gvpe_ffi_step(h5, 1.0 / 60.0);
     report.add(if r5 == CORE {
@@ -368,6 +371,7 @@ fn case_13_full_7_code_matrix_regression() {
 
     // 6: Panic
     let h6 = gvpe_ffi::gvpe_ffi_runtime_create();
+    // SAFETY: h6 来自 create 且未销毁,指向有效的 `GvpeRuntime`。
     unsafe { gvpe_ffi::gvpe_ffi_mock_panic_on_next(h6) };
     let r6 = gvpe_ffi_step(h6, 1.0 / 60.0);
     report.add(if r6 == PANIC {

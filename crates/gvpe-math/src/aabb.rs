@@ -16,6 +16,7 @@ pub struct Aabb {
 
 // SAFETY: 仅含 `Vec3` 字段，标准布局。
 unsafe impl Pod for Aabb {}
+// SAFETY: 全零位模式是合法值（各字段为 0），`bytemuck::Zeroable` 成立。
 unsafe impl Zeroable for Aabb {}
 
 impl Aabb {
