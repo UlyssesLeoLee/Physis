@@ -1,0 +1,1505 @@
+{
+  "version": "v10.0",
+  "truthStatus": "DESIGNED_ONLY",
+  "truthNote": "入力（参考リポジトリ / 対象 Git / ローカル工程 / 要件）はすべて空。存在するもの_DESIGNED_ であり、_Implemented_ ではない。",
+  "containers": [
+    {
+      "id": "CT-SYS-01",
+      "kind": "System",
+      "name": "Online Order Fulfilment Platform",
+      "parentId": null,
+      "nodeIds": [],
+      "semanticNote": "論理システム境界。物理配置ではない。"
+    },
+    {
+      "id": "CT-BLD-01",
+      "kind": "Building",
+      "name": "Customer Facing",
+      "parentId": "CT-SYS-01",
+      "nodeIds": [],
+      "semanticNote": "利用者向我領域。"
+    },
+    {
+      "id": "CT-BLD-02",
+      "kind": "Building",
+      "name": "Order Core",
+      "parentId": "CT-SYS-01",
+      "nodeIds": [],
+      "semanticNote": "注文中核領域。"
+    },
+    {
+      "id": "CT-BLD-03",
+      "kind": "Building",
+      "name": "Fulfilment & Ops",
+      "parentId": "CT-SYS-01",
+      "nodeIds": [],
+      "semanticNote": "実行・運用領域。"
+    },
+    {
+      "id": "CT-FLR-01",
+      "kind": "Floor",
+      "name": "Web Storefront",
+      "parentId": "CT-BLD-01",
+      "nodeIds": [],
+      "semanticNote": "ストアフロント機能面。"
+    },
+    {
+      "id": "CT-FLR-02",
+      "kind": "Floor",
+      "name": "Customer Account",
+      "parentId": "CT-BLD-01",
+      "nodeIds": [],
+      "semanticNote": "アカウント機能面。"
+    },
+    {
+      "id": "CT-FLR-03",
+      "kind": "Floor",
+      "name": "Order Intake",
+      "parentId": "CT-BLD-02",
+      "nodeIds": [],
+      "semanticNote": "注文受付機能面。"
+    },
+    {
+      "id": "CT-FLR-04",
+      "kind": "Floor",
+      "name": "Payment",
+      "parentId": "CT-BLD-02",
+      "nodeIds": [],
+      "semanticNote": "決済機能面。"
+    },
+    {
+      "id": "CT-FLR-05",
+      "kind": "Floor",
+      "name": "Fulfilment",
+      "parentId": "CT-BLD-03",
+      "nodeIds": [],
+      "semanticNote": "フルフィルメント機能面。"
+    },
+    {
+      "id": "CT-RM-01",
+      "kind": "Room",
+      "name": "Storefront Room",
+      "parentId": "CT-FLR-01",
+      "nodeIds": [
+        "ND-0001",
+        "ND-0002"
+      ],
+      "semanticNote": "利用者接点。"
+    },
+    {
+      "id": "CT-RM-02",
+      "kind": "Room",
+      "name": "Account Room",
+      "parentId": "CT-FLR-02",
+      "nodeIds": [
+        "ND-0003"
+      ],
+      "semanticNote": "注文照会。"
+    },
+    {
+      "id": "CT-RM-03",
+      "kind": "Room",
+      "name": "Intake Room",
+      "parentId": "CT-FLR-03",
+      "nodeIds": [
+        "ND-0004",
+        "ND-0005",
+        "ND-0006",
+        "ND-0007",
+        "ND-0008"
+      ],
+      "semanticNote": "注文受付処理。"
+    },
+    {
+      "id": "CT-RM-04",
+      "kind": "Room",
+      "name": "Payment Room",
+      "parentId": "CT-FLR-04",
+      "nodeIds": [
+        "ND-0009",
+        "ND-0010",
+        "ND-0011"
+      ],
+      "semanticNote": "決済処理。"
+    },
+    {
+      "id": "CT-RM-05",
+      "kind": "Room",
+      "name": "Fulfilment Room",
+      "parentId": "CT-FLR-05",
+      "nodeIds": [
+        "ND-0012",
+        "ND-0013",
+        "ND-0014",
+        "ND-0015",
+        "ND-0016",
+        "ND-0017"
+      ],
+      "semanticNote": "履約処理。"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "ND-0001",
+      "kind": "Actor",
+      "name": "Customer",
+      "qualifiedName": "actor.customer",
+      "role": "下单主体",
+      "domainId": "Interaction",
+      "parentId": "CT-RM-01",
+      "portIds": [],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0002",
+      "kind": "Interface",
+      "name": "Storefront UI",
+      "qualifiedName": "web.storefront",
+      "role": "商品浏览与下单入口",
+      "domainId": "Interaction",
+      "parentId": "CT-RM-01",
+      "portIds": [
+        "PT-0001",
+        "PT-0002"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0003",
+      "kind": "Interface",
+      "name": "Account Portal",
+      "qualifiedName": "web.account",
+      "role": "订单查询与售后",
+      "domainId": "Interaction",
+      "parentId": "CT-RM-02",
+      "portIds": [
+        "PT-0003"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0004",
+      "kind": "Processor",
+      "name": "Order Intake Service",
+      "qualifiedName": "core.order.intake",
+      "role": "订单受理与编排",
+      "domainId": "Core",
+      "parentId": "CT-RM-03",
+      "portIds": [
+        "PT-0004",
+        "PT-0005",
+        "PT-0006"
+      ],
+      "properties": {
+        "criticality": "high",
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0005",
+      "kind": "Storage",
+      "name": "Order Store",
+      "qualifiedName": "core.order.store",
+      "role": "订单主数据持久化",
+      "domainId": "Data",
+      "parentId": "CT-RM-03",
+      "portIds": [
+        "PT-0007"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0006",
+      "kind": "Decision",
+      "name": "Stock Availability Check",
+      "qualifiedName": "core.order.stockcheck",
+      "role": "库存判定",
+      "domainId": "Core",
+      "parentId": "CT-RM-03",
+      "portIds": [
+        "PT-0008",
+        "PT-0009"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0007",
+      "kind": "Storage",
+      "name": "Inventory Store",
+      "qualifiedName": "core.inventory.store",
+      "role": "库存主数据",
+      "domainId": "Data",
+      "parentId": "CT-RM-03",
+      "portIds": [
+        "PT-0010"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0008",
+      "kind": "Interface",
+      "name": "Inventory API",
+      "qualifiedName": "core.inventory.api",
+      "role": "跨系统库存查询",
+      "domainId": "Core",
+      "parentId": "CT-RM-03",
+      "portIds": [
+        "PT-0011"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0009",
+      "kind": "Processor",
+      "name": "Payment Service",
+      "qualifiedName": "core.payment.service",
+      "role": "支付编排与幂等",
+      "domainId": "Core",
+      "parentId": "CT-RM-04",
+      "portIds": [
+        "PT-0012",
+        "PT-0013",
+        "PT-0014"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0010",
+      "kind": "Interface",
+      "name": "Payment Gateway",
+      "qualifiedName": "ext.payment.gateway",
+      "role": "外部支付通道",
+      "domainId": "External",
+      "parentId": "CT-RM-04",
+      "portIds": [
+        "PT-0015",
+        "PT-0016"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0011",
+      "kind": "Security",
+      "name": "Token Vault",
+      "qualifiedName": "sec.payment.vault",
+      "role": "支付凭据保管",
+      "domainId": "Security",
+      "parentId": "CT-RM-04",
+      "portIds": [
+        "PT-0017"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0012",
+      "kind": "Processor",
+      "name": "Fulfilment Service",
+      "qualifiedName": "ops.fulfilment.service",
+      "role": "履约编排与发运",
+      "domainId": "Operations",
+      "parentId": "CT-RM-05",
+      "portIds": [
+        "PT-0018",
+        "PT-0019",
+        "PT-0020"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0013",
+      "kind": "Message",
+      "name": "Order Event Bus",
+      "qualifiedName": "infra.order.bus",
+      "role": "订单事件异步总线",
+      "domainId": "Infrastructure",
+      "parentId": "CT-RM-05",
+      "portIds": [
+        "PT-0021",
+        "PT-0022"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0014",
+      "kind": "Storage",
+      "name": "Shipment Store",
+      "qualifiedName": "ops.shipment.store",
+      "role": "发运记录",
+      "domainId": "Data",
+      "parentId": "CT-RM-05",
+      "portIds": [
+        "PT-0023"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0015",
+      "kind": "Processor",
+      "name": "Notification Dispatcher",
+      "qualifiedName": "ops.notify.dispatcher",
+      "role": "通知派发",
+      "domainId": "Operations",
+      "parentId": "CT-RM-05",
+      "portIds": [
+        "PT-0024",
+        "PT-0025"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0016",
+      "kind": "Interface",
+      "name": "Email SMS Provider",
+      "qualifiedName": "ext.notify.provider",
+      "role": "外部通知通道",
+      "domainId": "External",
+      "parentId": "CT-RM-05",
+      "portIds": [
+        "PT-0026"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ND-0017",
+      "kind": "Agent",
+      "name": "Fraud Scorer",
+      "qualifiedName": "intel.fraud.scorer",
+      "role": "风险评分",
+      "domainId": "Intelligence",
+      "parentId": "CT-RM-05",
+      "portIds": [
+        "PT-0027",
+        "PT-0028"
+      ],
+      "properties": {
+        "status": "Designed",
+        "provenance": "atlas-authored"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    }
+  ],
+  "ports": [
+    {
+      "id": "PT-0001",
+      "nodeId": "ND-0002",
+      "name": "browse",
+      "direction": "In",
+      "type": "BrowseRequest"
+    },
+    {
+      "id": "PT-0002",
+      "nodeId": "ND-0002",
+      "name": "checkout",
+      "direction": "Out",
+      "type": "CheckoutRequest"
+    },
+    {
+      "id": "PT-0003",
+      "nodeId": "ND-0003",
+      "name": "orderList",
+      "direction": "In",
+      "type": "OrderListQuery"
+    },
+    {
+      "id": "PT-0004",
+      "nodeId": "ND-0004",
+      "name": "submitOrder",
+      "direction": "In",
+      "type": "OrderCommand"
+    },
+    {
+      "id": "PT-0005",
+      "nodeId": "ND-0004",
+      "name": "paymentRequest",
+      "direction": "Out",
+      "type": "PaymentRequest"
+    },
+    {
+      "id": "PT-0006",
+      "nodeId": "ND-0004",
+      "name": "orderEvent",
+      "direction": "Out",
+      "type": "OrderEvent"
+    },
+    {
+      "id": "PT-0007",
+      "nodeId": "ND-0005",
+      "name": "orderRecord",
+      "direction": "InOut",
+      "type": "OrderRecord"
+    },
+    {
+      "id": "PT-0008",
+      "nodeId": "ND-0006",
+      "name": "checkStock",
+      "direction": "In",
+      "type": "StockQuery"
+    },
+    {
+      "id": "PT-0009",
+      "nodeId": "ND-0006",
+      "name": "stockResult",
+      "direction": "Out",
+      "type": "StockResult"
+    },
+    {
+      "id": "PT-0010",
+      "nodeId": "ND-0007",
+      "name": "stockLevel",
+      "direction": "InOut",
+      "type": "StockLevel"
+    },
+    {
+      "id": "PT-0011",
+      "nodeId": "ND-0008",
+      "name": "inventoryLookup",
+      "direction": "InOut",
+      "type": "InventoryLookup"
+    },
+    {
+      "id": "PT-0012",
+      "nodeId": "ND-0009",
+      "name": "authorize",
+      "direction": "In",
+      "type": "PaymentAuthorization"
+    },
+    {
+      "id": "PT-0013",
+      "nodeId": "ND-0009",
+      "name": "tokenFetch",
+      "direction": "Out",
+      "type": "VaultToken"
+    },
+    {
+      "id": "PT-0014",
+      "nodeId": "ND-0009",
+      "name": "paymentResult",
+      "direction": "Out",
+      "type": "PaymentResult"
+    },
+    {
+      "id": "PT-0015",
+      "nodeId": "ND-0010",
+      "name": "chargeRequest",
+      "direction": "Out",
+      "type": "ChargeRequest"
+    },
+    {
+      "id": "PT-0016",
+      "nodeId": "ND-0010",
+      "name": "chargeResult",
+      "direction": "In",
+      "type": "ChargeResult"
+    },
+    {
+      "id": "PT-0017",
+      "nodeId": "ND-0011",
+      "name": "secret",
+      "direction": "InOut",
+      "type": "SecretRef"
+    },
+    {
+      "id": "PT-0018",
+      "nodeId": "ND-0012",
+      "name": "handleOrderPlaced",
+      "direction": "In",
+      "type": "OrderPlacedEvent"
+    },
+    {
+      "id": "PT-0019",
+      "nodeId": "ND-0012",
+      "name": "shipmentRecord",
+      "direction": "Out",
+      "type": "ShipmentRecord"
+    },
+    {
+      "id": "PT-0020",
+      "nodeId": "ND-0012",
+      "name": "notify",
+      "direction": "Out",
+      "type": "NotificationRequest"
+    },
+    {
+      "id": "PT-0021",
+      "nodeId": "ND-0013",
+      "name": "publish",
+      "direction": "In",
+      "type": "DomainEvent"
+    },
+    {
+      "id": "PT-0022",
+      "nodeId": "ND-0013",
+      "name": "subscribe",
+      "direction": "Out",
+      "type": "DomainEvent"
+    },
+    {
+      "id": "PT-0023",
+      "nodeId": "ND-0014",
+      "name": "shipmentRow",
+      "direction": "InOut",
+      "type": "ShipmentRow"
+    },
+    {
+      "id": "PT-0024",
+      "nodeId": "ND-0015",
+      "name": "dispatch",
+      "direction": "In",
+      "type": "NotificationRequest"
+    },
+    {
+      "id": "PT-0025",
+      "nodeId": "ND-0015",
+      "name": "providerCall",
+      "direction": "Out",
+      "type": "ProviderMessage"
+    },
+    {
+      "id": "PT-0026",
+      "nodeId": "ND-0016",
+      "name": "deliver",
+      "direction": "In",
+      "type": "ProviderMessage"
+    },
+    {
+      "id": "PT-0027",
+      "nodeId": "ND-0017",
+      "name": "scoreRequest",
+      "direction": "In",
+      "type": "ScoringInput"
+    },
+    {
+      "id": "PT-0028",
+      "nodeId": "ND-0017",
+      "name": "score",
+      "direction": "Out",
+      "type": "RiskScore"
+    }
+  ],
+  "edges": [
+    {
+      "id": "ED-0001",
+      "sourceId": "ND-0001",
+      "targetId": "ND-0002",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Control",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "browse / checkout",
+        "status": "Designed"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0002",
+      "sourceId": "ND-0002",
+      "targetId": "ND-0004",
+      "sourcePortId": "PT-0002",
+      "targetPortId": "PT-0004",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "POST /orders",
+        "status": "Designed",
+        "event": "OrderSubmitted"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0003",
+      "sourceId": "ND-0003",
+      "targetId": "ND-0004",
+      "sourcePortId": "PT-0003",
+      "targetPortId": "PT-0004",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "GET /orders",
+        "status": "Designed",
+        "event": "OrderLookup"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0004",
+      "sourceId": "ND-0004",
+      "targetId": "ND-0005",
+      "sourcePortId": "PT-0004",
+      "targetPortId": "PT-0007",
+      "type": "Data",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "persist order",
+        "status": "Designed",
+        "event": "OrderPersist"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0005",
+      "sourceId": "ND-0004",
+      "targetId": "ND-0006",
+      "sourcePortId": "PT-0004",
+      "targetPortId": "PT-0008",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "checkStock",
+        "status": "Designed",
+        "event": "StockCheck"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0006",
+      "sourceId": "ND-0006",
+      "targetId": "ND-0007",
+      "sourcePortId": "PT-0008",
+      "targetPortId": "PT-0010",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "read level",
+        "status": "Designed",
+        "event": "StockRead"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0007",
+      "sourceId": "ND-0004",
+      "targetId": "ND-0009",
+      "sourcePortId": "PT-0005",
+      "targetPortId": "PT-0012",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": "GR-0001",
+      "properties": {
+        "label": "authorize",
+        "status": "Designed",
+        "event": "PaymentRequest"
+      },
+      "requires": "StockSufficient",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0008",
+      "sourceId": "ND-0009",
+      "targetId": "ND-0011",
+      "sourcePortId": "PT-0013",
+      "targetPortId": "PT-0017",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "fetch token",
+        "status": "Designed",
+        "event": "VaultTokenFetch"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0009",
+      "sourceId": "ND-0009",
+      "targetId": "ND-0010",
+      "sourcePortId": "PT-0012",
+      "targetPortId": "PT-0015",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": "GR-0002",
+      "properties": {
+        "label": "charge",
+        "status": "Designed",
+        "event": "ChargeRequest"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0010",
+      "sourceId": "ND-0010",
+      "targetId": "ND-0009",
+      "sourcePortId": "PT-0016",
+      "targetPortId": "PT-0014",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": "GR-0003",
+      "properties": {
+        "label": "result",
+        "status": "Designed",
+        "event": "PaymentCaptured"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0011",
+      "sourceId": "ND-0004",
+      "targetId": "ND-0013",
+      "sourcePortId": "PT-0006",
+      "targetPortId": "PT-0021",
+      "type": "Asynchronous",
+      "directed": true,
+      "guardId": "GR-0005",
+      "properties": {
+        "label": "OrderPlaced",
+        "status": "Designed",
+        "event": "OrderPlaced"
+      },
+      "requires": "PaymentResult",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0012",
+      "sourceId": "ND-0013",
+      "targetId": "ND-0012",
+      "sourcePortId": "PT-0022",
+      "targetPortId": "PT-0018",
+      "type": "Asynchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "OrderPlaced",
+        "status": "Designed",
+        "event": "OrderPlaced"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0013",
+      "sourceId": "ND-0012",
+      "targetId": "ND-0014",
+      "sourcePortId": "PT-0019",
+      "targetPortId": "PT-0023",
+      "type": "Data",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "save shipment",
+        "status": "Designed",
+        "event": "ShipmentSave"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0014",
+      "sourceId": "ND-0012",
+      "targetId": "ND-0017",
+      "sourcePortId": "PT-0018",
+      "targetPortId": "PT-0027",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": "GR-0004",
+      "properties": {
+        "label": "risk score",
+        "status": "Designed",
+        "event": "RiskScoreRequest"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0015",
+      "sourceId": "ND-0012",
+      "targetId": "ND-0015",
+      "sourcePortId": "PT-0020",
+      "targetPortId": "PT-0024",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "notify",
+        "status": "Designed",
+        "event": "NotificationRequest"
+      },
+      "requires": "ShipmentCreated",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0016",
+      "sourceId": "ND-0015",
+      "targetId": "ND-0016",
+      "sourcePortId": "PT-0025",
+      "targetPortId": "PT-0026",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "deliver",
+        "status": "Designed",
+        "event": "ProviderDeliver"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0017",
+      "sourceId": "ND-0009",
+      "targetId": "ND-0013",
+      "sourcePortId": "PT-0014",
+      "targetPortId": "PT-0021",
+      "type": "Asynchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "PaymentCaptured",
+        "status": "Designed",
+        "event": "PaymentCaptured"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0018",
+      "sourceId": "ND-0012",
+      "targetId": "ND-0004",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Control",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "compensate: cancel order",
+        "status": "Designed",
+        "event": "OrderCompensationRequired"
+      },
+      "requires": "OrderCompensationRequired",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0019",
+      "sourceId": "ND-0012",
+      "targetId": "ND-0001",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Dependency",
+      "directed": false,
+      "guardId": null,
+      "properties": {
+        "label": "self-loop-ish reverse",
+        "status": "Designed",
+        "event": "FulfilmentAck"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0020",
+      "sourceId": "ND-0006",
+      "targetId": "ND-0004",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "stock result",
+        "status": "Designed",
+        "event": "StockResult"
+      },
+      "requires": "StockCheck",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0021",
+      "sourceId": "ND-0009",
+      "targetId": "ND-0004",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "payment result",
+        "status": "Designed",
+        "event": "PaymentResult"
+      },
+      "requires": "PaymentCaptured",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0022",
+      "sourceId": "ND-0014",
+      "targetId": "ND-0012",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "shipment created",
+        "status": "Designed",
+        "event": "ShipmentCreated"
+      },
+      "requires": "ShipmentCreated",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0023",
+      "sourceId": "ND-0004",
+      "targetId": "ND-0012",
+      "sourcePortId": null,
+      "targetPortId": null,
+      "type": "Control",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "request compensation",
+        "status": "Designed",
+        "event": "OrderCompensationRequired"
+      },
+      "requires": "OrderCompensationRequired",
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0024",
+      "sourceId": "ND-0006",
+      "targetId": "ND-0008",
+      "sourcePortId": "PT-0008",
+      "targetPortId": "PT-0011",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "inventory api",
+        "status": "Designed",
+        "event": "InventoryLookup"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "ED-0025",
+      "sourceId": "ND-0008",
+      "targetId": "ND-0006",
+      "sourcePortId": "PT-0011",
+      "targetPortId": "PT-0009",
+      "type": "Synchronous",
+      "directed": true,
+      "guardId": null,
+      "properties": {
+        "label": "stock level",
+        "status": "Designed",
+        "event": "StockLevelResult"
+      },
+      "verification": "NOT_TESTED",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    }
+  ],
+  "apis": [
+    {
+      "id": "API-0001",
+      "method": "POST",
+      "path": "/v1/orders",
+      "request": "OrderCommand",
+      "response": "OrderAccepted",
+      "errorCodes": [
+        "409 INSUFFICIENT_STOCK",
+        "422 VALIDATION_FAILED"
+      ],
+      "idempotency": "Idempotency-Key header required",
+      "authN": "Bearer (Token Vault 参照)",
+      "authZ": "customer:order:create",
+      "nodeId": "ND-0004",
+      "evidenceIds": [
+        "EV-0004"
+      ]
+    },
+    {
+      "id": "API-0002",
+      "method": "POST",
+      "path": "/v1/payments/authorize",
+      "request": "PaymentAuthorization",
+      "response": "PaymentResult",
+      "errorCodes": [
+        "402 PAYMENT_DECLINED",
+        "504 GATEWAY_TIMEOUT"
+      ],
+      "idempotency": "Idempotency-Key header required",
+      "authN": "mTLS + Bearer",
+      "authZ": "service:payment:authorize",
+      "nodeId": "ND-0009",
+      "evidenceIds": [
+        "EV-0004"
+      ]
+    },
+    {
+      "id": "API-0003",
+      "method": "GET",
+      "path": "/v1/orders/{orderId}",
+      "request": "OrderId",
+      "response": "OrderStatus",
+      "errorCodes": [
+        "404 ORDER_NOT_FOUND"
+      ],
+      "idempotency": "n/a (GET)",
+      "authN": "Bearer",
+      "authZ": "customer:order:read",
+      "nodeId": "ND-0004",
+      "evidenceIds": [
+        "EV-0004"
+      ]
+    },
+    {
+      "id": "API-0004",
+      "method": "GET",
+      "path": "/v1/inventory/{sku}",
+      "request": "Sku",
+      "response": "StockLevel",
+      "errorCodes": [
+        "404 SKU_NOT_FOUND"
+      ],
+      "idempotency": "n/a (GET)",
+      "authN": "service token",
+      "authZ": "service:inventory:read",
+      "nodeId": "ND-0008",
+      "evidenceIds": [
+        "EV-0004"
+      ]
+    }
+  ],
+  "dbTables": [
+    {
+      "id": "TB-0001",
+      "name": "orders",
+      "pk": "order_id",
+      "owner": "Order Intake Service",
+      "nodeId": "ND-0005",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "notNull": true
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "notNull": true
+        },
+        {
+          "name": "amount",
+          "type": "numeric"
+        },
+        {
+          "name": "idempotency_key",
+          "type": "text",
+          "notNull": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "notNull": true
+        }
+      ],
+      "evidenceIds": [
+        "EV-0005"
+      ]
+    },
+    {
+      "id": "TB-0002",
+      "name": "inventory_levels",
+      "pk": "sku",
+      "owner": "Inventory Store",
+      "nodeId": "ND-0007",
+      "columns": [
+        {
+          "name": "sku",
+          "type": "text",
+          "pk": true
+        },
+        {
+          "name": "available",
+          "type": "int",
+          "notNull": true
+        },
+        {
+          "name": "reserved",
+          "type": "int",
+          "notNull": true
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "notNull": true
+        }
+      ],
+      "evidenceIds": [
+        "EV-0005"
+      ]
+    },
+    {
+      "id": "TB-0003",
+      "name": "shipments",
+      "pk": "shipment_id",
+      "owner": "Fulfilment Service",
+      "nodeId": "ND-0014",
+      "columns": [
+        {
+          "name": "shipment_id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "notNull": true
+        },
+        {
+          "name": "carrier",
+          "type": "text"
+        },
+        {
+          "name": "shipped_at",
+          "type": "timestamptz"
+        }
+      ],
+      "evidenceIds": [
+        "EV-0005"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "DEC-0001",
+      "title": "注文受理と決済を別コンテキストに分割する",
+      "context": "在庫判定と決済の失敗モードが異なるため、同一トランザクション境界に置かない。",
+      "choice": "Order Intake Service と Payment Service を分離し、Payment 失敗時は補償イベントで戻す。",
+      "alternatives": [
+        "単一サービスに統合（ SCA 失敗時の影響範囲拡大 )"
+      ],
+      "consequences": "補償ワークフローが必須になる。4D/5D の Case 設計が支配的になる。",
+      "status": "Accepted",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DEC-0002",
+      "title": "イベントバスは At-Least-Once とし、受信側で冪等化する",
+      "context": "メッセージ重複Delivery と Out-of-Order が必ず発生する前提で設計する。",
+      "choice": "Bus は At-Least-Once、受信者は idempotency key で状態転移を 1 回だけ適用する。",
+      "alternatives": [
+        "Exactly-Once を要求（実装・運用コスト高）"
+      ],
+      "consequences": "重複ケース（DuplicateDelivery）が必須テストになる。",
+      "status": "Accepted",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "DEC-0003",
+      "title": "リスク評価の失敗は注文を止めない（劣化動作）",
+      "context": "リスク評価は補助判定であり、停止要因ではない。",
+      "choice": "Fraud Scorer timeout は Degraded 扱いとし、FraudDegraded イベントのみ発行する。",
+      "alternatives": [
+        "Fail-Closed（安全だが可用性を失う）"
+      ],
+      "consequences": "4D で Degraded 状態を明示的に表現する必要がある。",
+      "status": "Accepted",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "id": "WF-0001",
+      "name": "Order Fulfilment",
+      "steps": [
+        {
+          "seq": 1,
+          "nodeId": "ND-0004",
+          "action": "OrderSubmitted"
+        },
+        {
+          "seq": 2,
+          "nodeId": "ND-0006",
+          "action": "StockCheck"
+        },
+        {
+          "seq": 3,
+          "nodeId": "ND-0009",
+          "action": "PaymentRequest"
+        },
+        {
+          "seq": 4,
+          "nodeId": "ND-0013",
+          "action": "OrderPlaced"
+        },
+        {
+          "seq": 5,
+          "nodeId": "ND-0012",
+          "action": "Fulfilment"
+        },
+        {
+          "seq": 6,
+          "nodeId": "ND-0014",
+          "action": "ShipmentCreated"
+        }
+      ]
+    }
+  ],
+  "stateMachines": [
+    {
+      "id": "SM-0001",
+      "name": "Order Lifecycle",
+      "nodeId": "ND-0004",
+      "initial": "Idle",
+      "states": [
+        "Idle",
+        "Validating",
+        "StockChecking",
+        "Paying",
+        "Accepted",
+        "Rejected",
+        "Compensating",
+        "Completed"
+      ],
+      "transitions": [
+        {
+          "id": "TR-0001",
+          "from": "Idle",
+          "to": "Validating",
+          "event": "OrderSubmitted"
+        },
+        {
+          "id": "TR-0002",
+          "from": "Validating",
+          "to": "StockChecking",
+          "event": "ValidationPassed"
+        },
+        {
+          "id": "TR-0003",
+          "from": "StockChecking",
+          "to": "Paying",
+          "event": "StockSufficient",
+          "guardId": "GR-0002"
+        },
+        {
+          "id": "TR-0004",
+          "from": "StockChecking",
+          "to": "Rejected",
+          "event": "StockInsufficient"
+        },
+        {
+          "id": "TR-0005",
+          "from": "Paying",
+          "to": "Accepted",
+          "event": "PaymentCaptured",
+          "guardId": "GR-0003"
+        },
+        {
+          "id": "TR-0006",
+          "from": "Paying",
+          "to": "Compensating",
+          "event": "PaymentFailed"
+        },
+        {
+          "id": "TR-0007",
+          "from": "Compensating",
+          "to": "Rejected",
+          "event": "OrderCancelled"
+        },
+        {
+          "id": "TR-0008",
+          "from": "Accepted",
+          "to": "Completed",
+          "event": "ShipmentCreated"
+        }
+      ]
+    }
+  ]
+}

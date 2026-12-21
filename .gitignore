@@ -54,6 +54,17 @@ sanitizer-output/
 critcmp_out/
 bencher-output/
 
+# Node / npm dependencies and transient test build output
+# (5D Atlas v10.0 は npm 依存を持つ。node_modules を追跡すると 2700 ファイルが混入する)
+node_modules/
+.build-tests/
+npm-debug.log*
+
+# E2E 実行の生成物（非決定的: 実行ごとに差分が出るため追跡しない）
+# ソース本体 (tests/e2e/run-journeys.mjs) は追跡する。验收結論は QA_FINAL.md に記録。
+docs/gemarc-5d-atlas-v10.0/tests/e2e/journeys-report.json
+docs/gemarc-5d-atlas-v10.0/tests/e2e/screenshots/
+
 # Stray cargo build/check output (failed background runs)
 check*.out.txt
 check*.err.txt

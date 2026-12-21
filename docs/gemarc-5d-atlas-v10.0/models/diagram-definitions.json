@@ -1,0 +1,274 @@
+{
+  "version": "v10.0",
+  "diagrams": [
+    {
+      "id": "DG-0001",
+      "type": "UML_Class",
+      "title": "Order Domain Classes",
+      "elementIds": [
+        "ND-0004",
+        "ND-0005",
+        "ND-0006",
+        "ND-0009",
+        "ND-0012",
+        "ND-0014"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0005"
+      ]
+    },
+    {
+      "id": "DG-0002",
+      "type": "UML_Component",
+      "title": "Component Architecture",
+      "elementIds": [
+        "ND-0004",
+        "ND-0009",
+        "ND-0012",
+        "ND-0013",
+        "ND-0015"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0003",
+      "type": "UML_Package",
+      "title": "Bounded Contexts",
+      "elementIds": [
+        "ND-0004",
+        "ND-0009",
+        "ND-0012"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0004",
+      "type": "UML_Sequence",
+      "title": "Place Order Sequence",
+      "elementIds": [
+        "ND-0002",
+        "ND-0004",
+        "ND-0006",
+        "ND-0009",
+        "ND-0010",
+        "ND-0013",
+        "ND-0012"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0004"
+      ]
+    },
+    {
+      "id": "DG-0005",
+      "type": "UML_State",
+      "title": "Order Lifecycle",
+      "elementIds": [
+        "ND-0004"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0006"
+      ]
+    },
+    {
+      "id": "DG-0006",
+      "type": "UML_Activity",
+      "title": "Order Fulfilment Activity",
+      "elementIds": [
+        "ND-0004",
+        "ND-0006",
+        "ND-0009",
+        "ND-0012"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0007",
+      "type": "UML_Deployment",
+      "title": "Runtime Deployment",
+      "elementIds": [
+        "ND-0004",
+        "ND-0009",
+        "ND-0012",
+        "ND-0013"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0008",
+      "type": "UML_UseCase",
+      "title": "Customer Use Cases",
+      "elementIds": [
+        "ND-0001",
+        "ND-0002",
+        "ND-0003"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0001"
+      ]
+    },
+    {
+      "id": "DG-0009",
+      "type": "ER",
+      "title": "Order Data Model",
+      "elementIds": [
+        "ND-0005",
+        "ND-0007",
+        "ND-0014"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0005"
+      ]
+    },
+    {
+      "id": "DG-0010",
+      "type": "DFD",
+      "title": "Order Data Flow (L0)",
+      "elementIds": [
+        "ND-0002",
+        "ND-0004",
+        "ND-0009",
+        "ND-0012",
+        "ND-0016"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0011",
+      "type": "BPMN",
+      "title": "Order Fulfilment Process",
+      "elementIds": [
+        "ND-0004",
+        "ND-0009",
+        "ND-0012"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0012",
+      "type": "Security",
+      "title": "Trust Boundaries",
+      "elementIds": [
+        "ND-0002",
+        "ND-0004",
+        "ND-0009",
+        "ND-0011",
+        "ND-0010"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0013",
+      "type": "Network",
+      "title": "Service Network",
+      "elementIds": [
+        "ND-0002",
+        "ND-0004",
+        "ND-0009",
+        "ND-0010",
+        "ND-0013",
+        "ND-0016"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    },
+    {
+      "id": "DG-0014",
+      "type": "DataFlow",
+      "title": "Order Event Data Flow",
+      "elementIds": [
+        "ND-0004",
+        "ND-0013",
+        "ND-0012",
+        "ND-0014"
+      ],
+      "layout": {
+        "kind": "auto",
+        "positions": {}
+      },
+      "revision": "atlas-v10.0",
+      "evidenceIds": [
+        "EV-0002"
+      ]
+    }
+  ]
+}

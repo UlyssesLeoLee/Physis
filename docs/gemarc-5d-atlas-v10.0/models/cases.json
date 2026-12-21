@@ -1,0 +1,1107 @@
+{
+  "version": "v10.0",
+  "cases": [
+    {
+      "id": "CS-0001",
+      "kind": "Normal",
+      "name": "通常注文が成立する",
+      "origin": "DesignedSimulation",
+      "description": "在庫充足・決済成功・フルフィルメント完了まで 至る正常系。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "注文状態 Completed、ShipmentCreated が 1 件。注文履歴から状態を確認できる。",
+      "requirementIds": [
+        "REQ-001",
+        "REQ-006"
+      ],
+      "faults": []
+    },
+    {
+      "id": "CS-0002",
+      "kind": "Abnormal",
+      "name": "在庫不足で拒否される",
+      "origin": "DesignedSimulation",
+      "description": "在庫判定が false を返し OrderRejected。OrderPlaced は発行されない。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "注文状態 Rejected、OrderPlaced 0 件。",
+      "requirementIds": [
+        "REQ-004"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0006",
+          "type": "Fail",
+          "count": 1,
+          "mode": "BusinessReject",
+          "degradeEvent": "StockInsufficient"
+        }
+      ]
+    },
+    {
+      "id": "CS-0003",
+      "kind": "Boundary",
+      "name": "在庫がちょうど 1 件の境界",
+      "origin": "DesignedSimulation",
+      "description": "在庫数が要求数と等しい場合は充足とみなす。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "在庫充足と判定され決済へ進む。",
+      "requirementIds": [
+        "REQ-004"
+      ],
+      "faults": []
+    },
+    {
+      "id": "CS-0004",
+      "kind": "Concurrent",
+      "name": "同時注文が在庫を競合する",
+      "origin": "DesignedSimulation",
+      "description": "2 件が同時に在庫を取りAddon 1 件だけ成功する。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "片方のみ成立、もう片方は拒否。",
+      "requirementIds": [
+        "REQ-001"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0004",
+          "type": "ResourceExhaust",
+          "count": 2,
+          "mode": "CalleeDegrade",
+          "degradeEvent": "OrderBusy"
+        }
+      ]
+    },
+    {
+      "id": "CS-0005",
+      "kind": "Delay",
+      "name": "決済ゲートウェイが遅延する",
+      "origin": "DesignedSimulation",
+      "description": "決済応答が遅延するがタイムアウト未満。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "遅延時間内に完了し、Completed へ到達する。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Delay",
+          "delayMs": 1200,
+          "count": 1,
+          "mode": "CallerRetry"
+        }
+      ]
+    },
+    {
+      "id": "CS-0006",
+      "kind": "Timeout",
+      "name": "決済ゲートウェイがタイムアウトする",
+      "origin": "DesignedSimulation",
+      "description": "決済が 3 秒でタイムアウトしリトライへ入る。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "Waiting 状態になりリトライイベントが発生する。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Timeout",
+          "count": 1,
+          "mode": "CallerRetry"
+        }
+      ]
+    },
+    {
+      "id": "CS-0007",
+      "kind": "Timeout",
+      "name": "リスク評価がタイムアウトする（劣化）",
+      "origin": "DesignedSimulation",
+      "description": "Fraud Scorer が 2 秒でタイムアウト。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "注文は Failed にならず、FraudDegraded が 1 件記録される。",
+      "requirementIds": [
+        "REQ-005"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0017",
+          "type": "Timeout",
+          "count": 1,
+          "mode": "CalleeDegrade",
+          "degradeEvent": "RiskScoreTimeout"
+        }
+      ]
+    },
+    {
+      "id": "CS-0008",
+      "kind": "DuplicateDelivery",
+      "name": "イベントが重複配送される",
+      "origin": "DesignedSimulation",
+      "description": "OrderPlaced が 2 回届く。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "冪等性により状態転移と副作用は 1 回だけ適用される。",
+      "requirementIds": [
+        "REQ-002"
+      ],
+      "faults": [
+        {
+          "targetEdgeId": "ED-0012",
+          "type": "Duplicate",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "CS-0009",
+      "kind": "OutOfOrder",
+      "name": "イベントが順序不同で届く",
+      "origin": "DesignedSimulation",
+      "description": "PaymentCaptured が OrderPlaced より先に届く。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "早期イベントは保留され、正しい順序で適用される。",
+      "requirementIds": [
+        "REQ-002"
+      ],
+      "faults": [
+        {
+          "targetEdgeId": "ED-0011",
+          "type": "OutOfOrder",
+          "count": 1
+        }
+      ],
+      "ordering": {
+        "nodeId": "ND-0013",
+        "waitsFor": "OrderPlaced"
+      }
+    },
+    {
+      "id": "CS-0010",
+      "kind": "FailurePropagation",
+      "name": "決済失敗が上流へ伝播する",
+      "origin": "DesignedSimulation",
+      "description": "決済失敗で Order Intake が Failed へ。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "Order Intake が Failed、補償要求が発行される。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Fail",
+          "count": 3,
+          "mode": "CallerRetry"
+        }
+      ]
+    },
+    {
+      "id": "CS-0011",
+      "kind": "Retry",
+      "name": "リトライで回復する",
+      "origin": "DesignedSimulation",
+      "description": "1 回失敗後 2 回目に成功。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "Recovered または Completed へ到達し、リトライ回数が記録される。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Fail",
+          "count": 1,
+          "mode": "CallerRetry"
+        }
+      ]
+    },
+    {
+      "id": "CS-0012",
+      "kind": "Recovery",
+      "name": "補償により回復する",
+      "origin": "DesignedSimulation",
+      "description": "決済全滅後、フルフィルメントが注文を取り消す。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "OrderCompensationRequired と OrderCancelled が発生し、Recovered へ。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Fail",
+          "count": 5,
+          "mode": "CallerRetry"
+        }
+      ]
+    },
+    {
+      "id": "CS-0013",
+      "kind": "Compensation",
+      "name": "補償 Edge が元の Edge を残す",
+      "origin": "DesignedSimulation",
+      "description": "補償は別 Edge として発行され、元の ED-0009 は削除されない。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "元 Edge は存在し、補償 Edge が追加されている。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Fail",
+          "count": 5,
+          "mode": "CallerRetry"
+        }
+      ]
+    },
+    {
+      "id": "CS-0014",
+      "kind": "ResourceContention",
+      "name": "イベントバスが飽和する",
+      "origin": "DesignedSimulation",
+      "description": "バス遅延でフルフィルメントが遅れて開始する。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "Waiting 状態で待ち，随即失敗には至らない。",
+      "requirementIds": [
+        "REQ-001"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0013",
+          "type": "ResourceExhaust",
+          "count": 1,
+          "mode": "CalleeDegrade",
+          "degradeEvent": "BusCongested"
+        }
+      ]
+    },
+    {
+      "id": "CS-0015",
+      "kind": "Combined",
+      "name": "複合障害（決済 timeout + 通知失敗）",
+      "origin": "DesignedSimulation",
+      "description": "決済はリトライで回復するが通知は失敗する。",
+      "trigger": {
+        "nodeId": "ND-0004",
+        "event": "OrderSubmitted"
+      },
+      "expectedOutcome": "注文は Completed、通知のみ Failed。",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "faults": [
+        {
+          "targetNodeId": "ND-0010",
+          "type": "Timeout",
+          "count": 1,
+          "mode": "CallerRetry"
+        },
+        {
+          "targetNodeId": "ND-0016",
+          "type": "Fail",
+          "count": 1,
+          "mode": "CalleeDegrade",
+          "degradeEvent": "ProviderFailed"
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "RL-0001",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "OrderSubmitted"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "注文受付サービスが注文を受ける。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0002",
+      "scope": {
+        "nodeIds": [
+          "ND-0006"
+        ]
+      },
+      "when": {
+        "event": "StockCheck"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "StockSufficient",
+        "emitTo": "ND-0004",
+        "altEmit": "StockInsufficient"
+      },
+      "timeoutMs": 2000,
+      "description": "在庫判定を実行し、充足なら StockSufficient / 不足なら StockInsufficient を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0007",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "StockInsufficient"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "OrderRejected",
+        "emitTo": "ND-0004"
+      },
+      "description": "在庫不足で明示的に拒否。OrderPlaced は発行しない。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0020",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "StockSufficient"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "在庫充足で決済へ進む。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0021",
+      "scope": {
+        "nodeIds": [
+          "ND-0006"
+        ]
+      },
+      "when": {
+        "event": "StockRead"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "在庫ストア読み取り。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0003",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentRequest"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "timeoutMs": 3000,
+      "retry": {
+        "max": 2,
+        "backoffMs": [
+          500,
+          1500
+        ],
+        "origin": "PaymentRequest"
+      },
+      "description": "決済サービスが入力を受け付け、ゲートウェイへ呼び出す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0004",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "Timeout"
+      },
+      "then": {
+        "setState": "Waiting"
+      },
+      "retry": {
+        "max": 2,
+        "backoffMs": [
+          500,
+          1500
+        ],
+        "origin": "PaymentRequest"
+      },
+      "description": "ゲートウェイが応答しない。待機状態でバックオフし、リトライ回数を消化する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0005",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentFailed"
+      },
+      "then": {
+        "setState": "Waiting"
+      },
+      "retry": {
+        "max": 2,
+        "backoffMs": [
+          500,
+          1500
+        ],
+        "origin": "PaymentRequest"
+      },
+      "description": "決済失敗。有界リトライへ入る。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0029",
+      "scope": {
+        "nodeIds": [
+          "ND-0010"
+        ]
+      },
+      "when": {
+        "event": "ChargeRequest"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "PaymentCaptured",
+        "emitTo": "ND-0009"
+      },
+      "description": "ゲートウェイが課金を成功させ、結果を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0030",
+      "scope": {
+        "nodeIds": [
+          "ND-0010"
+        ]
+      },
+      "when": {
+        "event": "PaymentFailed"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "PaymentFailed",
+        "emitTo": "ND-0009"
+      },
+      "description": "ゲートウェイが課金を失敗させ、呼び出し側へ失敗を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0017",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentCaptured"
+      },
+      "then": {
+        "setState": "Completed",
+        "emit": "PaymentResult",
+        "emitTo": "ND-0004"
+      },
+      "description": "決済成功。注文側へ結果を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0018",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "PaymentResult"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "決済結果を受領。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0025",
+      "scope": {
+        "nodeIds": [
+          "ND-0009"
+        ]
+      },
+      "when": {
+        "event": "PaymentRetryExhausted"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "OrderCompensationRequired",
+        "emitTo": "ND-0004"
+      },
+      "description": "リトライ全滅。補償を要求する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0026",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "OrderCompensationRequired"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "OrderCompensationRequired",
+        "emitTo": "ND-0012"
+      },
+      "description": "注文側がフルフィルメントへ補償を依頼する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0006",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "OrderCompensationRequired"
+      },
+      "then": {
+        "setState": "Recovered",
+        "emit": "OrderCancelled",
+        "emitTo": "ND-0004"
+      },
+      "description": "フルフィルメントが注文を取り消し、回復状態へ。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0027",
+      "scope": {
+        "nodeIds": [
+          "ND-0004"
+        ]
+      },
+      "when": {
+        "event": "OrderCancelled"
+      },
+      "then": {
+        "setState": "Rejected"
+      },
+      "description": "補償完了で注文は不成立。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0008",
+      "scope": {
+        "nodeIds": [
+          "ND-0013"
+        ]
+      },
+      "when": {
+        "event": "OrderPlaced"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "OrderPlaced",
+        "emitTo": "ND-0012"
+      },
+      "description": "イベントバスが OrderPlaced を配送する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0019",
+      "scope": {
+        "nodeIds": [
+          "ND-0013"
+        ]
+      },
+      "when": {
+        "event": "PaymentCaptured"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "バスが決済成立イベントを受信。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0009",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "OrderPlaced"
+      },
+      "then": {
+        "setState": "Running",
+        "emit": "ShipmentCreated",
+        "emitTo": "ND-0014"
+      },
+      "description": "フルフィルメントが注文を処理し、発送記録を保存する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0014",
+      "scope": {
+        "nodeIds": [
+          "ND-0014"
+        ]
+      },
+      "when": {
+        "event": "ShipmentCreated"
+      },
+      "then": {
+        "setState": "Completed",
+        "emit": "ShipmentCreated",
+        "emitTo": "ND-0012"
+      },
+      "description": "発送記録が確定し、完了を返す。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0024",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "ShipmentCreated"
+      },
+      "then": {
+        "setState": "Completed"
+      },
+      "description": "発送確定でフルフィルメント完了。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0010",
+      "scope": {
+        "nodeIds": [
+          "ND-0017"
+        ]
+      },
+      "when": {
+        "event": "RiskScoreRequest"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "timeoutMs": 2000,
+      "description": "リスク評価を実行。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0011",
+      "scope": {
+        "nodeIds": [
+          "ND-0017"
+        ]
+      },
+      "when": {
+        "event": "RiskScoreTimeout"
+      },
+      "then": {
+        "setState": "Failed",
+        "emit": "FraudDegraded",
+        "emitTo": "ND-0012"
+      },
+      "description": "評価がタイムアウト。劣化イベントのみ発行し、流程は継続する。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0023",
+      "scope": {
+        "nodeIds": [
+          "ND-0012"
+        ]
+      },
+      "when": {
+        "event": "FraudDegraded"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "description": "劣化通知を受領してもフルフィルメントは継続。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0012",
+      "scope": {
+        "nodeIds": [
+          "ND-0015"
+        ]
+      },
+      "when": {
+        "event": "NotificationRequest"
+      },
+      "then": {
+        "setState": "Running"
+      },
+      "timeoutMs": 5000,
+      "description": "通知派発。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0022",
+      "scope": {
+        "nodeIds": [
+          "ND-0016"
+        ]
+      },
+      "when": {
+        "event": "ProviderDeliver"
+      },
+      "then": {
+        "setState": "Completed",
+        "emit": "NotificationSent",
+        "emitTo": "ND-0015"
+      },
+      "description": "外部プロバイダが配信完了。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    },
+    {
+      "id": "RL-0013",
+      "scope": {
+        "nodeIds": [
+          "ND-0015"
+        ]
+      },
+      "when": {
+        "event": "NotificationSent"
+      },
+      "then": {
+        "setState": "Completed"
+      },
+      "description": "通知完了。",
+      "evidenceIds": [
+        "EV-0003"
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "id": "TC-0001",
+      "kind": "IT",
+      "title": "通常注文が成立する",
+      "requirementIds": [
+        "REQ-001"
+      ],
+      "caseIds": [
+        "CS-0001"
+      ],
+      "preconditions": [
+        "在庫 3 個",
+        "決済ゲートウェイ正常"
+      ],
+      "steps": [
+        "注文を送信する"
+      ],
+      "expected": "注文状態 Completed / ShipmentCreated 1 件",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0002",
+      "kind": "IT",
+      "title": "在庫不足で拒否される",
+      "requirementIds": [
+        "REQ-004"
+      ],
+      "caseIds": [
+        "CS-0002"
+      ],
+      "preconditions": [
+        "在庫 0 個"
+      ],
+      "steps": [
+        "注文を送信する"
+      ],
+      "expected": "409 / OrderPlaced 0 件",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0003",
+      "kind": "IT",
+      "title": "冪等キーで重複請求されない",
+      "requirementIds": [
+        "REQ-002"
+      ],
+      "caseIds": [
+        "CS-0008"
+      ],
+      "preconditions": [
+        "同一 idempotencyKey"
+      ],
+      "steps": [
+        "2 回送信する"
+      ],
+      "expected": "課金は 1 回のみ",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0004",
+      "kind": "IT",
+      "title": "順序不同イベントが保留される",
+      "requirementIds": [
+        "REQ-002"
+      ],
+      "caseIds": [
+        "CS-0009"
+      ],
+      "preconditions": [
+        "总线遅延"
+      ],
+      "steps": [
+        "PaymentCaptured を先行させる"
+      ],
+      "expected": "正しい順序で適用される",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0005",
+      "kind": "ST",
+      "title": "決済タイムアウトでリトライする",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "caseIds": [
+        "CS-0006"
+      ],
+      "preconditions": [
+        "ゲートウェイ無応答"
+      ],
+      "steps": [
+        "注文を送信する"
+      ],
+      "expected": "Waiting + リトライイベント",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0006",
+      "kind": "ST",
+      "title": "リトライ全滅で補償が走る",
+      "requirementIds": [
+        "REQ-003"
+      ],
+      "caseIds": [
+        "CS-0012"
+      ],
+      "preconditions": [
+        "ゲートウェイ恒久失敗"
+      ],
+      "steps": [
+        "注文を送信する"
+      ],
+      "expected": "OrderCompensationRequired → OrderCancelled",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0007",
+      "kind": "ST",
+      "title": "リスク評価 timeout でも注文は継続する",
+      "requirementIds": [
+        "REQ-005"
+      ],
+      "caseIds": [
+        "CS-0007"
+      ],
+      "preconditions": [
+        "Fraud Scorer 無応答"
+      ],
+      "steps": [
+        "注文を送信する"
+      ],
+      "expected": "Failed にならず FraudDegraded 1 件",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0008",
+      "kind": "UAT",
+      "title": "注文履歴から状態を確認できる",
+      "requirementIds": [
+        "REQ-006"
+      ],
+      "caseIds": [
+        "CS-0001"
+      ],
+      "preconditions": [
+        "注文済み"
+      ],
+      "steps": [
+        "注文履歴を開く"
+      ],
+      "expected": "ScreenState が取得できる",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0009",
+      "kind": "UT",
+      "title": "エッジ重複判定",
+      "requirementIds": [
+        "REQ-002"
+      ],
+      "caseIds": [],
+      "preconditions": [],
+      "steps": [
+        "同一 (source,target,type) の Edge を追加"
+      ],
+      "expected": "MultiEdge として保持",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0010",
+      "kind": "UT",
+      "title": "自己ループ検出",
+      "requirementIds": [],
+      "caseIds": [],
+      "preconditions": [],
+      "steps": [
+        "source==target の Edge を追加"
+      ],
+      "expected": "SelfLoop として保持",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0011",
+      "kind": "UT",
+      "title": "干渉は FactGraph を変更しない",
+      "requirementIds": [],
+      "caseIds": [],
+      "preconditions": [],
+      "steps": [
+        "InsertElement 干渉を適用"
+      ],
+      "expected": "FactGraph の Edge 集合は不変",
+      "status": "NOT_TESTED"
+    },
+    {
+      "id": "TC-0012",
+      "kind": "IT",
+      "title": "イベント再生が 3 回一致する",
+      "requirementIds": [],
+      "caseIds": [
+        "CS-0001"
+      ],
+      "preconditions": [
+        "同一シード"
+      ],
+      "steps": [
+        "3 回再生"
+      ],
+      "expected": "3 回とも同一 Trace",
+      "status": "NOT_TESTED"
+    }
+  ]
+}

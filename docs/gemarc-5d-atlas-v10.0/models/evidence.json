@@ -1,0 +1,69 @@
+{
+  "version": "v10.0",
+  "evidence": [
+    {
+      "id": "EV-0001",
+      "kind": "Document",
+      "locator": "docs/ja-JP/00_requirements.md#REQ-001",
+      "revision": "atlas-v10.0",
+      "excerpt": "REQ-001 は本図集内で定義された Designed 要件である。",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0002",
+      "kind": "Document",
+      "locator": "docs/ja-JP/02_architecture.md#arch-orders",
+      "revision": "atlas-v10.0",
+      "excerpt": "Architecture decision: order fulfilment split by bounded context.",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0003",
+      "kind": "Document",
+      "locator": "docs/ja-JP/15_case_list.md#CS-0001",
+      "revision": "atlas-v10.0",
+      "excerpt": "Normal case trace is produced by the deterministic simulator.",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0004",
+      "kind": "Document",
+      "locator": "docs/ja-JP/07_api.md#api-order-create",
+      "revision": "atlas-v10.0",
+      "excerpt": "API contract for order creation (designed).",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0005",
+      "kind": "Document",
+      "locator": "docs/ja-JP/09_er.md#er-orders",
+      "revision": "atlas-v10.0",
+      "excerpt": "ER model for order / payment / shipment (designed).",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0006",
+      "kind": "Document",
+      "locator": "docs/ja-JP/10_state.md#sm-order",
+      "revision": "atlas-v10.0",
+      "excerpt": "Order state machine transitions.",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0007",
+      "kind": "Document",
+      "locator": "models/prototype.json",
+      "revision": "atlas-v10.0",
+      "excerpt": "Prototype screens and Action DSL (designed, mock data only).",
+      "authoredByAtlas": true
+    },
+    {
+      "id": "EV-0008",
+      "kind": "Document",
+      "locator": "docs/ja-JP/14_test_design.md",
+      "revision": "atlas-v10.0",
+      "excerpt": "Test design and case list.",
+      "authoredByAtlas": true
+    }
+  ]
+}

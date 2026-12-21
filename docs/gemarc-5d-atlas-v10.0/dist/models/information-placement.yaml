@@ -1,0 +1,33 @@
+# 情報配置マトリクス（v10 requirements_and_information_architecture.placement）
+# 0D は内部存在性ゲートでページを持たない。Prototype は第 6 次元ではない。
+# 注意: 実行時の MODEL.placement と同一の値を構造化して保持する（コメント依存にしない）。
+version: "v10.0"
+placement:
+  - dimension: "0D"
+    page: "(none)"
+    purpose: "内部存在性门禁，不制作独立页面"
+    nav: false
+  - dimension: "1D"
+    page: "#/d1"
+    purpose: "Prompt 生成・編集・検証・コピー・差分・エクスポート"
+    nav: true
+  - dimension: "2D"
+    page: "#/d2"
+    purpose: "全要素無限キャンバス + 独立專業図レビュー"
+    nav: true
+  - dimension: "3D"
+    page: "#/d3"
+    purpose: "空間グラフ理論シーン"
+    nav: true
+  - dimension: "4D"
+    page: "#/d4"
+    purpose: "同一シーン上のイベントトレース再生"
+    nav: true
+  - dimension: "5D"
+    page: "#/d5"
+    purpose: "干渉・分岐・因果説明ラボ"
+    nav: true
+  - dimension: "Prototype"
+    page: "#/prototype"
+    purpose: "Konva 多タブプロトタイプ作業区（独立第六次元の次元ではない）"
+    nav: true
