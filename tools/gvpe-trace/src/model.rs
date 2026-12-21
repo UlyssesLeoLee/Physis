@@ -28,6 +28,40 @@ pub fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// 「设计文档宇宙」之外的自带交付物目录（相对仓库根，`/` 分隔，末尾带 `/`）。
+///
+/// `docs/gemarc-5d-atlas-v9.0/` 与 `docs/gemarc-5d-atlas-v10.0/` 是 5D 设计图集 /
+/// 工程图集 —— **自带目录结构与章节编号的独立交付物**，与 `GVPE-DOC-NN` 设计文档
+/// 体系不是一回事：
+///
+/// - 章节号（`00`–`17`、`D1`–`D5`）是**图集内部章节号**，不是设计文档号。纳入索引
+///   必然与 `00_foundation` … `04_detailed_design` 的编号撞号 ⇒ T2 误报。
+/// - 文内路径（`src/model/factory.ts`、`docs/00_requirements.md`）按**图集自身目录**
+///   相对；门禁按仓库根解析（T9）或按所在目录解析（T10），基准不同 ⇒ 必然落空。
+///
+/// **实测（2026-12-20）**：atlas 分支合入后门禁由 0 error 变 **34 error**
+/// （T2 18 / T9 5 / T10 11），并使 `gate_mutation` 的
+/// `real_repo_content_is_clean_of_error_findings` 变红 ⇒ CI 8 个 job 里 7 个全红
+/// （唯一绿的是只跑 `gvpe-it` + `gvpe-mock` 的 Integration Tests）。
+///
+/// 图集自身的一致性由**它自带的门禁**负责（v9.0 `tools/verify-atlas.mjs`；
+/// v10.0 `tools/` 下 8 个脚本 + `QA_FINAL.md`），不在本门禁管辖范围。
+pub const OUT_OF_UNIVERSE_DOC_DIRS: [&str; 2] =
+    ["docs/gemarc-5d-atlas-v9.0/", "docs/gemarc-5d-atlas-v10.0/"];
+
+/// 判定一个**相对仓库根**的路径是否落在「设计文档宇宙」之外。
+///
+/// 路径分隔符在此统一归一（`slash_path`）：Windows 上 `rel_path` 产出的是
+/// `\` 分隔的路径，直接做前缀匹配会**静默失效** —— 这正是本函数必须自己
+/// 归一而不是依赖调用方的原因。
+#[must_use]
+pub fn is_out_of_universe(rel: &Path) -> bool {
+    let text = slash_path(rel);
+    OUT_OF_UNIVERSE_DOC_DIRS
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
 /// 文档世代。
 ///
 /// 现行世代（`docs/00_foundation` … `docs/06_process`）与归档世代
@@ -303,5 +337,55 @@ impl Rule {
             Self::BrokenDocPath,
             Self::BrokenMarkdownLink,
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_out_of_universe, OUT_OF_UNIVERSE_DOC_DIRS};
+    use crate::doc_index::parse_doc_id;
+    use std::path::Path;
+
+    #[test]
+    fn out_of_universe_matches_only_the_atlas_artifact_dirs() {
+        assert!(is_out_of_universe(Path::new(
+            "docs/gemarc-5d-atlas-v9.0/D1-domain.md"
+        )));
+        assert!(is_out_of_universe(Path::new(
+            "docs/gemarc-5d-atlas-v10.0/docs/ja-JP/00_requirements.md"
+        )));
+        // 设计文档宇宙内的路径不得被排除
+        assert!(!is_out_of_universe(Path::new(
+            "docs/02_modules/07_solver_design.md"
+        )));
+        assert!(!is_out_of_universe(Path::new(
+            "docs/00_foundation/00_vision.md"
+        )));
+        // 工具自身产物目录是另一条排除规则（doc_index::walk 内联处理），不在此列
+        assert!(!is_out_of_universe(Path::new(
+            "docs/07_traceability/TRACEABILITY.md"
+        )));
+        assert_eq!(OUT_OF_UNIVERSE_DOC_DIRS.len(), 2);
+    }
+
+    #[test]
+    fn out_of_universe_normalises_windows_separators() {
+        // Windows 上 `rel_path` 产出 `\` 分隔路径；不归一就会**静默漏判**，
+        // 于是 atlas 又会被纳入编号索引 ⇒ T2 误报复发。
+        assert!(is_out_of_universe(Path::new(
+            r"docs\gemarc-5d-atlas-v10.0\docs\ja-JP\00_requirements.md"
+        )));
+        assert!(!is_out_of_universe(Path::new(
+            r"docs\00_foundation\00_vision.md"
+        )));
+    }
+
+    #[test]
+    fn atlas_chapter_numbers_would_collide_with_design_doc_ids() {
+        // 排除是必要的：图集章节号 00-17 与现行设计文档号 00-17 逐个撞号，
+        // 纳入索引必然触发 T2（duplicate-doc-id）。
+        assert_eq!(parse_doc_id("00_requirements.md"), Ok(0));
+        assert_eq!(parse_doc_id("17_decisions.md"), Ok(17));
+        assert_eq!(parse_doc_id("00_vision.md"), Ok(0));
     }
 }

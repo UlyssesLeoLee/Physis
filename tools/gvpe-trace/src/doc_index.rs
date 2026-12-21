@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{DocEntry, Generation};
+use crate::model::{is_out_of_universe, DocEntry, Generation};
 
 /// 文档编号的解析失败原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +149,12 @@ impl DocIndex {
                 // 工具自身的产物目录不自引用：否则本工具生成的报告会
                 // 变成「文档被引用」的证据，把 T6 孤立文档规则架空。
                 if rel.starts_with("docs/07_traceability") {
+                    continue;
+                }
+                // 自带目录结构的独立交付物（5D 图集）不进入编号索引：
+                // 其章节号（00-17 / D1-D5）不是设计文档号，纳入索引会与
+                // 现行设计文档逐个撞号 ⇒ T2 误报。理由与实测见 model::is_out_of_universe。
+                if is_out_of_universe(&rel) {
                     continue;
                 }
                 let file_name = path

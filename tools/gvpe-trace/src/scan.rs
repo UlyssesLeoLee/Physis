@@ -33,7 +33,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::doc_index::rel_path;
-use crate::model::{Origin, Reference};
+use crate::model::{is_out_of_universe, Origin, Reference};
 
 /// 引用 ID 的字面前缀（全称，大小写不敏感匹配）。
 const ID_PREFIX: &str = "gvpe-doc-";
@@ -185,6 +185,12 @@ pub fn scan_repo(
             };
             // 工具自身产物的目录不自引用（见 doc_index::DocIndex::walk）。
             if rel.starts_with("docs/07_traceability") {
+                continue;
+            }
+            // 自带目录结构的独立交付物（5D 图集）不在本门禁管辖范围：
+            // 其章节号不是设计文档号、文内路径按图集自身目录相对，
+            // 按本门禁的解析基准必然误报。理由与实测见 model::is_out_of_universe。
+            if is_out_of_universe(&rel) {
                 continue;
             }
             let (references, loose) = scan_file(&file, &rel, Origin::Doc)?;

@@ -19,6 +19,26 @@
 > 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.12 的帧循环闭环"汇总。
 > 每条都能在 git 历史中找到对应 commit;没有 commit 支撑的内容不写入本文件。
 
+### Fixed
+
+- **5D 追踪门禁被 5D 图集打红 → CI 7/8 job 全红**（atlas 合并引入）。
+  `docs/gemarc-5d-atlas-v9.0/` 与 `docs/gemarc-5d-atlas-v10.0/` 合入后，门禁由 0 error 变
+  **34 error**（T2 18 / T9 5 / T10 11），并使 `gate_mutation` 的
+  `real_repo_content_is_clean_of_error_findings` 变红 ⇒ CI（head `49995c8`）8 个 job 里
+  **7 个全红**，唯一绿的是只跑 `gvpe-it` + `gvpe-mock` 的 Integration Tests。
+  **根因不是图集内容有错，而是门禁的适用范围**：图集是**自带目录结构与章节编号的独立交付物**
+  —— 章节号（`00`–`17`、`D1`–`D5`）不是 `GVPE-DOC-NN` 设计文档号（与
+  `00_foundation/00_vision.md` 等逐个撞号 ⇒ T2 误报），文内路径（`src/model/factory.ts`、
+  `docs/00_requirements.md`）按**图集自身目录**相对，而 T9 按仓库根解析、T10 按所在目录解析
+  ⇒ 必然落空。
+  **修法**：把这两个目录移出「设计文档宇宙」的扫描范围（`model::is_out_of_universe`，
+  在 `scan.rs` 与 `doc_index.rs` 各一处排除），补 3 条单测 —— 其中一条专门覆盖
+  Windows `\` 分隔符的归一：**不归一会静默漏判**，atlas 又会被纳入索引。
+  图集自身的一致性仍由它**自带的门禁**负责（v9.0 `tools/verify-atlas.mjs`；
+  v10.0 `tools/` 下 8 个脚本 + `QA_FINAL.md`）。
+  修后门禁回到 **0 error / 33 warning**，生成物 `TRACEABILITY.md` / `docs/README.md`
+  **逐字节**回到合并前的哈希（`C62186E7DA7B` / `B09C47D25212`）。
+
 **真实 CI 实跑抓到并修复两个数值缺陷（2026-12-13）
 
 `dev`（`bdd4ffd`）push 后首次真实 CI 实跑（run **49173299479**），8 个 job 中 2 红 ——
