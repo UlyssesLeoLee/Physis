@@ -179,6 +179,19 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "req-coverage" => {
+            let code_roots: Vec<&str> = gvpe_trace::req_coverage::DEFAULT_CODE_ROOTS.to_vec();
+            match gvpe_trace::req_coverage::collect(&config.repo_root, &code_roots) {
+                Ok(coverage) => {
+                    print!("{}", gvpe_trace::req_coverage::render_markdown(&coverage));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("错误：需求覆盖率盘点失败：{error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         other => {
             eprintln!("未知子命令：{other}");
             print_usage();
@@ -202,6 +215,9 @@ fn print_usage() {
   gvpe-trace known-gaps [--repo <path>]
                       盘点各 crate 的 KNOWN_GAPS 缺口登记形态 + 按规范审计不合规项
                       （只读报表，不改门禁、不改生成物）
+  gvpe-trace req-coverage [--repo <path>]
+                      盘点需求 ID 的三层覆盖率（设计 / 实现 / 测试），注释与元数据单独成桶
+                      且不计入分子（只读报表，不改门禁、不改生成物）
 "
     );
 }
