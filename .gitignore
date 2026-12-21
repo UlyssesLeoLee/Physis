@@ -78,3 +78,9 @@ build_*.log.test.*
 patch_*.ps1
 replace_*.ps1
 .worktrees/
+
+# 本地 3D 资产调参工作区(duche 角色模型贴图/LOD 对比):与 GVPE 无关,
+# 2026-12-21 起留在仓库根未跟踪。共 4916 个文件 / 含 node_modules 与 ~15MB
+# 的 .glb —— 一旦被 `git add -A` 误暂存,会污染提交并撑大仓库。
+# 只忽略本仓库根下的这一个目录,不影响任何入库资产。
+/duche-tuning/

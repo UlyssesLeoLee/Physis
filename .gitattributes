@@ -21,6 +21,23 @@
 # Markdown tables of contents
 docs/**/README.md text eol=lf
 
+# Atlas artifacts: HTML / JS / CSS / TS
+#
+# 2026-12-20: the v9.0 atlas self-check (tools/verify-atlas.mjs) compares
+# **byte sizes** of the delivered files against the sizes claimed in
+# QA_FINAL.md. With `core.autocrlf=true` and no rule for these extensions,
+# Windows checked out `index.html` and `tools/verify-atlas.mjs` with CRLF,
+# so the on-disk sizes came out larger than the committed blobs
+# (16348 B claimed vs 16745 B on disk) and the self-check reported
+# "FAIL [C3]" on exactly those two files -- while CI on Linux/macOS stayed
+# green. A byte-exact gate therefore requires stable line endings for every
+# text type it measures.
+*.html text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.ts text eol=lf
+
 # Binary / lockfiles (don't try to diff)
 /Cargo.lock -text merge=binary
 /target/** -text merge=binary
