@@ -227,6 +227,31 @@ WBS 1.4.2 仍 🟡 In Progress：规范侧与工具侧修订完成，剩下的�
   15 crate / 9 有登记 / 65 条不变。1.4.2 仍 🟡 In Progress。
 - `5D_TUNING_REPORT.md` 新增 §12.28（**追加**）；WBS 1.4.2 行与 §7 变更记录同步追加。
 
+**新增只读子命令 `gvpe-trace req-coverage`（2026-12-19）**
+
+把 WBS 1.3.1 的需求三层基线从「手工实测」变成一条可复现命令
+（`tools/gvpe-trace/src/req_coverage.rs` + `main.rs` 分派 + 10 条单元测试；lib 单测 40 → 50）。
+**不产出 `Finding`**，因此不进入 `check` 的 error / warning 计数，也不改变
+`TRACEABILITY.md` / `docs/README.md` 两份生成物；与 `known-gaps` 同规格。
+
+- 口径按报告 §12.35 第 3 条：每层命中拆成**代码**与**注释**两桶，**只有代码桶计入分子**；
+  `.toml` 包元数据单独成桶、永不计入任何一层的分子。
+- **首次实测抓到本工具自己造的假覆盖** —— 实现层一度报 3/20，5 条命中**全部来自本模块自己的
+  单测夹具与文档示例**（抽单元测试必然要写形如需求 ID 的字符串）。已排除本工具自身 `src/`
+  （`EXCLUDED_PREFIXES`），并把内联 `#[cfg(test)]` 区域改判为测试层。
+- 修正后读数与 §12.32 的更正结论完全吻合：**需求 → 设计 20/20（100%）、实现 0/20、测试 0/20**；
+  实现·注释桶恰好命中 `GVPE-FR-008` 与 `GVPE-GPH-003`（即 §12.32 记的那两处 `//!`）。
+- **更正一条已被证伪的断言** —— 提交 `3e2b9cc` 与报告 §12.34 第 8 节写「LNK1104 由此钉死为
+  `gvpe-target-149` 里的 stale 产物」。实测 LNK1104 在**全新**的 `gvpe-target-157` 上再次出现，
+  且**未改任何源码**重跑即恢复。正确表述是**间歇性环境故障**（输出 `.exe` 上的瞬时文件锁），
+  换目录不能预防、重试即可恢复；可保留的结论只有「LNK1104 不是代码回归」。
+- WBS 1.3.5 **仍 ☐ Not Started**：T11 / T12 门禁规则与其变异金丝雀尚未实现，
+  **基线可复现不等于门禁已下探到需求层**。
+- 验证：`fmt --check` 0、`clippy -p gvpe-trace --all-features --all-targets -D warnings` 0
+  （`too_many_lines` 由拆分 `Recorder` / `scan_design` / `scan_code_root` 解决，**未用 `allow`**）、
+  `test -p gvpe-trace --all-features` 全绿（50 lib + 6 ac02 + 10 ac04 + 17 gate_mutation）。
+  `5D_TUNING_REPORT.md` 新增 §12.37（**追加**）；WBS 1.3.5 行同步追加。
+
 **GJK 单纯形求解重写 + 全工作区 clippy 清零（2026-12-10）
 
 唯一红测试关闭（失败测试 1 → **0**），全工作区 `clippy -D warnings` 由红转绿。

@@ -29,6 +29,7 @@ pub mod fix;
 pub mod known_gaps;
 pub mod model;
 pub mod report;
+pub mod req_coverage;
 pub mod rules;
 pub mod scan;
 
