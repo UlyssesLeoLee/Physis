@@ -291,7 +291,7 @@ fn ci_workflow_still_derives_and_enforces_ac02_in_both_jobs() {
             2,
         ),
         (
-            "if cargo tree --all-features $SIM_CRATES | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then",
+            "if cargo tree --all-features $SIM_CRATES --locked | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then",
             2,
         ),
         (
@@ -299,7 +299,7 @@ fn ci_workflow_still_derives_and_enforces_ac02_in_both_jobs() {
             2,
         ),
         (
-            "cargo tree --all-features $SIM_CRATES | tee artifacts/cargo-tree-sim.txt",
+            "cargo tree --all-features $SIM_CRATES --locked | tee artifacts/cargo-tree-sim.txt",
             1,
         ),
     ];

@@ -39,5 +39,11 @@ docs/**/README.md text eol=lf
 *.ts text eol=lf
 
 # Binary / lockfiles (don't try to diff)
-/Cargo.lock -text merge=binary
+#
+# `**/Cargo.lock` 而非只写根目录那一份:2026-12-21 起 `Cargo.lock` **入库**
+# (根 workspace 与独立 workspace `examples/rust` 各一份)。`-text` 让两个
+# 锁文件在任何平台都保持 LF —— 否则 Windows 检出时 `examples/rust/Cargo.lock`
+# 会被 `core.autocrlf` 转成 CRLF,而 cargo 写出的锁文件是 LF,来回切换会造成
+# 无意义的「文件被改动」噪音。
+**/Cargo.lock -text merge=binary
 /target/** -text merge=binary

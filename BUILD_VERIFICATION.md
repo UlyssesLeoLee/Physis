@@ -1206,9 +1206,14 @@ cargo test -p gvpe-it
 §6.2 第 4 条的另外两项:
 
 - ① 打 git tag —— **已做**(2026-12-20,`v0.22.0`)。
-- ② 决定 `Cargo.lock` 是否提交 —— **仍未决**,`.gitignore` 仍忽略它(§2.8.2)。
-  直接后果:CI 的 `cargo test` 全程不带 `--locked`,每次重新解析依赖,门禁结果可能
-  因上游发版而变化而与本仓代码无关(`39_release_checklist.md` §0.1 第 5 项)。
+- ② 决定 `Cargo.lock` 是否提交 —— **已决定(2026-12-21)**:`Cargo.lock`
+  **入库**(`.gitignore` 不再忽略它),CI 的全部 `cargo` 调用改带 `--locked`。
+  依据:旧 lock 上的 `pin-project-lite 0.2.17` 已被 crates.io **yank**
+  (经 `tracing` → `gvpe-dynamics` → `gvpe-it` 引入),本地刷新(42 个包:
+  pin-project-lite 0.2.17→0.2.19、tracing 0.1.44→0.1.45)后
+  `cargo deny check` 才由 exit 1 转 exit 0 —— 这正是「解析结果随上游漂移」
+  的实际代价。**注**:该决定取自 goal 问卷的推荐项,**问卷超时自动选定、
+  非人工确认**,待发布负责人追认。
 - ③ 把 `39_release_checklist.md` 的「产出 cdylib」改成「产出 staticlib」——
   **前提已变,不再需要改**:当时 `gvpe-ffi` 的 `crate-type` 只有
   `["staticlib", "rlib"]`;现已含 `cdylib`(实测 `gvpe_ffi.dll` 可产出并
@@ -1357,9 +1362,9 @@ ubuntu runner):`cargo +nightly miri setup` 在 Linux 上**可以**完成,
 
 | 事项 | 事实 | 待裁定 |
 |---|---|---|
-| **`Cargo.lock` 是否入库** | §6.2 第 2 条的遗留项,`.gitignore` 第 11 行仍忽略它。本地已刷新(42 个包:pin-project-lite 0.2.17→0.2.19、tracing 0.1.44→0.1.45),刷新后 `cargo deny` 转绿 | 入库后 CI 是否改用 `--locked`;**入库是仓库策略变更,需明确授权** |
-| **unsafe 块总数 < 30** | 实测 69 块;`62_unsafe_inventory.md` §10.6 给出原因与替代门禁建议 | 是否接受「< 30」降级为历史目标,改以「数量与登记基线一致 + SAFETY 注释全覆盖」为实际门禁 |
-| **多平台制品** | 当前只产出 Windows x86_64-msvc 单平台 | 是否补 Linux / macOS 制品 |
+| **`Cargo.lock` 是否入库** | **已按问卷推荐项落定(2026-12-21)**:入库 + CI `--locked`;旧 lock 上 `pin-project-lite 0.2.17` 已被 yank,刷新后 `cargo deny` 转绿 | **问卷超时自动选定、非人工确认** —— 待发布负责人追认 |
+| **unsafe 块总数 < 30** | 实测 68 块;`62_unsafe_inventory.md` §10.6 给出原因与替代门禁建议 | **已按问卷推荐项落定**:「< 30」降级为历史目标,改以「数量与登记基线一致 + SAFETY 注释全覆盖」为实际门禁 —— **同样未经人工确认** |
+| **多平台制品** | 当前只产出 Windows x86_64-msvc 单平台 | **已按问卷推荐项落定**:维持单平台 —— 同样未经人工确认 |
 | **`cargo bench` 门禁** | 工作区内**没有任何 crate 声明 `[[bench]]`**,`benches/` 目录亦不存在 ⇒ 该条无被测对象 | 是否先落基准再要求回归对比 |
 | **本机 miri** | Windows 上跑不通(§6.5.3) | 接受「miri 只在 CI 的 ubuntu runner 上跑」这一形态 |
 

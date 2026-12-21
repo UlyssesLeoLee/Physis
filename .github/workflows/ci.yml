@@ -79,13 +79,13 @@ jobs:
           # feature 关闭、别的 feature 打开的组合只能由无参调用覆盖),故显式补。
           # `--all-targets` 把 `#[cfg(test)]` / `tests/` / `benches` 一并纳入
           # MSRV 覆盖(旧 MSRV 1.75 下因 proptest 声明 1.85 而无法加,见上)。
-          cargo +1.98.1 check --workspace --all-features --all-targets
-          cargo +1.98.1 check --workspace --all-targets
-          cargo +1.98.1 check --workspace --no-default-features --all-targets
+          cargo +1.98.1 check --workspace --all-features --all-targets --locked
+          cargo +1.98.1 check --workspace --all-targets --locked
+          cargo +1.98.1 check --workspace --no-default-features --all-targets --locked
           echo "MSRV 1.98.1 OK (all-features / default / no-default-features, 含 --all-targets)"
 
       - name: Clippy (PR)
-        run: cargo clippy --workspace --all-features --all-targets
+        run: cargo clippy --workspace --all-features --all-targets --locked
 
       # ==========================================================================
       # unsafe 清单一致性门禁 (2026-12-21 新增)
@@ -108,16 +108,16 @@ jobs:
       # ==========================================================================
       - name: unsafe 清单一致性门禁 (SAFETY 注释覆盖 + 登记基线)
         run: |
-          cargo clippy --workspace --all-features --all-targets -- \
+          cargo clippy --workspace --all-features --all-targets --locked -- \
             -D clippy::undocumented_unsafe_blocks \
             -D clippy::missing_safety_doc
           node tools/check-unsafe-inventory.mjs --repo .
 
       - name: Test (PR — all features)
-        run: cargo test --workspace --all-features
+        run: cargo test --workspace --all-features --locked
 
       - name: Test (PR — no default features)
-        run: cargo test --workspace --no-default-features
+        run: cargo test --workspace --no-default-features --locked
 
       # ==========================================================================
       # 5D 追踪闭环门禁 (per GVPE-DOC-60 的 traceability 维度)
@@ -132,11 +132,11 @@ jobs:
       # ==========================================================================
       - name: 5D 追踪闭环门禁 (gvpe-trace)
         run: |
-          cargo run -p gvpe-trace -- check --repo .
-          cargo run -p gvpe-trace -- report --repo . --out /tmp/TRACEABILITY.md
+          cargo run -p gvpe-trace --locked -- check --repo .
+          cargo run -p gvpe-trace --locked -- report --repo . --out /tmp/TRACEABILITY.md
           diff -u docs/07_traceability/TRACEABILITY.md /tmp/TRACEABILITY.md \
             || { echo "::error::追踪矩阵已过期，请运行 cargo run -p gvpe-trace -- report"; exit 1; }
-          cargo run -p gvpe-trace -- index --repo . --out /tmp/README.md
+          cargo run -p gvpe-trace --locked -- index --repo . --out /tmp/README.md
           diff -u docs/README.md /tmp/README.md \
             || { echo "::error::文档索引已过期，请运行 cargo run -p gvpe-trace -- index"; exit 1; }
         shell: bash
@@ -146,13 +146,13 @@ jobs:
       # 这里显式跑一遍,防止 README 里的"怎么用"示例随 crate 演进而腐坏。
       - name: Examples (Rust 使用示例)
         run: |
-          cargo run --manifest-path examples/rust/Cargo.toml --bin free_fall
-          cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
+          cargo run --manifest-path examples/rust/Cargo.toml --locked --bin free_fall
+          cargo run --manifest-path examples/rust/Cargo.toml --locked --bin broad_phase
 
       - name: cargo tree artifact (AC-02 验证)
         run: |
           mkdir -p artifacts
-          cargo tree --workspace --no-dedupe --format "{p} {f}" > artifacts/cargo-tree.txt
+          cargo tree --workspace --no-dedupe --format "{p} {f}" --locked > artifacts/cargo-tree.txt
           # AC-02：仿真空间 crate 不得依赖 Graph / Vector / Compiler / Inference / 3DGS。
           #
           # crate 清单**从 Cargo.toml 的 workspace 成员自动派生**，不再手维护。
@@ -170,8 +170,8 @@ jobs:
             | grep -Ev '^gvpe-(graph|vector|compiler|inference|3dgs)$' \
             | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && printf -- '-p %s ' "$c"; done)
           echo "AC-02 检查范围: $SIM_CRATES"
-          cargo tree --all-features $SIM_CRATES | tee artifacts/cargo-tree-sim.txt
-          if cargo tree --all-features $SIM_CRATES | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
+          cargo tree --all-features $SIM_CRATES --locked | tee artifacts/cargo-tree-sim.txt
+          if cargo tree --all-features $SIM_CRATES --locked | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
             echo "::error::AC-02 violation: 仿真空间 crate 依赖了 Graph/Vector/Compiler/Inference/3DGS"
             exit 1
           fi
@@ -205,7 +205,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Cross-crate integration tests
-        run: cargo test -p gvpe-it -p gvpe-mock --all-features
+        run: cargo test -p gvpe-it -p gvpe-mock --all-features --locked
 
   # ========== main / dev 分支：完整检查 ==========
   full-ci:
@@ -228,22 +228,22 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy (all features, all targets, deny warnings)
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 
       # 与 pr-checks 同一条门禁:main / dev 上同样要拦住「unsafe 改了没登记」。
       # `undocumented_unsafe_blocks` / `missing_safety_doc` 是 clippy restriction
       # 组的 lint(默认 allow),`-D warnings` 不会自动启用,故必须显式 `-D`。
       - name: unsafe 清单一致性门禁 (SAFETY 注释覆盖 + 登记基线)
         run: |
-          cargo clippy --workspace --all-features --all-targets -- \
+          cargo clippy --workspace --all-features --all-targets --locked -- \
             -D clippy::undocumented_unsafe_blocks \
             -D clippy::missing_safety_doc
           node tools/check-unsafe-inventory.mjs --repo .
 
       - name: Test (all combinations)
         run: |
-          cargo test --workspace --all-features
-          cargo test --workspace --no-default-features
+          cargo test --workspace --all-features --locked
+          cargo test --workspace --no-default-features --locked
 
       - name: cargo deny check
         # 已于 2026-10-06 在本地实跑(cargo-deny 0.20.2,见 BUILD_VERIFICATION.md
@@ -260,12 +260,12 @@ jobs:
         # 依赖侧引入高 MSRV / 被 yank 的版本时本步可能突然变红。
         run: |
           cargo install --locked cargo-deny
-          cargo deny check
+          cargo deny check --locked
 
       - name: cargo tree artifact (full)
         run: |
           mkdir -p artifacts
-          cargo tree --workspace --no-dedupe --format "{p} {f}" > artifacts/cargo-tree.txt
+          cargo tree --workspace --no-dedupe --format "{p} {f}" --locked > artifacts/cargo-tree.txt
           # AC-02:仿真空间 crate 不得依赖 Graph / Vector / Compiler / Inference / 3DGS。
           #
           # 这里**不能**用 `cargo tree --workspace` 来做门禁:`--workspace` 会把每个
@@ -281,7 +281,7 @@ jobs:
             | grep -Ev '^gvpe-(graph|vector|compiler|inference|3dgs)$' \
             | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && printf -- '-p %s ' "$c"; done)
           echo "AC-02 检查范围: $SIM_CRATES"
-          if cargo tree --all-features $SIM_CRATES | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
+          if cargo tree --all-features $SIM_CRATES --locked | grep -E 'gvpe-(graph|vector|compiler|inference|3dgs)'; then
             echo "::error::AC-02 violation: 仿真空间 crate 依赖了 Graph/Vector/Compiler/Inference/3DGS"
             exit 1
           fi
@@ -343,10 +343,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --workspace --all-features --target ${{ matrix.target }}
+        run: cargo build --workspace --all-features --locked --target ${{ matrix.target }}
 
       - name: Test (smoke)
-        run: cargo test --workspace --all-features --target ${{ matrix.target }} -- --test-threads=1
+        run: cargo test --workspace --all-features --locked --target ${{ matrix.target }} -- --test-threads=1
 
   # ========== miri:unsafe 代码的未定义行为检查(main / dev)==========
   #
@@ -387,5 +387,5 @@ jobs:
       - name: miri test (gvpe-memory, lib target)
         run: |
           cargo +nightly miri setup
-          cargo +nightly miri test -p gvpe-memory --lib
+          cargo +nightly miri test -p gvpe-memory --lib --locked
 

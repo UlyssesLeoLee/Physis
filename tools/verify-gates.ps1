@@ -131,21 +131,21 @@ Invoke-Gate -Name 'fmt' -CargoArgs @(
 
 Invoke-Gate -Name 'clippy' -CargoArgs @(
     'clippy', '--manifest-path', $manifest, '--workspace',
-    '--all-features', '--all-targets', '-j', '2', '--', '-D', 'warnings'
+    '--all-features', '--all-targets', '--locked', '-j', '2', '--', '-D', 'warnings'
 )
 
 Invoke-Gate -Name 'test-all' -CargoArgs @(
     'test', '--manifest-path', $manifest, '--workspace',
-    '--all-features', '--no-fail-fast', '-j', '2'
+    '--all-features', '--no-fail-fast', '--locked', '-j', '2'
 ) -Env @{ RUSTFLAGS = '-D warnings' }
 
 Invoke-Gate -Name 'test-nodef' -CargoArgs @(
     'test', '--manifest-path', $manifest, '--workspace',
-    '--no-default-features', '--no-fail-fast', '-j', '2'
+    '--no-default-features', '--no-fail-fast', '--locked', '-j', '2'
 )
 
 Invoke-Gate -Name 'trace' -CargoArgs @(
-    'run', '--quiet', '--manifest-path', $manifest, '-p', 'gvpe-trace',
+    'run', '--quiet', '--manifest-path', $manifest, '-p', 'gvpe-trace', '--locked',
     '--', 'check', '--repo', $Repo
 )
 
@@ -163,10 +163,10 @@ else {
 
     Write-Host "`n=== [artifacts] 重生成并逐字节比对 ==="
     $artLog = Join-Path $logDir 'artifacts.log'
-    & cargo @tc 'run' '--quiet' '--manifest-path' $manifest '-p' 'gvpe-trace' '--' `
+    & cargo @tc 'run' '--quiet' '--manifest-path' $manifest '-p' 'gvpe-trace' '--locked' '--' `
         'report' '--repo' $Repo '--out' $genTrace > $artLog 2>&1
     $repExit = $LASTEXITCODE
-    & cargo @tc 'run' '--quiet' '--manifest-path' $manifest '-p' 'gvpe-trace' '--' `
+    & cargo @tc 'run' '--quiet' '--manifest-path' $manifest '-p' 'gvpe-trace' '--locked' '--' `
         'index' '--repo' $Repo '--out' $genIndex >> $artLog 2>&1
     $idxExit = $LASTEXITCODE
 

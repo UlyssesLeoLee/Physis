@@ -72,6 +72,15 @@
 
 ### Changed
 
+- **`Cargo.lock` 改为入库**,CI 的全部 `cargo` 调用改带 `--locked`
+  (含 3 条 MSRV `check`、clippy、两组 `cargo test`、`cargo tree`、
+  `cargo deny check`、两个 Rust 示例、`gvpe-trace`、跨平台 build/test、
+  以及新增的 Miri job);`tools/verify-gates.ps1` 本地门禁同步加 `--locked`。
+  依据:旧 lock 上的 `pin-project-lite 0.2.17` 已被 crates.io **yank**
+  (经 `tracing` → `gvpe-dynamics` → `gvpe-it` 引入),刷新后 `cargo deny check`
+  才由 exit 1 转 exit 0 —— 这正是「解析结果随上游漂移」的实际代价。
+  **注**:该决定取自 goal 问卷的推荐项,**问卷超时自动选定、非人工确认**,
+  待发布负责人追认。
 - `39_release_checklist.md` §1.2 / §1.3 **追加 2026-12-21 实测记录**:
   §1.2 的 7 条命令全部 exit 0(默认组合 187s、`--no-default-features` 37s、
   两个 Rust 示例 18s / 2s、3 条 MSRV `check --all-targets` 8s / 5s / 1s、
@@ -89,8 +98,8 @@
 - **unsafe 块总数实测 68 块**,超出 `62_unsafe_inventory.md` §3 的「< 30」目标。
   原因与替代门禁建议见该文 §10.6 —— 该取舍待发布负责人裁定。
 - **`cargo bench` 门禁目前无被测对象**:工作区内没有任何 crate 声明 `[[bench]]`。
-- `Cargo.lock` **仍未入库**(`Cargo.lock` 在 `.gitignore` 第 11 行),
-  CI 的 `cargo test` 不带 `--locked`,依赖解析结果随上游发版漂移。
+- **`Cargo.lock` 入库与 CI `--locked` 尚未经人工确认**:该决定取自 goal 问卷的
+  推荐项(问卷超时自动选定),待发布负责人追认后才会推送。
 
 
 ## [v0.22.0] - 2026-12-20

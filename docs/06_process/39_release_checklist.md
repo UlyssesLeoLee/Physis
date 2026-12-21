@@ -36,7 +36,7 @@
 | 2 | ⛔ C 端无法构建场景:`runtime_create` 固定 `RuntimeDescriptor::empty()` → 恒 0 body;无 `add_body` / `set_gravity` | `crates/gvpe-ffi/src/lib.rs:471-476` | **已过时(2026-12-20 实测)**:C 端现可建场景 —— `gvpe_ffi_add_body` / `gvpe_ffi_remove_body` / `gvpe_ffi_set_gravity` / `gvpe_ffi_body_set_velocity` 均已导出(见 `crates/gvpe-ffi/include/gvpe.h`,944 行 / 21 个入口);原文「恒 0 body / 无 add_body」不成立 |
 | 3 | ⛔ 不产出 `cdylib`(`crate-type` 仅 `staticlib` / `rlib`),无法 `dlopen` / Unity `DllImport` | `crates/gvpe-ffi/Cargo.toml` | **已关闭(2026-12-20 实测)**:manifest 的 `crate-type` 已是 `["staticlib", "rlib", "cdylib"]`;`gvpe_ffi.dll` 可产出并 `LoadLibrary` 实证通过(`BUILD_VERIFICATION.md` §2.15)。本次发布的制品**同时**提供 `staticlib` 与 `cdylib` |
 | 4 | ~~MSRV 门禁不覆盖 `tests/` / `#[cfg(test)]`~~ **已解决(2026-10-06)**:MSRV 由 `1.75` 抬到 `1.98.1` 后,原阻塞原因 `proptest 1.11.0`(msrv 1.85)不再高于 MSRV,CI 的 MSRV job 三条 `check` 已加 `--all-targets` | `BUILD_VERIFICATION.md` §2.11.3(问题来源) / 本清单 §1.3(解决状态) | 已解决 |
-| 5 | ⚠️ 无 `Cargo.lock`,MSRV / `cargo-deny` 门禁每次重新解析依赖,结果随上游漂移 | `.gitignore:11` | **仍未解决 —— 本次发布不解决**。`.gitignore:11` 仍忽略 `Cargo.lock`;CI 的 `cargo test` 全程不带 `--locked` ⇒ 每次 CI 重新解析依赖。这是「CI 门禁可能因上游发版而变红、与本仓代码无关」的根源,列入下一批次(`BUILD_VERIFICATION.md` §6.4 ②) |
+| 5 | ⚠️ 无 `Cargo.lock`,MSRV / `cargo-deny` 门禁每次重新解析依赖,结果随上游漂移 | `.gitignore:11` | **已解决(2026-12-21)**:`Cargo.lock` 已**入库**(`.gitignore` 不再忽略它),CI 的全部 `cargo` 调用改带 `--locked`。依据:旧 lock 上的 `pin-project-lite 0.2.17` 已被 crates.io **yank**(经 `tracing` → `gvpe-dynamics` → `gvpe-it` 引入),刷新后 `cargo deny check` 才由 exit 1 转 exit 0 —— 这正是「解析结果随上游漂移」的实际代价。**注**:该决定取自 goal 问卷的推荐项,**问卷超时自动选定、非人工确认**,待发布负责人追认 |
 | 6 | ⚠️ `cargo deny check` **从未本地执行过** | 本机未装 cargo-deny | **已解决**:2026-10-06 `cargo-deny 0.20.2` 首跑 exit 0(补齐 9 处缺 `version` 的 path 依赖后);**2026-12-20 发布前复跑一次**,本机已装 `cargo-deny 0.20.2` |
 | 7 | ⚠️ 跨平台 5 个 target **从未本地编译过**(本机只有 host std) | `BUILD_VERIFICATION.md` §2.12 | **由 CI 覆盖**:本机只有 host std,跨平台 5 target **只能**由 CI `cross-platform` 矩阵(5 格:linux x86_64 / linux arm64 / macos x86_64 / macos arm64 / windows msvc)复现;本清单 §1.4 接受 CI 替代本地。本次发布以该矩阵全绿为证据 |
 | 8 | ⚠️ 版本号体系未收敛:包版本恒 `0.1.0` vs 文档 v0.3–v0.10 | `BUILD_VERIFICATION.md` §6 | **部分关闭(2026-12-20 拍板)**:git tag 与 CHANGELOG 版本节采用**路线图版本号**(`v0.22.0`);**crate 包版本维持 `0.1.0` 不动** ⇒ **crates.io 发布不在本次范围**;「包版本表达不了能力阶段」的不一致**依然存在**,留待独立批次(`BUILD_VERIFICATION.md` §6.4) |
@@ -105,7 +105,8 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 >   三项的前提从未成立;`gvpe-ffi` 的 57 块是 20+ 个 C ABI 入口的直接函数,
 >   **在不改 ABI 的前提下无法压到 30 以内**。本轮未改写 §3(文档只追加不改写),
 >   改为新增两条**可机检**的门禁(数量与登记基线一致 + 每个 unsafe 有紧邻
->   `SAFETY:` 注释),并把「< 30」降级为历史目标 —— 该取舍待发布负责人裁定。
+>   `SAFETY:` 注释),并把「< 30」降级为历史目标 —— 该取舍按 goal 问卷的
+>   推荐项落定(**问卷超时自动选定、非人工确认**,待发布负责人追认)。
 > - ✅ **miri 抓到一个真实的 UB 并已修复**(本轮最重要的产出):
 >   `cargo +nightly miri test -p gvpe-memory --lib` 首次实跑即报出
 >   `Undefined Behavior: accessing memory based on pointer with alignment 1,

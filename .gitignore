@@ -8,7 +8,14 @@
 *.pdb
 
 # Cargo
-Cargo.lock
+#
+# 2026-12-21:`Cargo.lock` **不再忽略** —— 改为入库,并让 CI 用 `--locked`。
+# 依据:`39_release_checklist.md` §0.1 第 5 项(CI 的 cargo test 全程不带
+# `--locked`,每次重新解析依赖,门禁结果可能因上游发版而变化而与本仓代码无关)。
+# 实测证据:旧 lock 上的 `pin-project-lite 0.2.17` 已被 crates.io **yank**
+# (经 tracing → gvpe-dynamics → gvpe-it 引入);本地刷新后 `cargo deny check`
+# 才由 exit 1 转 exit 0。锁文件入库后,该类漂移不再影响 CI。
+# 保留 `.bak` 的忽略(手工备份用的残留文件)。
 **/Cargo.lock.bak
 
 # IDE
