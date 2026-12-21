@@ -17,13 +17,13 @@
 
 | 字段 | 取值 |
 |---|---|
-| Release 版本 | `<vX.Y.Z>` —— **取值待定**,见下方 §0.1 |
-| Release 类型 | ☐ Major ☐ Minor ☐ Patch ☐ Hotfix |
-| Release Manager | — |
-| 目标发布日 | `<YYYY-MM-DD>` |
-| 关联 milestone | `36_project_plan.md` §3 的 M? |
-| 源 commit | `<git rev-parse HEAD>` |
-| 源 tag | `<git tag>` —— **当前仓库无任何 tag**,发布前必须先打 |
+| Release 版本 | `v0.22.0` —— **2026-12-20 拍板**：git tag 采用**路线图版本号**（`BUILD_VERIFICATION.md` §6.2）；crate 包版本维持 `0.1.0` 不动，**crates.io 发布不在本次范围** |
+| Release 类型 | ☐ Major ☑ Minor ☐ Patch ☐ Hotfix —— 仓库首个发布点，169 个提交一次性成基线 |
+| Release Manager | 架构师（Mavis 接手 agent per DEC-008） |
+| 目标发布日 | 2026-12-20 |
+| 关联 milestone | `36_project_plan.md` §3 的 **M6 MVP release** —— 本次达成 GitHub Release 侧；crates.io 侧未纳入（见 §0.1 第 8 项） |
+| 源 commit | ＝ `v0.22.0` tag 指向的 commit（`git rev-list -n1 v0.22.0`） |
+| 源 tag | `v0.22.0` —— **仓库首个 tag**（此前 `git tag -l` 实测 0 条） |
 
 ### 0.1 发布阻塞项快照(2026-10-03,基于 `BUILD_VERIFICATION.md` 实测)
 
@@ -32,14 +32,14 @@
 
 | # | 阻塞项 | 依据 | 状态 |
 |---|---|---|---|
-| 1 | ⛔ 仓库无 git tag,无可 checkout 的发布点 | `git tag -l` 输出为空 | 未解决 |
-| 2 | ⛔ C 端无法构建场景:`runtime_create` 固定 `RuntimeDescriptor::empty()` → 恒 0 body;无 `add_body` / `set_gravity` | `crates/gvpe-ffi/src/lib.rs:471-476` | 未解决 |
-| 3 | ⛔ 不产出 `cdylib`(`crate-type` 仅 `staticlib` / `rlib`),无法 `dlopen` / Unity `DllImport` | `crates/gvpe-ffi/Cargo.toml` | 未解决 |
+| 1 | ⛔ 仓库无 git tag,无可 checkout 的发布点 | `git tag -l` 输出为空 | **已解决(2026-12-20)**:发布 `v0.22.0`,`git tag -l` 由 0 条变 1 条 |
+| 2 | ⛔ C 端无法构建场景:`runtime_create` 固定 `RuntimeDescriptor::empty()` → 恒 0 body;无 `add_body` / `set_gravity` | `crates/gvpe-ffi/src/lib.rs:471-476` | **已过时(2026-12-20 实测)**:C 端现可建场景 —— `gvpe_ffi_add_body` / `gvpe_ffi_remove_body` / `gvpe_ffi_set_gravity` / `gvpe_ffi_body_set_velocity` 均已导出(见 `crates/gvpe-ffi/include/gvpe.h`,944 行 / 21 个入口);原文「恒 0 body / 无 add_body」不成立 |
+| 3 | ⛔ 不产出 `cdylib`(`crate-type` 仅 `staticlib` / `rlib`),无法 `dlopen` / Unity `DllImport` | `crates/gvpe-ffi/Cargo.toml` | **已关闭(2026-12-20 实测)**:manifest 的 `crate-type` 已是 `["staticlib", "rlib", "cdylib"]`;`gvpe_ffi.dll` 可产出并 `LoadLibrary` 实证通过(`BUILD_VERIFICATION.md` §2.15)。本次发布的制品**同时**提供 `staticlib` 与 `cdylib` |
 | 4 | ~~MSRV 门禁不覆盖 `tests/` / `#[cfg(test)]`~~ **已解决(2026-10-06)**:MSRV 由 `1.75` 抬到 `1.98.1` 后,原阻塞原因 `proptest 1.11.0`(msrv 1.85)不再高于 MSRV,CI 的 MSRV job 三条 `check` 已加 `--all-targets` | `BUILD_VERIFICATION.md` §2.11.3(问题来源) / 本清单 §1.3(解决状态) | 已解决 |
-| 5 | ⚠️ 无 `Cargo.lock`,MSRV / `cargo-deny` 门禁每次重新解析依赖,结果随上游漂移 | `.gitignore:11` | 未解决 |
-| 6 | ⚠️ `cargo deny check` **从未本地执行过** | 本机未装 cargo-deny | 未解决 |
-| 7 | ⚠️ 跨平台 5 个 target **从未本地编译过**(本机只有 host std) | `BUILD_VERIFICATION.md` §2.12 | 未解决 |
-| 8 | ⚠️ 版本号体系未收敛:包版本恒 `0.1.0` vs 文档 v0.3–v0.10 | `BUILD_VERIFICATION.md` §6 | 未解决 |
+| 5 | ⚠️ 无 `Cargo.lock`,MSRV / `cargo-deny` 门禁每次重新解析依赖,结果随上游漂移 | `.gitignore:11` | **仍未解决 —— 本次发布不解决**。`.gitignore:11` 仍忽略 `Cargo.lock`;CI 的 `cargo test` 全程不带 `--locked` ⇒ 每次 CI 重新解析依赖。这是「CI 门禁可能因上游发版而变红、与本仓代码无关」的根源,列入下一批次(`BUILD_VERIFICATION.md` §6.4 ②) |
+| 6 | ⚠️ `cargo deny check` **从未本地执行过** | 本机未装 cargo-deny | **已解决**:2026-10-06 `cargo-deny 0.20.2` 首跑 exit 0(补齐 9 处缺 `version` 的 path 依赖后);**2026-12-20 发布前复跑一次**,本机已装 `cargo-deny 0.20.2` |
+| 7 | ⚠️ 跨平台 5 个 target **从未本地编译过**(本机只有 host std) | `BUILD_VERIFICATION.md` §2.12 | **由 CI 覆盖**:本机只有 host std,跨平台 5 target **只能**由 CI `cross-platform` 矩阵(5 格:linux x86_64 / linux arm64 / macos x86_64 / macos arm64 / windows msvc)复现;本清单 §1.4 接受 CI 替代本地。本次发布以该矩阵全绿为证据 |
+| 8 | ⚠️ 版本号体系未收敛:包版本恒 `0.1.0` vs 文档 v0.3–v0.10 | `BUILD_VERIFICATION.md` §6 | **部分关闭(2026-12-20 拍板)**:git tag 与 CHANGELOG 版本节采用**路线图版本号**(`v0.22.0`);**crate 包版本维持 `0.1.0` 不动** ⇒ **crates.io 发布不在本次范围**;「包版本表达不了能力阶段」的不一致**依然存在**,留待独立批次(`BUILD_VERIFICATION.md` §6.4) |
 
 > **本清单的证据等级约定**:每条勾选后请标注
 > `[实测]`(本机跑过,附命令与输出摘要)/ `[CI]`(仅 CI 跑过)/ `[推断]`(依据文档或

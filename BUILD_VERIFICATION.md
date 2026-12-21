@@ -1185,3 +1185,33 @@ cargo test -p gvpe-it
   集成方过新,可在首发前把 MSRV 重新下调,但**下调后必须重新跑一遍
   §2.11.4 的 `--all-targets` 实测** —— 该组合在 1.75 上是恒红的(§2.11.3),
   下调等于放弃测试目标的 MSRV 覆盖。
+
+### 6.4 版本号策略的拍板结果(2026-12-20)
+
+§6.2 第 1 条要求先拍板「crate 版本号 = 独立语义化版本,还是 = 路线图阶段号」。
+**2026-12-20 拍板(Ulysses)**:**git tag 与 `CHANGELOG.md` 的版本节采用路线图版本号**
+(首个发布版本 `v0.22.0`);**crate 包版本维持 `0.1.0` 不动**。
+
+由此产生的直接后果(是本次发布的既定边界,不是待办):
+
+- **crates.io 发布不在 `v0.22.0` 范围内**。§6.2 第 4 条里「同步到所有 13 个 crate 的
+  `Cargo.toml`」这一步**没有做** —— 选了路线图号,`cargo publish` 的版本号仍会与文档
+  能力阶段脱节。
+- §6.1 第 1 条记的「`cargo install gvpe-math` 装到的是 `0.1.0`,而文档标着 v0.x」
+  **依然成立**,留待独立批次处理。
+- §6.1 第 4 条记的「仓库没有任何 git tag」到此结束:`v0.22.0` 是首个 tag。
+- §6.3 要求的「release notes 与 `CHANGELOG.md` 显式提示 MSRV 提升」已写入本次
+  release notes 与 `CHANGELOG.md` 的 `[v0.22.0]` 节。
+
+§6.2 第 4 条的另外两项:
+
+- ① 打 git tag —— **已做**(2026-12-20,`v0.22.0`)。
+- ② 决定 `Cargo.lock` 是否提交 —— **仍未决**,`.gitignore` 仍忽略它(§2.8.2)。
+  直接后果:CI 的 `cargo test` 全程不带 `--locked`,每次重新解析依赖,门禁结果可能
+  因上游发版而变化而与本仓代码无关(`39_release_checklist.md` §0.1 第 5 项)。
+- ③ 把 `39_release_checklist.md` 的「产出 cdylib」改成「产出 staticlib」——
+  **前提已变,不再需要改**:当时 `gvpe-ffi` 的 `crate-type` 只有
+  `["staticlib", "rlib"]`;现已含 `cdylib`(实测 `gvpe_ffi.dll` 可产出并
+  `LoadLibrary` 实证通过,§2.15)。本次发布的制品同时提供 `staticlib` 与 `cdylib`。
+  —— **状态更新(2026-12-20)**:该清单项(`§0.1` 第 3 项与 `§2.2`)记载的
+  「不产出 cdylib」**已过时**,实际以 manifest 为准。
