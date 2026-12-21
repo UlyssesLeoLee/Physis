@@ -20,6 +20,79 @@
 
 > v0.22.0 之后的新变更写入本节。
 
+### Added
+
+- **unsafe 清单一致性校验器** `tools/check-unsafe-inventory.mjs`(Node,跨平台)。
+  按固定口径(workspace 成员的 `crates/*/src/**`,排除 `tests.rs` 与 `tests/`)
+  枚举 `unsafe` 块 / `unsafe fn` / `unsafe impl`,与
+  `docs/04_detailed_design/62_unsafe_inventory.md` 里的机读基线块比对,
+  并检查每个 unsafe 上文 8 行内是否有 `SAFETY:` 注释;不一致即 exit 1。
+- **CI 新增门禁**(`pr-checks` 与 `full-ci` 各一份):
+  `cargo clippy --workspace --all-features --all-targets -- -D clippy::undocumented_unsafe_blocks -D clippy::missing_safety_doc`
+  + `node tools/check-unsafe-inventory.mjs --repo .`。
+  这两个 clippy lint 属 **restriction 组、默认 allow**,全局的
+  `RUSTFLAGS="-D warnings"` 拦不住它们,必须显式 `-D`。
+- **CI 新增 job `Miri`**(ubuntu,仅 main / dev):`cargo +nightly miri test -p gvpe-memory --lib`。
+  此前 `62_unsafe_inventory.md` §4 声称「CI 必跑 miri」,但 `ci.yml` 从不跑 miri。
+- `62_unsafe_inventory.md` **追加 §10**:实测基线(块 68 / `unsafe fn` 8 / `unsafe impl` 20)、
+  逐文件登记与不变式分类(A–F 六类)、§2 原文 9 条与现实的逐条对照表、
+  §3「< 30」偏差的原因分析与替代门禁建议、§4 miri 矩阵的真实状态、
+  miri 抓到的 `Arena` UB 全文与修法。
+
+### Fixed
+
+- **`gvpe-memory` 的 `Arena` 存在真实的未定义行为(UB)** —— 由本轮新接线的
+  miri 门禁首次实跑抓出:
+  `error: Undefined Behavior: accessing memory based on pointer with alignment 1,
+  but alignment 4 is required`(出错点 `crates/gvpe-memory/src/arena.rs` 的
+  `ptr.write(val)`)。
+  **根因**:底层缓冲是 `Vec<u8>`(元素对齐 1),基址**只保证 1 字节对齐**;
+  旧实现只按「缓冲区偏移」对齐,得到的是**相对偏移**对齐的地址,而
+  `ptr.write::<T>()` 要求的是**绝对地址**对齐 ⇒ 往未对齐地址写 `T` 是 UB。
+  既有测试查不出是因为它比较的是**相对第一个分配的偏移**(`p_u64 - base`)——
+  整个缓冲区一起错位时,相对量照样「对齐」。
+  **修法**:构造时多分配 15 字节,把可用区起点推进到 16 字节
+  (`align_of::<u128>()`)对齐的地址上;`align_of::<T>() > 16` 的类型显式返回
+  新增的 `ArenaError::UnsupportedAlignment`。新增两条回归测试
+  (绝对地址对齐 + 超限报错)。修后 unsafe 块数 69 → **68**。
+  **影响面**:`Arena` 目前只被 `gvpe-memory` 自己的测试使用
+  (`gvpe-island` / `gvpe-collision` 的 `KNOWN_GAPS` 明写「未接 `Arena`」),
+  属**潜伏的 UB** —— 常见分配器恰好返回 16 字节对齐的块因而不会显形。
+- **补齐 54 处缺 `// SAFETY:` 注释的 unsafe**(clippy `undocumented_unsafe_blocks` 实测):
+  `gvpe-ffi` 23 / `gvpe-core` 6 / `gvpe-math` 5 / `gvpe-memory` 4 / `gvpe-it` 3 /
+  测试目标 13。每处按该处真实不变式逐条撰写,并给 public `unsafe fn`
+  补 `# Safety` 文档节。
+  —— `crates/gvpe-ffi/src/lib.rs` 文件头那句「所有 `unsafe` 块均有
+  `// SAFETY:` 注释」此前**并不成立**,现已成立。
+- **`.gitattributes` 补 `*.html` / `*.mjs` / `*.js` / `*.css` / `*.ts` → `text eol=lf`**:
+  v9.0 图集自检(`tools/verify-atlas.mjs`)按**字节数**比对交付物,
+  而这些扩展名此前没有换行符规则,Windows 检出为 CRLF ⇒ 字节数偏大 ⇒
+  自检在 Windows 上**恒 FAIL 2 项(C3)**,而 CI 在 Linux / macOS 上一直绿。
+  补规则后本机自检 **RESULT: PASS(全部校验通过)**。
+
+### Changed
+
+- `39_release_checklist.md` §1.2 / §1.3 **追加 2026-12-21 实测记录**:
+  §1.2 的 7 条命令全部 exit 0(默认组合 187s、`--no-default-features` 37s、
+  两个 Rust 示例 18s / 2s、3 条 MSRV `check --all-targets` 8s / 5s / 1s、
+  AC-02 `cargo tree` 1s);§1.3 遗留的「默认组合与 `--no-default-features` 未单独实跑」
+  已补齐。
+
+### Known limitations
+
+- **miri 只在 CI 的 ubuntu runner 上跑**,本机(Windows / MSVC)跑不通:
+  `cargo +nightly miri setup` 在构建 std 的 miri sysroot 时报
+  `error[E0463]: can't find crate for 'std'`。门禁因此收窄为
+  `cargo +nightly miri test -p gvpe-memory --lib`(`proptest` 只在
+  `tests/proptest_allocator.rs`,在 miri 下是数量级灾难;`--lib` 跑的
+  `src/tests.rs` 才是真正执行 unsafe 块的那批)。
+- **unsafe 块总数实测 68 块**,超出 `62_unsafe_inventory.md` §3 的「< 30」目标。
+  原因与替代门禁建议见该文 §10.6 —— 该取舍待发布负责人裁定。
+- **`cargo bench` 门禁目前无被测对象**:工作区内没有任何 crate 声明 `[[bench]]`。
+- `Cargo.lock` **仍未入库**(`Cargo.lock` 在 `.gitignore` 第 11 行),
+  CI 的 `cargo test` 不带 `--locked`,依赖解析结果随上游发版漂移。
+
+
 ## [v0.22.0] - 2026-12-20
 
 > 下面按"从最早的 v0.3/v0.7/v0.9 基础能力,到 v0.12 的帧循环闭环"汇总。

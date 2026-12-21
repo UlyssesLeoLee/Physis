@@ -168,6 +168,51 @@ unsafe {
 let value = *slab.get_unchecked(index);
 ```
 
+### 5.2.1 `unsafe fn` / `unsafe impl` 的写法与机器门禁(2026-12-21 补)
+
+> **状态更新(2026-12-21)**:§5.1「每个 `unsafe` 必须有 `// SAFETY:` 注释 + miri 验证」
+> 在本节写下时**从未兑现** —— 2026-12-21 实测发现 clippy 的
+> `undocumented_unsafe_blocks` 报出 **54 处**缺注释的 unsafe,
+> 且 `ci.yml` **从不跑 miri**。本小节补上两类 unsafe 的**具体写法**,
+> 并说明这两条要求现在**由 CI 强制**。
+
+**两类 unsafe 的写法不同**(这是 Rust 惯例,不是本仓发明):
+
+| 构造 | 要求 | 判据 |
+|---|---|---|
+| `unsafe { }` 块 / `unsafe impl` 块 | **紧邻上一行**写 `// SAFETY: <不变式>` | clippy `clippy::undocumented_unsafe_blocks`(restriction 组,**默认 allow**,需显式 `-D`) |
+| `unsafe fn`(含 `unsafe extern "C" fn`) | 文档里写 **`# Safety`** 小节,写明**调用方**的义务 | clippy `clippy::missing_safety_doc`(public unsafe fn);私有 `unsafe fn` 由 `tools/check-unsafe-inventory.mjs` 兜底 |
+
+示例:
+
+```rust
+/// 取内部状态的可变引用。
+///
+/// # Safety
+///
+/// 句柄必须来自 `gvpe_ffi_runtime_create` 且未被 destroy 两次。
+unsafe fn inner_mut(&mut self) -> &mut RuntimeInner {
+    // SAFETY: 调用方保证句柄有效;`inner` 由 `Box::into_raw::<RuntimeInner>`
+    // 产生,`cast` 不改变地址,故反解出的引用指向一个活着的 `RuntimeInner`。
+    unsafe { &mut *self.inner.cast::<RuntimeInner>() }
+}
+```
+
+**现在的机器门禁**(`.github/workflows/ci.yml` 的 `pr-checks` 与 `full-ci`):
+
+1. `cargo clippy --workspace --all-features --all-targets -- -D clippy::undocumented_unsafe_blocks -D clippy::missing_safety_doc`
+   —— 注意这两个 lint 默认是 **allow**,全局的 `RUSTFLAGS="-D warnings"`
+   **拦不住**它们,必须显式 `-D`。
+2. `node tools/check-unsafe-inventory.mjs --repo .` —— 校验 unsafe 的**数量**
+   与 `62_unsafe_inventory.md` 的登记基线一致(新增必须登记),并复查
+   SAFETY 注释覆盖。
+3. CI 的 `Miri` job:`cargo +nightly miri test -p gvpe-memory --lib` ——
+   **已兑现**,且首次实跑就抓到一个真实的 UB(`Arena` 往未对齐地址写 `T`,
+   详见 `62_unsafe_inventory.md` §10.7.1)。
+
+> §1.4 写的「核心 unsafe crate 在 CI 跑 `cargo +nightly miri test`」到
+> 2026-12-21 才第一次为真。
+
 ### 5.3 禁止事项
 
 - **不**使用 `mem::transmute`（除非有充分理由 + 详尽注释）；

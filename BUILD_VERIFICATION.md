@@ -1215,3 +1215,151 @@ cargo test -p gvpe-it
   `LoadLibrary` 实证通过,§2.15)。本次发布的制品同时提供 `staticlib` 与 `cdylib`。
   —— **状态更新(2026-12-20)**:该清单项(`§0.1` 第 3 项与 `§2.2`)记载的
   「不产出 cdylib」**已过时**,实际以 manifest 为准。
+
+### 6.5 商品级品质复核台账(2026-12-21)
+
+本节是「按 `39_release_checklist.md` 逐条跑通」这一轮的总台账。
+所有条目都是**本机实跑**(`[实测]`),不是推断。原始输出留在
+`.worktrees/`(未入库):`quality-checks.log`、`clippy-unsafe.log`、
+`miri-setup.log`、`miri-docker.log`。
+
+#### 6.5.1 发布清单此前从未实跑、2026-12-21 补跑的条目
+
+| # | 检查项 | 命令 | 结果 | 耗时 |
+|---|---|---|---|---|
+| 1 | 默认 feature 组合 | `cargo +1.98.1 test --workspace --no-fail-fast -j 2` | **exit 0** | 187s |
+| 2 | `--no-default-features` 组合 | `cargo +1.98.1 test --workspace --no-default-features --no-fail-fast -j 2` | **exit 0** | 37s |
+| 3 | Rust 示例 `free_fall` | `cargo +1.98.1 run --manifest-path examples/rust/Cargo.toml --bin free_fall` | **exit 0** | 18s |
+| 4 | Rust 示例 `broad_phase` | `cargo +1.98.1 run --manifest-path examples/rust/Cargo.toml --bin broad_phase` | **exit 0** | 2s |
+| 5 | MSRV `--all-features --all-targets` | `cargo +1.98.1 check --workspace --all-features --all-targets` | **exit 0** | 8s |
+| 6 | MSRV 默认 `--all-targets` | `cargo +1.98.1 check --workspace --all-targets` | **exit 0** | 5s |
+| 7 | MSRV `--no-default-features --all-targets` | `cargo +1.98.1 check --workspace --no-default-features --all-targets` | **exit 0** | 1s |
+| 8 | AC-02 依赖隔离 | `cargo tree --all-features -p <13 个仿真 crate>` 无 `gvpe-(graph\|vector\|compiler\|inference\|3dgs)` 命中 | **exit 0** | 1s |
+
+> 补跑口径:第 8 条的 crate 清单**从 `Cargo.toml` 的 workspace 成员自动派生**
+> (与 `.github/workflows/ci.yml` 的 cargo tree artifact 步骤同源),
+> 不是手维护清单 —— 手维护清单历史上漏过 `gvpe-constraint` 与 `gvpe-runtime`。
+>
+> 此前 `39_release_checklist.md` §1.3 的注记写着「默认 feature 组合与
+> `--no-default-features` 组合迁移批次**未单独实跑**」—— 本节第 1、2 条
+> 补齐了这一点。
+
+#### 6.5.2 unsafe 清单:文档与现实的双向脱节
+
+`62_unsafe_inventory.md` 是 unsafe 的权威登记。2026-12-21 实测发现它与现实
+**双向脱节**:
+
+| 方向 | 实测结论 |
+|---|---|
+| 登记了不存在的 unsafe | §2 的 9 条里 **4 条在代码里不存在**:`Pool::get_unchecked` / `Slab::get_unchecked`(`pool.rs`、`slab.rs` 实测 0 unsafe)、`gvpe-scheduler` 的 lock-free 队列(该 crate 实测 0 unsafe)、`gvpe-vector` 的 SIMD(**整个 crate 未落地**)、`gvpe-runtime` 的 `MaybeUninit`(该 crate 实测 0 unsafe) |
+| 存在但没登记 | 代码里真实存在 **96 处** unsafe 构造(块 68 / `unsafe fn` 8 / `unsafe impl` 20),§2 一条都没登记 |
+| 数量目标未达标 | §3 的「总 unsafe 块 < 30」,实测 **68 块** |
+| SAFETY 注释覆盖率 | clippy `undocumented_unsafe_blocks` 实测 **54 处**缺注释 —— `crates/gvpe-ffi/src/lib.rs` 文件头那句「所有 `unsafe` 块均有 `// SAFETY:` 注释」**不成立** |
+| 「CI 必跑 miri」 | `.github/workflows/ci.yml` 全文**无任何 miri 步骤** —— §4 整列 ✅ 是未兑现的承诺 |
+
+**处置**(本轮已落地):
+
+- 新增 `tools/check-unsafe-inventory.mjs`(Node,跨平台):按固定口径枚举
+  unsafe 构造,与 `62_unsafe_inventory.md` 里的机读基线块比对,并检查
+  SAFETY 注释覆盖;不一致即 exit 1。
+- 补齐 **54 处**缺 SAFETY 注释的 unsafe(逐处写明该处的不变式),
+  并给 public `unsafe fn` 补 `# Safety` 文档节。
+- **修掉一个 miri 抓出的真实 UB**:`gvpe-memory` 的 `Arena` 往**未对齐**的
+  地址写 `T`(详见 §6.5.3)。修完后 unsafe 块数由 69 降到 **68**。
+- `.github/workflows/ci.yml` 新增两条门禁步骤(`pr-checks` 与 `full-ci` 各一份):
+  clippy 显式 `-D clippy::undocumented_unsafe_blocks -D clippy::missing_safety_doc`
+  + 跑 `node tools/check-unsafe-inventory.mjs --repo .`。
+- 新增 job `Miri`(ubuntu),跑 `cargo +nightly miri test -p gvpe-memory --lib`。
+- `62_unsafe_inventory.md` 追加 §10:实测基线、逐文件登记、§2/§3/§4 的
+  原文对照表、偏差原因与处置建议、miri 抓到的 UB 全文。
+
+> 两个 clippy lint 属于 **restriction 组、默认 allow** —— 全局
+> `RUSTFLAGS="-D warnings"` **拦不住**它们,必须显式 `-D`。这是此前
+> 「所有 unsafe 都有 SAFETY 注释」这句话长期不成立的机制性原因。
+
+#### 6.5.3 miri:本机跑不通,门禁改到 CI —— 并且**抓到了一个真实的 UB**
+
+**miri 抓到的 UB(本轮最有价值的产出)**:
+
+`cargo +nightly miri test -p gvpe-memory --lib` 首次实跑即报出未定义行为:
+
+```
+error: Undefined Behavior: accessing memory based on pointer with alignment 1, but alignment 4 is required
+  --> crates/gvpe-memory/src/arena.rs:68:13
+   |
+68 |             ptr.write(val);
+   |             ^^^^^^^^^^^^^^ Undefined Behavior occurred here
+```
+
+**根因**:`Arena` 的底层缓冲是 `Vec<u8>`(元素对齐 1),基址**只保证 1 字节对齐**;
+旧实现只按「缓冲区偏移」对齐,得到的是**相对偏移**对齐的地址,而
+`ptr.write::<T>()` 要求的是**绝对地址**对齐 ⇒ 往未对齐地址写 `T` 是 UB。
+既有测试查不出,是因为它比较的是**相对第一个分配的偏移**(`p_u64 - base`)——
+整个缓冲区一起错位时相对量照样「对齐」。
+
+**修法**:构造时多分配 15 字节,把可用区起点推进到 16 字节(`align_of::<u128>()`)
+对齐的地址上;`align_of::<T>() > 16` 的类型显式返回
+`ArenaError::UnsupportedAlignment`。新增两条回归测试
+(绝对地址对齐 + 超限报错)。修后 unsafe 块数 69 → **68**。
+
+**修复后复验 `[实测]`**:同一环境重跑 `cargo +nightly miri test -p gvpe-memory --lib`
+⇒ **exit 0,22 passed / 0 failed**,UB 报告消失。
+
+**影响面**:`Arena` 目前**只被 gvpe-memory 自己的测试使用**
+(`gvpe-island` / `gvpe-collision` 的 `KNOWN_GAPS` 明写「未接 `Arena`」),
+故属**潜伏的 UB** —— 常见分配器恰好返回 16 字节对齐的块,因而不会显形;
+但按 Rust 抽象机它**已经是 UB**。
+
+> 这条也说明 §4 那张表里「CI 必跑 ✅」的**代价**:不兑现的承诺,
+> 代价就是 UB 进了 v0.22.0。
+
+**本机(Windows / MSVC)实测**:
+
+- `cargo +nightly miri setup` **失败**:构建 std 的 miri sysroot 时,
+  `std` / `test` / `compiler_builtins` 的 build script 报
+  `error[E0463]: can't find crate for 'std'`(miri 的 dummy sysroot 下
+  看不到宿主目标的预编译 std)。
+- 两个前置坑(已定位,供后来者省时间):
+  1. `miri.exe` 直接运行会以 `0xC0000135`(STATUS_DLL_NOT_FOUND)退出 ——
+     `rustc_driver-*.dll` 在 `lib/rustlib/<target>/lib/` 而不在 `bin/`,
+     需把该目录加进 `PATH`;
+  2. nightly 的 `rust-src` 组件必须**装全** —— 残缺安装(只带 compiler 源码)
+     会让 `cargo miri setup` 报
+     `does not seem to be a rust library source folder: 'std/Cargo.toml' not found`。
+
+**Linux 容器内复验**(Docker `rust:1.98.1` + nightly/miri,等价于 CI 的
+ubuntu runner):`cargo +nightly miri setup` 在 Linux 上**可以**完成,
+`cargo +nightly miri test -p gvpe-memory --lib` 的结果见本节末尾的实测记录。
+
+**门禁设计**:
+
+- 收窄到 `--lib`:`proptest` 只出现在 `tests/proptest_allocator.rs`
+  (独立集成测试目标),proptest 在 miri 下是数量级灾难;`--lib` 跑的
+  `src/tests.rs` 才是真正执行 unsafe 块的那批(arena 的裸指针写入、游标读写)。
+- job 内覆盖 `RUSTFLAGS=""`:全局 `RUSTFLAGS="-D warnings"` 会让
+  `cargo miri setup` 构建 std sysroot 时把 std 自身的 warning 变成错误。
+
+#### 6.5.4 本轮的其他实测
+
+- `.gitattributes` 补 `*.html` / `*.mjs` / `*.js` / `*.css` / `*.ts`
+  → `text eol=lf` 之后,v9.0 图集自检在 Windows 上从**恒 FAIL 2 项(C3 字节数)**
+  转为 **RESULT: PASS(全部校验通过)**。验证手法:`git checkout-index --force
+  --prefix=<dir>/` 按 index 里的新属性重新检出到临时目录,再覆盖回工作区 ——
+  `git checkout -- <path>` **不会**重写已有 CRLF 文件(stat 命中即跳过),
+  这是本轮踩过的坑。
+- `cargo deny check`(刷新依赖解析后):**exit 0**,advisories / bans /
+  licenses / sources 四项全 ok,仅 1 条 `syn` duplicate 预期内告警。
+  刷新前旧 lock 上 `pin-project-lite 0.2.17` 已被 crates.io **yank**
+  (经 `tracing` → `gvpe-dynamics` → `gvpe-it` 引入),刷新到 0.2.19 后消失。
+- 5D 追踪门禁在文档改动后复跑:**0 error / 33 warning**,exit 0。
+
+#### 6.5.5 本轮**未**解决、需发布负责人裁定的事项
+
+| 事项 | 事实 | 待裁定 |
+|---|---|---|
+| **`Cargo.lock` 是否入库** | §6.2 第 2 条的遗留项,`.gitignore` 第 11 行仍忽略它。本地已刷新(42 个包:pin-project-lite 0.2.17→0.2.19、tracing 0.1.44→0.1.45),刷新后 `cargo deny` 转绿 | 入库后 CI 是否改用 `--locked`;**入库是仓库策略变更,需明确授权** |
+| **unsafe 块总数 < 30** | 实测 69 块;`62_unsafe_inventory.md` §10.6 给出原因与替代门禁建议 | 是否接受「< 30」降级为历史目标,改以「数量与登记基线一致 + SAFETY 注释全覆盖」为实际门禁 |
+| **多平台制品** | 当前只产出 Windows x86_64-msvc 单平台 | 是否补 Linux / macOS 制品 |
+| **`cargo bench` 门禁** | 工作区内**没有任何 crate 声明 `[[bench]]`**,`benches/` 目录亦不存在 ⇒ 该条无被测对象 | 是否先落基准再要求回归对比 |
+| **本机 miri** | Windows 上跑不通(§6.5.3) | 接受「miri 只在 CI 的 ubuntu runner 上跑」这一形态 |
+

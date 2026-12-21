@@ -83,6 +83,38 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 - [ ] `cargo bench` 与上 release 对比,无显著回归(阈值 < 5%)
 - [ ] unsafe 块总数 < 30,且每次新增都在 `62_unsafe_inventory.md` 登记
 
+> **2026-12-21 实测记录 `[实测]`(dev @ `087ab6e`;Windows / MSVC / rustc 1.98.1)**:
+>
+> - ✅ **§1.2 的 7 条命令全部 exit 0** —— 逐条结果与耗时见
+>   `BUILD_VERIFICATION.md` §6.5 的台账表(默认组合 187s、no-default 37s、
+>   两个示例 18s / 2s、3 条 MSRV `check --all-targets` 8s / 5s / 1s、
+>   AC-02 `cargo tree` 1s)。
+> - ⚠️ **`cargo +nightly miri test -p gvpe-memory`**:本机(Windows)**跑不通** ——
+>   `cargo +nightly miri setup` 在构建 std 的 miri sysroot 时报
+>   `error[E0463]: can't find crate for 'std'`。门禁改为在 CI 的 ubuntu runner
+>   上执行(新增 job `Miri`),命令收窄为
+>   `cargo +nightly miri test -p gvpe-memory --lib`(理由与本机两个前置坑见
+>   `62_unsafe_inventory.md` §10.7)。
+> - ⚠️ **`cargo bench`**:本仓**没有任何 crate 声明 `[[bench]]`**(工作区内
+>   `benches/` 目录亦不存在),故该条**无被测对象** —— `cargo bench` 只会编译后
+>   报告「0 个基准」。它在 MVP 阶段是一条**空门禁**,不是「已验证无回归」。
+>   要真正兑现它需要先落基准(见 §1.6 的性能报告项)。
+> - ❌ **unsafe 块总数 < 30**:**未达标** —— 实测 **68 块**(96 处 unsafe 构造),
+>   逐文件登记见 `62_unsafe_inventory.md` §10.4。原因分析见同文 §10.6:
+>   §3 的目标表是实施前预估,其中 `gvpe-scheduler` / `gvpe-vector` / `gvpe-runtime`
+>   三项的前提从未成立;`gvpe-ffi` 的 57 块是 20+ 个 C ABI 入口的直接函数,
+>   **在不改 ABI 的前提下无法压到 30 以内**。本轮未改写 §3(文档只追加不改写),
+>   改为新增两条**可机检**的门禁(数量与登记基线一致 + 每个 unsafe 有紧邻
+>   `SAFETY:` 注释),并把「< 30」降级为历史目标 —— 该取舍待发布负责人裁定。
+> - ✅ **miri 抓到一个真实的 UB 并已修复**(本轮最重要的产出):
+>   `cargo +nightly miri test -p gvpe-memory --lib` 首次实跑即报出
+>   `Undefined Behavior: accessing memory based on pointer with alignment 1,
+>   but alignment 4 is required`(`crates/gvpe-memory/src/arena.rs` 的
+>   `ptr.write(val)`)—— `Arena` 的底层缓冲是 `Vec<u8>`(基址只保证 1 字节对齐),
+>   却按 `align_of::<T>()` 偏移后写 `T`。已修复并补回归测试,详见
+>   `62_unsafe_inventory.md` §10.7.1 与 `BUILD_VERIFICATION.md` §6.5.3。
+>   —— 这条也说明:§4 声称的「CI 必跑 miri」若早两年兑现,这个 UB 不会进 v0.22.0。
+
 ### 1.3 MSRV 验证
 
 MSRV = `1.98.1`（`Cargo.toml` 的 `package.rust-version`）;仓库 `rust-toolchain.toml` 的
@@ -107,6 +139,18 @@ cargo +1.98.1 check --workspace --no-default-features --all-targets
 > 迁移批次(2026-10-06)实测记录 `[实测]`:`cargo check --workspace --all-features --all-targets`
 > 在 `rustc 1.98.1` 上 exit 0;默认 feature 组合与 `--no-default-features` 组合迁移批次
 > **未单独实跑**,发版时仍须三条全跑并各自标注证据等级。
+
+> **2026-12-21 实测记录 `[实测]`(dev @ `087ab6e`;rustc 1.98.1)**:上段遗留的
+> 「三条未单独实跑」已补齐 —— §1.3 的 3 条 `check --all-targets` **全部 exit 0**
+> (`--all-features` 8s / 默认 5s / `--no-default-features` 1s)。
+> 同时补记 `rustc --version` 实测值与 CI 侧证据:
+>
+> - `rustc +1.98.1 --version` = `rustc 1.98.1 (48a229cea 2026-09-01)` ✅
+> - CI `pr-checks` 的 `MSRV build check (rustc 1.98.1, 含测试与基准目标)` 步骤
+>   在 dev run #27 / main run #28 均为绿 ✅
+> - 补充证据:2026-12-21 复跑 `cargo +1.98.1 test --workspace --all-features`
+>   与 `--no-default-features`,两条也均 exit 0(见 `BUILD_VERIFICATION.md` §6.5)。
+
 
 ### 1.4 跨平台验证
 
