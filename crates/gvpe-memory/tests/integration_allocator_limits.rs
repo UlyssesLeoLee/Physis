@@ -145,6 +145,7 @@ fn arena_overflow_reports_concrete_needed_and_available() {
                 arena.used()
             );
         }
+        other => panic!("容量不足必须是 Overflow,得到 {other:?}"),
     }
 }
 
@@ -184,8 +185,74 @@ fn arena_alloc_slice_overflow_does_not_consume_cursor() {
             assert!(needed >= 64);
             assert_eq!(available, arena.capacity());
         }
+        other => panic!("容量不足必须是 Overflow,得到 {other:?}"),
     }
     assert_eq!(arena.used(), 0, "失败的 alloc_slice 不得消耗 cursor");
+}
+
+/// 回归测试(2026-12-21 由 miri 实测新增):**绝对地址**必须满足 `T` 的对齐要求。
+///
+/// 背景:miri 报出 `Undefined Behavior: accessing memory based on pointer with
+/// alignment 1, but alignment 4 is required` —— 出错点是 `Arena::alloc` 里的
+/// `ptr.write(val)`。根因:底层缓冲是 `Vec<u8>`(元素对齐 1),基址**只保证 1 字节
+/// 对齐**;而旧实现只按「缓冲区偏移」对齐,得到的是**相对偏移**对齐的地址 ——
+/// **绝对地址**仍可能不满足 `T` 的对齐要求。
+///
+/// 为什么旧测试查不出来:`arena_allocations_honor_type_alignment` 比较的是
+/// **相对第一个分配地址的偏移**(`p_u64 - base`),相对量对齐不代表绝对地址对齐 ——
+/// 整个缓冲区一起错位时,相对量照样"对齐"。本测试直接断言绝对地址。
+#[test]
+fn arena_absolute_addresses_meet_alignment_requirement() {
+    let arena = Arena::with_capacity(1024);
+
+    let p_u32 = arena.alloc::<u32>(1).expect("容量充足");
+    assert_eq!(
+        std::ptr::from_ref(p_u32) as usize % std::mem::align_of::<u32>(),
+        0,
+        "u32 的绝对地址必须 4 字节对齐"
+    );
+
+    let p_u64 = arena.alloc::<u64>(2).expect("容量充足");
+    assert_eq!(
+        std::ptr::from_ref(p_u64) as usize % std::mem::align_of::<u64>(),
+        0,
+        "u64 的绝对地址必须 8 字节对齐"
+    );
+
+    // u128 的对齐是 16 —— 正好是 arena 支持的最大对齐。
+    let p_u128 = arena.alloc::<u128>(3).expect("容量充足");
+    assert_eq!(
+        std::ptr::from_ref(p_u128) as usize % std::mem::align_of::<u128>(),
+        0,
+        "u128 的绝对地址必须 16 字节对齐"
+    );
+
+    let slice = arena.alloc_slice::<u64>(4).expect("容量充足");
+    assert_eq!(
+        slice.as_ptr() as usize % std::mem::align_of::<u64>(),
+        0,
+        "切片的绝对地址必须满足元素对齐"
+    );
+}
+
+/// 超过 arena 最大对齐(16)的类型必须**显式报错**,而不是给出一个未对齐的地址。
+#[test]
+fn arena_rejects_alignment_beyond_max() {
+    #[repr(align(32))]
+    #[derive(Clone, Copy)]
+    struct Align32(u64);
+
+    let arena = Arena::with_capacity(256);
+    match arena.alloc::<Align32>(Align32(1)) {
+        Err(ArenaError::UnsupportedAlignment { required, max }) => {
+            assert_eq!(required, 32);
+            assert_eq!(max, 16);
+        }
+        Ok(_) => panic!("对齐 32 超过 arena 上限 16,必须报错"),
+        Err(other) => panic!("期望 UnsupportedAlignment,得到 {other:?}"),
+    }
+    // 失败不得消耗 cursor。
+    assert_eq!(arena.used(), 0);
 }
 
 #[test]
