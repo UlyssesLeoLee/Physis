@@ -28,3 +28,16 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
+
+# 帧步进吞吐基准。
+#
+# `harness = false` 是刻意的:cargo 内置 bench harness 的 `#[bench]` 只在
+# nightly 可用,而本仓库工具链钉死在 stable `1.98.1`。关掉默认 harness 后
+# 自己用 `std::time::Instant` 计时 —— **不引入任何新依赖**。
+#
+# 在此之前,整个 workspace **没有任何 crate 声明 `[[bench]]`**,
+# 于是 `39_release_checklist.md` §1.2 的「`cargo bench` 与上 release 对比」
+# 是一条**空门禁**(编译后报告「0 个基准」)。
+[[bench]]
+name = "step_throughput"
+harness = false

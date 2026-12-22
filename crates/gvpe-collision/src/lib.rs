@@ -64,6 +64,29 @@
 //! | 8 | `deterministic` feature 占位（DEC-006） | **部分关闭** | 内部按 IEEE 754 严格运算；本轮新增的 BVH / SAT / 多点流形路径显式消除了排序不稳定来源（稳定排序 + 固定归约 + 位置字典序输出），`deterministic` feature 下同输入恒同输出。跨平台逐位一致未实测 |
 //! | 9 | ConvexHull 无面结构 ⇒ `ConvexHull × Box` 只能回落 GJK + EPA，而 EPA 的**全局 MTV** 对「静置」语义无用 | **已关闭**（2026-10-07） | 四步链路全部走完：v0.18 [`convex_hull`] 面结构原语（顶点 + 朝外三角面 + 半空间截距，退化有显式标记）→ v0.19 [`sat_convex_hull_box`] / [`sat_convex_hull_hull`]（候选轴 = A 面法向 ∪ B 面法向 ∪ 边-边叉积 `E×3`，完备性由 `tests_v019::sat_axis_set_is_complete_vs_dense_directions` 用 40,000 方向两阶段精修 oracle 判决：`candidate_above_sampled == 0`、稠密 argmax 与候选轴夹角实测 < 2.0°）→ v0.20 [`manifold_convex_hull_box`]（支撑面 + Sutherland–Hodgman 裁剪 → ≤ 4 点，位置字典序定序）→ **v0.21 `gvpe-runtime` 窄相派发接入**（`narrow::narrow_phase` 新增 `ConvexHull × Box` 与 `Box × ConvexHull` 两条臂，并改写 `manifold_convex_hull_box` 填的占位句柄 `{0,0}`/`{1,0}` 为真实 `BodyHandle`）。**实测闭环**（`gvpe-runtime/tests/hull_resting.rs`，240 帧 @ 60Hz = 4 秒）：接入前末态 y = **−77.811615**、接触流形全程 **0**（= 自由落体 ½·9.8·16 = 78.4，GJK 在该配对上误报 `Separated`）；接入后末态 y = **0.564604**、接触流形峰值 **4**、全程 min y 与盒对照组**逐位相同**（0.395750）。**本条当初的归因（EPA 全局 MTV 对静置无用）经实测证伪**：真因是 GJK 在点云凸包 × 盒上误报分离、接触流形恒 0，EPA 根本没被调用到。`Shape::ConvexHull` 的隐式 argmax 语义**不变**，`sat_*` 的签名也**不变** —— 新原语是独立新增行 |
 //!
+//! ### #7 口径更正（2026-12-21 追加；上表 #7 原行保留，不改写）
+//!
+//! 上表 #7 里那句「工作区内无任何 crate 用 `[[bench]]`」**已过时**：
+//! `gvpe-runtime` 于 2026-12-21 新增了 `[[bench]] name = "step_throughput"`
+//! （`harness = false`，**不引入 criterion**、不新增任何依赖）。
+//! 它测的是**帧步进吞吐**（`33_typical_game_scenarios.md` §5 的 L1 性能基线），
+//! 不覆盖本 crate 的 SAP vs BVH 对比 —— 后者仍由 `tests_v010::bvh_perf_report`
+//! 承担，且该 crate 的性能结论**未变**。
+//!
+//! ### 宽相 AABB 判据是**包含式**的（2026-12-21 追加）
+//!
+//! `broad_phase.rs` 的 `aabb_overlap_3d` 用的是 `a.min.x <= b.max.x` 这类
+//! **含等号**的判据 ⇒ **两个 AABB 恰好相切即算重叠**，会产出候选对。
+//!
+//! **实测后果**（2026-12-21）：两块**静态**盒恰好相切时，候选对 → 窄相流形
+//! → 接触行 → `gvpe-solver` 因「两端都静态」按设计报 `DegenerateJacobian`
+//! ⇒ **整帧 `step` 失败**。完整根因与三条修法见 `gvpe-runtime` 的
+//! `KNOWN_GAPS` #11 与 `crates/gvpe-runtime/tests/l1_scenarios.rs` 的
+//! 特征化测试 `static_bodies_touching_each_other_abort_the_frame`。
+//!
+//! 本 crate 侧尚未改动该判据 —— 改它会改变 pair 集合 ⇒ 改变行序 ⇒
+//! 需重录 `golden_island_fanout` 的 123 个逐位常量，属**需拍板**的独立批次。
+//!
 //! ## 退化 / 非有限输入契约
 //!
 //! | 入口 | 非有限（`NaN` / `Inf`）输入行为 |

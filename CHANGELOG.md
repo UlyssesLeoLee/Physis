@@ -22,6 +22,27 @@
 
 ### Added
 
+- **L1 核心场景的可执行锚点** `crates/gvpe-runtime/tests/l1_scenarios.rs`
+  (3 条通过 + 2 条 `#[ignore]`)。`33_typical_game_scenarios.md` §2 的 5 个 L1
+  场景此前**没有一个**被完整覆盖,本轮把两个「只差规模」的场景补成了真锚点:
+  - **§2.2 Box Stack 10 达标** —— `l1_box_stack_10_is_stable_for_five_seconds`:
+    10 层堆叠、600 帧 @ `dt = 1/120`(5 秒),实测 **10/10 层 `Sleeping`**、
+    水平漂移 **0**、静止高度误差 `-8.2e-5`(底层)→ `-4.52e-4`(顶层 ≈ 0.45 mm)。
+    配置与既有 4 盒堆叠测试**完全相同**,只把规模从 4 层扩到 10 层。
+  - **§2.3 Sphere Pile 500 兑现一半** —— `l1_sphere_pile_500_prunes_and_stays_healthy`:
+    宽相剪枝有效(实测候选对 **5238 / 124 750 = 4.20%**)、数值健康
+    (发散回滚 / 限速 / 分区退回**全 0**)、不穿出容器、无 `NaN`。
+    但「**稳定 3 秒**」**未达标**(3 秒末仅 **66/500** 入睡、最大速度 1.8913 m/s),
+    该期望以 `#[ignore]` 的用例**保留** —— 不假装通过,也不挡 CI;
+    求解器收敛能力改进后 `cargo test -- --ignored` 会立刻报出「到了没到」。
+- **帧步进吞吐基准** `crates/gvpe-runtime/benches/step_throughput.rs` +
+  `gvpe-runtime/Cargo.toml` 的 `[[bench]]`(`harness = false`)。
+  在此之前,整个 workspace **没有任何 crate 声明 `[[bench]]`** ⇒
+  `39_release_checklist.md` §1.2 的「`cargo bench` 与上 release 对比」是**空门禁**。
+  `harness = false` 是因为 cargo 内置 bench harness 的 `#[bench]` 只在 nightly 可用,
+  而本仓工具链钉死在 stable `1.98.1`;**不引入 criterion、不新增任何依赖**
+  ⇒ 不动 `16_dependency_license.md` 矩阵、不给 `cargo deny` 增加许可面。
+  每项打印 **min / median / mean** 三档。
 - **unsafe 清单一致性校验器** `tools/check-unsafe-inventory.mjs`(Node,跨平台)。
   按固定口径(workspace 成员的 `crates/*/src/**`,排除 `tests.rs` 与 `tests/`)
   枚举 `unsafe` 块 / `unsafe fn` / `unsafe impl`,与
@@ -96,6 +117,22 @@
   **口径澄清**:§1.6 第 4 条括号里标的 `AC-03` 与该条**不是同一件事** ——
   AC-03 需要尚未落地的 `gvpe-compiler`,已于 2026-12-14 **显式 Deferred**;
   本条可验证的部分(两种 feature 组合下 determinism 行为不变)已实证通过。
+- `33_typical_game_scenarios.md` **追加 §9.6**(L1 场景锚点补齐记录):
+  §9.2 记的是**补齐前**状态,§9.6 记**补齐后**状态,两份对照着读。
+  含逐场景的「补齐前 → 补齐后」对照表、§2.2 的实测读数表、
+  §2.5 的入睡前后耗时对比(min 基本不变、median 反升 4.2%)、
+  §5 性能基线表 vs 实测的对照
+  (含「中端 PC 没有定义 ⇒ 无法判定」的口径说明)、以及本轮查出的两条真缺陷。
+- `39_release_checklist.md` §1.2 / §1.6 **追加 2026-12-21 补记**:
+  §1.2 —— `cargo bench` 门禁的对象已补上(`[[bench]] step_throughput`),
+  并说明「阈值 < 5%」为何不可达;§1.6 —— L1 场景锚点补齐的兑现情况
+  (§2.2 达标 / §2.3 兑现一半 / §2.4 仍是能力缺口 / §2.5 指标不成立),
+  以及本轮查出的两条真缺陷。
+- `BUILD_VERIFICATION.md` **追加 §6.5.7**:L1 锚点补齐与基准设施落地的总台账
+  (基准三档统计口径、首个基线读数表、两条新缺陷的根因与三条修法评估)。
+- `gvpe-runtime` `KNOWN_GAPS` **追加 #11**(两个静态体相接 ⇒ 整帧失败),
+  `gvpe-collision` **追加**「宽相 AABB 判据是包含式的」小节与
+  `#7` 的口径更正(「工作区内无任何 crate 用 `[[bench]]`」已过时)。
 
 ### Known limitations
 
@@ -110,6 +147,49 @@
 - **`cargo bench` 门禁目前无被测对象**:工作区内没有任何 crate 声明 `[[bench]]`。
 - **`Cargo.lock` 入库与 CI `--locked` 尚未经人工确认**:该决定取自 goal 问卷的
   推荐项(问卷超时自动选定),待发布负责人追认后才会推送。
+- **两个静态体恰好相接 ⇒ 整个帧循环起不来**(2026-12-21 实测):
+  `World::step` 在**第 0 帧**返回 `Err(StepFailed(DegenerateJacobian))` ——
+  不是「跳过这两个体」,而是**整帧失败**、调用方拿到 `Err`。
+  根因是两处设计相撞:`gvpe-collision` 的宽相 AABB 判据是**包含式**的
+  (`aabb_overlap_3d` 用 `<=` / `>=`,**相切即算重叠**)⇒ 两块相切的静态盒会进
+  候选对 ⇒ 窄相产流形 ⇒ 产接触行;而 `gvpe-solver` 的 `solve_row` 对
+  「**两端都静态**」的行**刻意不走惰性短路**(短路判据带着
+  `!(a.is_static() && b.is_static())`)⇒ `effective_mass = 0` ⇒ 按设计报错。
+  **使用面影响**:「地面由两块方砖拼成」「容器由四块板拼成」「两个静态挡板并排」
+  —— 这些**完全正常**的场景会让仿真**直接停摆**,而错误消息
+  「约束 Jacobian 退化」完全没指向真正的成因。
+  **可用绕法**:静态体之间**留缝**(实测 0.2 m 间隙 ⇒ 180 帧全正常)。
+  已登记为 `gvpe-runtime` `KNOWN_GAPS` #11,并加了特征化测试
+  (`static_bodies_touching_each_other_abort_the_frame`,`#[ignore]`)
+  与可用绕法的守护测试(`static_bodies_with_a_gap_run_fine`)。
+  **修法三选一需拍板**,其中「宽相判据改严格不等号」会改变 pair 集合 ⇒ 改变行序
+  ⇒ **需重录 `golden_island_fanout` 的 123 个逐位常量**。本轮**未实施**。
+- **500 body 规模下 `substeps = 1` 会数值爆炸**(2026-12-21 实测):
+  415/500 个球沉到地面以下、最大穿透 **20.26 m**、最大速度 **33.3 m/s**;
+  `substeps = 4` 与 `8` 均保持零穿透、零发散回滚。
+  ⇒ **子步数是这个规模下的稳定性下限**,不是调参口味。
+- **`33` §2.5 的「入睡后 step 耗时下降 80%+」实测不成立**:睡眠只跳过**积分**
+  (`Solver::integrate` 整段跳过 `Sleeping` 的体),宽相 / 窄相 / 建行 / 求解
+  **全部照常执行**。实测(同一个世界前后对比,500 body,release profile):
+  入睡体数 66 → 96 / 500,单帧耗时 **min 11.016 → 11.008 ms(−0.1%,基本不变)**、
+  **median 19.524 → 20.347 ms(反而升 4.2%)** —— 差距不是几个百分点,**方向都反了**:
+  省下的那点积分成本被「球堆更密 ⇒ 接触更多 ⇒ 更慢」整个吃掉。
+  要达标需**按睡眠状态过滤掉体**(宽相不参与、窄相不参与、不建行、不入岛)——
+  **架构级改动**。
+- **`33` §5 的「中端 PC / 高端 PC」没有定义**,故该性能目标**无法判定**:
+  仓库里没有 CPU 型号 / 内存 / 档次判据 ⇒ **没有可对照的基准机**。
+  本轮给出的是读数:本机 i7-13700F 单线程 release 下,Sphere pile 500
+  = **52.4 Hz**(中位)、Box stack 10 = **3800.8 Hz**、1000 body = **23.0 Hz**。
+  L2 的「1 万 body → 30 Hz」:本机 1000 body 只有 23.0 Hz
+  ⇒ 1 万 body 必然远低于 30 Hz —— **不是「待验证」,是已知达不到**。
+- **§1.2 的「`cargo bench` 回归阈值 < 5%」以 wall-clock 平均值为准时不可达**:
+  实测**同一构建连续两次**跑 `sphere_pile_500`,均值读数相差 **1.5 倍**
+  (20.702 ms vs 31.412 ms,同一几何、同一构建)—— 差异来自机器上的其它负载,不是代码。
+  该负载已被直接观测到:实测期间本机同时有另一个项目的 cargo 构建在跑
+  (`E:\ClaudeTemp\cargo-argfile.*` 的 rustc 进程 + 多个 `cargo test` /
+  `cargo check` 进程)。
+  该条已降级为「**产出读数**」,基准改打 min / median / mean 三档;
+  要取干净基线须在**独占机器**上重跑。
 - **`33_typical_game_scenarios.md` 的 L1 场景尚无完整可执行锚点**(2026-12-21 实测):
   5 个 L1 场景中 1 条部分覆盖(Single Sphere Drop)、2 条**规模不符**
   (Box Stack 实为 2 层 vs 要求的 10 box;Sphere Pile 实为 50 body vs 要求的 500)、

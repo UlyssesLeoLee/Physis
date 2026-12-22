@@ -100,6 +100,16 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 >   `benches/` 目录亦不存在),故该条**无被测对象** —— `cargo bench` 只会编译后
 >   报告「0 个基准」。它在 MVP 阶段是一条**空门禁**,不是「已验证无回归」。
 >   要真正兑现它需要先落基准(见 §1.6 的性能报告项)。
+>   > **2026-12-21 补记**:门禁对象**已补上** —— `gvpe-runtime` 新增
+>   > `[[bench]] name = "step_throughput"`(`harness = false`,**不引入 criterion**、
+>   > **不新增任何依赖**,故不动 `16_dependency_license.md` 矩阵与 `cargo deny` 许可面)。
+>   > 它测的是 L1 场景的帧步进吞吐(`33_typical_game_scenarios.md` §2.2 / §2.3 /
+>   > §2.5 与 §5 的性能基线)。**但「与上 release 对比、阈值 < 5%」这条仍不可达**:
+>   > 实测**同一构建连续两次**跑 `sphere_pile_500`,读数相差 **1.5 倍**
+>   > (20.702 ms vs 31.412 ms,同一几何、同一构建)—— 差异来自机器上的其它负载,不是代码。
+>   > ⇒ 该条已降级为「**产出读数**」而非「卡阈值」;基准同时打印
+>   > **min / median / mean** 三档,`min` 是抗干扰最稳的读数。
+>   > 首个基线读数见 `BUILD_VERIFICATION.md` §6.5.7。
 > - ❌ **unsafe 块总数 < 30**:**未达标** —— 实测 **68 块**(96 处 unsafe 构造),
 >   逐文件登记见 `62_unsafe_inventory.md` §10.4。原因分析见同文 §10.6:
 >   §3 的目标表是实施前预估,其中 `gvpe-scheduler` / `gvpe-vector` / `gvpe-runtime`
@@ -254,6 +264,47 @@ cargo deny check
 >     **仍标「⚠️ 待补」**。
 >
 >   ⇒ 本条 N/A,**不是缺陷**;它是 MVP 之后的里程碑(M5)才该兑现的条目。
+>
+> > **2026-12-21 补记**:上面那条「`33` L1 全部 ✅ —— 未达标」**已部分兑现**。
+> > 新增 `crates/gvpe-runtime/tests/l1_scenarios.rs`(3 条通过 + 2 条 `#[ignore]`),
+> > 把两个「规模不符」的 L1 场景补成了**真锚点**:
+> >
+> > - ✅ **§2.2 Box Stack 10 现已达标** —— 新增
+> >   `l1_box_stack_10_is_stable_for_five_seconds`:10 层堆叠、600 帧 @ `dt = 1/120`
+> >   (= 5 秒),实测 **10 层全部 `Sleeping`**、**水平漂移 0**、
+> >   静止高度误差从 `-8.2e-5`(底层)单调增到 `-4.52e-4`(顶层,≈ 0.45 mm)。
+> > - ⚠️ **§2.3 Sphere Pile 500 只兑现了一半** —— 新增
+> >   `l1_sphere_pile_500_prunes_and_stays_healthy`:**宽相剪枝有效**(实测候选对
+> >   **5238 / 124 750 = 4.20%**)、**数值健康**(发散回滚 / 限速 / 分区退回
+> >   **全 0**)、**不穿出容器**(0 个球沉到地面以下、0 个越出墙面);但
+> >   「**稳定 3 秒**」**未达标** —— 实测 3 秒末只有 **66/500** 入睡、
+> >   最大速度 **1.8913 m/s**。
+> >   该期望以 `#[ignore]` 的用例 `l1_sphere_pile_500_is_stable_for_three_seconds`
+> >   **保留**(不假装通过,也不挡 CI),求解器收敛能力改进后
+> >   `cargo test -- --ignored` 会立刻报出「到了没到」。
+> > - ❌ **§2.4 Jointed Pendulum 仍是能力缺口** —— `Hinge` 关节未实现,
+> >   本轮**没有**动它(实现它要扩 `JointRow` 数据表示,属独立批次)。
+> > - ⚠️ **§2.5 Sleeping Validation 的「耗时下降 80%+」实测不成立** ——
+> >   睡眠只跳过**积分**(`Solver::integrate` 整段跳过 `Sleeping` 体),
+> >   宽相 / 窄相 / 建行 / 求解仍**全量执行** ⇒ 下降幅度天然有限。
+> >   实测读数见 `BUILD_VERIFICATION.md` §6.5.7。
+> >
+> > **本轮顺带查出两条新的真缺陷**(均已如实登记,未擅自改语义):
+> >
+> > - ❌ **两个静态体恰好相接 ⇒ 整帧 `step` 失败**(`DegenerateJacobian`)——
+> >   「地面由两块方砖拼成」「容器由四块板拼成」这类**完全正常**的场景会让
+> >   仿真**直接停摆**,而错误消息完全没指向成因。根因是
+> >   `gvpe-collision` 的宽相 AABB 判据**包含式**(相切即算重叠)与
+> >   `gvpe-solver` 对「两端都静态」**刻意不短路**的设计相撞。
+> >   已登记为 `gvpe-runtime` `KNOWN_GAPS` #11,并加了特征化测试
+> >   (`static_bodies_touching_each_other_abort_the_frame`,`#[ignore]`)
+> >   + 可用绕法的守护测试(`static_bodies_with_a_gap_run_fine`)。
+> >   **修法三选一需拍板**(其中「宽相判据改严格」会改变行序 ⇒ 需重录
+> >   `golden_island_fanout` 的 123 个逐位常量),本轮**未实施**。
+> > - ⚠️ **500 body 规模下 `substeps = 1` 会数值爆炸** —— 实测 415/500 个球
+> >   沉到地面以下、最大穿透 **20.26 m**、最大速度 **33.3 m/s**;
+> >   `substeps = 4` 与 `8` 均保持零穿透、零发散回滚。
+> >   ⇒ **子步数是这个规模下的稳定性下限**,不是调参口味。
 
 ## 2. Release day(发布日)
 
