@@ -1367,4 +1367,52 @@ ubuntu runner):`cargo +nightly miri setup` 在 Linux 上**可以**完成,
 | **多平台制品** | 当前只产出 Windows x86_64-msvc 单平台 | **已按问卷推荐项落定**:维持单平台 —— 同样未经人工确认 |
 | **`cargo bench` 门禁** | 工作区内**没有任何 crate 声明 `[[bench]]`**,`benches/` 目录亦不存在 ⇒ 该条无被测对象 | 是否先落基准再要求回归对比 |
 | **本机 miri** | Windows 上跑不通(§6.5.3) | 接受「miri 只在 CI 的 ubuntu runner 上跑」这一形态 |
+| **L1 场景缺口的处置方向** | §1.6 实测查出 5 个 L1 场景里 3 个未达标 / 1 个部分覆盖(§6.5.6)。缺口分三类:**功能未落地**(§2.4 Jointed Pendulum —— `Hinge` 关节未实现)、**规模未达标**(§2.2 / §2.3)、**指标未实现**(§2.5 需基准设施,与 `cargo bench` 空门禁同源) | 是否在本批次补写 L1 可执行测试(只覆盖「规模未达标」两类,不动产品代码),以及是否把「实现 `Hinge`」与「落 `[[bench]]`」立项为独立专项 |
+
+#### 6.5.6 发布清单 §1.6 逐条实测:1 通过 / 1 N/A / 2 未达标
+
+§1.6(性能 / 测试报告)共 4 条,逐条核对结论如下。**全部为实测**,
+逐场景锚点明细见 `33_typical_game_scenarios.md` §9(新增),
+清单侧的记录见 `39_release_checklist.md` §1.6。
+
+| # | §1.6 条目 | 结论 | 关键证据 |
+|---|---|---|---|
+| 1 | determinism harness 在 `--no-default-features` 下行为不变 | ✅ **通过** | `gvpe-runtime --test golden_island_fanout`:`--all-features` 与 `--no-default-features` **各 4 passed / 0 failed**;`gvpe-island --test proptest_determinism`:同样**各 4 passed / 0 failed**(2026-12-21 实跑) |
+| 2 | `32_system_test_spec_template.md` 全章节通过 | ➖ **N/A(不可判定)** | `32` 是**模板**,四列表无执行状态列、无任何 ✅;`28_workflow.md` 步 77 仍标「⚠️ 待补」 |
+| 3 | `33_typical_game_scenarios.md` L1 全部 ✅ | ❌ **未达标** | §2 五场景**无任何「已通过」标记**;逐场景锚点:1 条部分有 / 2 条规模不符 / 2 条无锚点(其中 Jointed Pendulum 是 `Hinge` 未实现的**能力缺口**) |
+| 4 | `34_uat_plan_template.md` 全部 ✅ 项通过(若有 pilot / UAT) | ➖ **N/A** | `31` / `34` 的 §0 元数据**全是占位符**;`36_project_plan.md` M5 pilot 在 T0+32 周;`28_workflow.md` 步 73 / 90 / 91 仍标「⚠️ 待补」 |
+
+**determinism 的证据强度**(为什么这条判「通过」而不是「看起来通过」):
+
+- `crates/gvpe-runtime/tests/golden_island_fanout.rs` 把场景跑出的**每个 `f32` 的
+  `to_bits()` 位模式**全部写死(`const GOLDEN_BITS: [u32; TOTAL_BITS]`),
+  外加 `StepStats` 的全部计数器(`u32`,逐位相等)—— **零容差**。
+  按岛 fan-out 会改动三件对数值敏感的事(行的扫描顺序 / `iterations` 轮扫描的分组方式 /
+  `sync_friction_bounds` 的 3 行一组识别范围),任一条走偏都表现为「某岛结果漂几个 ULP」,
+  而容差断言恰好放行这种**静默**的次序偏差 ⇒ 逐位断言是对的工具。
+- `crates/gvpe-island/tests/proptest_determinism.rs` 覆盖的是**另一半**确定性:
+  同一接触对集合**无论以什么顺序喂进来**,island 编号 / 成员顺序 / 批次顺序 / 统计完全一致
+  (xorshift64 + Fisher–Yates 确定性洗牌,不引入 `rand` 的实现细节)。
+- 两组在 `--all-features` 与 `--no-default-features` 下**逐位相同** ⇒
+  清单要判的「feature 组合不改变 determinism 行为」成立。
+
+> ⚠️ **口径澄清(容易误判的一条)**:§1.6 第 4 条括号里标的 `AC-03` 与该条**不是同一件事**。
+> `AC-03` 要求「从 Graph 经 Compiler 编译出的 `PhysicsProfile` 与手工构造的同形
+> `PhysicsProfile` 产生**逐字节一致**的运行时行为」,而 `gvpe-compiler` crate 在
+> `Cargo.toml` 里是注释状态、磁盘上无该目录 ⇒ **没有对照物**,
+> AC-03 已于 2026-12-14 **显式 Deferred**(`01_requirements.md` §9)。
+> ⇒ 本条**可验证的部分已实证通过**;**括注的 AC-03 仍是 Deferred 项**,
+> 既不能因本条通过就说 AC-03 通过,也不该因 AC-03 Deferred 就说本条未验。
+
+**§1.6 查出的能力缺口(不是「测试没写」,是「功能没落地」)**:
+
+- `33` §2.4 Jointed Pendulum 要求「**2 段 box 用 hinge joint** 连接」,
+  而 `gvpe-constraint` 的 `JointKind` 只有 `Point` / `Distance` / `Fixed` 三个变体,
+  **`Hinge` 尚未实现**(`gvpe-constraint` 的 `KNOWN_GAPS` #3.1 明列
+  「`Hinge` / `Slider` / 限位行 / 破坏性留 v0.12」)⇒ 该场景**当前不可能实现**,
+  写再多测试也写不出来。
+- 与之并列的另两类缺口(规模未达标 / 指标未实现)见 `33` §9.4 的分类表。
+  特别注意 §2.5 Sleeping Validation 要求的「step 耗时下降 80%+」——
+  它需要**基准设施**,而工作区内**无任何 crate 声明 `[[bench]]`**
+  ⇒ 与 §1.2 的 `cargo bench` 空门禁是**同一件事**,建议合并成一个专项。
 

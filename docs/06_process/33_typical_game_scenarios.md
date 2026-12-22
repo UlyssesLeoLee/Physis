@@ -183,3 +183,63 @@
 | 编写 | — | | |
 | 评审 | | | |
 | 批准 | | | |
+
+## 9. L1 场景锚点实测表(2026-12-21 追加)
+
+> **用途**:本节把 §2 的 L1 五场景逐条对应到**仓库里真实存在的可执行锚点**
+> (测试函数 / 示例二进制),并标出**哪些还没被覆盖、为什么**。
+> §2 的原文**一字未改** —— 本节是**追加**的实测台账,不改写已提交的章节。
+>
+> **实测口径**:在 `dev` @ `99a97db`(Windows / MSVC / rustc 1.98.1)上,
+> 逐一检索仓库内的测试函数名与示例二进制,再实跑其中两组 determinism 锚点
+> (见 `39_release_checklist.md` §1.6 的实测记录)。凡标「实测」的锚点,
+> 均附实跑的通过/失败计数。
+
+### 9.1 先澄清两个 ✅ 的语义
+
+本文件里有**两处** ✅,含义完全不同,**不可混用**:
+
+| 位置 | 语义 | 现状 |
+|---|---|---|
+| §1 场景分级表的「测试必跑」列 | **必跑性** —— 「这个场景属于必跑范围」 | 已有标记(L1 / L2 = ✅) |
+| §2 各场景内的状态 | **执行结果** —— 「这个场景已经跑过并通过」 | **一个都没有** |
+
+§2 的每个场景只有「描述 / 数量 / 期望 / 性能目标 / 关联」五个字段,
+**没有执行状态字段**,因此「`33` L1 全部 ✅」这条清单项在文档层面
+**无法判定** —— 它缺的不是勾选,是**状态列本身**。
+
+### 9.2 逐场景锚点对照
+
+| L1 场景 | 仓库内的可执行锚点 | 覆盖到哪一步 | 判定 |
+|---|---|---|---|
+| §2.1 Single Sphere Drop<br>(1 body,落到地面静止,sleeping 触发) | `gvpe-it/tests/physics_crate.rs::case_it_10_multi_body_free_fall_matches_analytic`(多体自由落体 vs 闭式解)、`case_it_11_free_fall_independent_of_mass`、`case_it_12_free_fall_preserves_relative_spacing`、`case_it_13_free_fall_speed_increases_monotonically`、`case_it_14_free_fall_rejects_invalid_dt`;`gvpe-it/src/physics_fixture.rs::analytic_free_fall_drop`(闭式解基准);`examples/rust/src/bin/free_fall.rs`(半隐式 Euler 闭式解) | 覆盖「自由落体的位置 / 速度」;**未覆盖**「落到地面静止」与「sleeping 触发」 | ⚠️ **部分有锚点** |
+| §2.2 Box Stack 10<br>(10 box 垂直堆叠,稳定 5 秒无滑动/穿透) | `gvpe-runtime/tests/golden_island_fanout.rs` 的**岛 A**:静态地面 + **两层**堆叠方块(顶层从 0.2 m 空隙落下),含入睡断言 | 覆盖「堆叠 + 入睡」,**规模是 2 层而非 10 box**;「稳定 5 秒无滑动/穿透」无断言 | ❌ **规模不符** |
+| §2.3 Sphere Pile 500<br>(500 sphere 随机落入容器成堆,稳定 3 秒) | `gvpe-it/tests/cross_crate.rs::case_it_04_random_50_body_invariants`、`case_it_08_random_50_deterministic_across_calls`(均 **50** body);`gvpe-it/tests/physics_crate.rs::case_it_16_broad_phase_detects_overlapping_spheres` / `case_it_17_broad_phase_ignores_separated_spheres`;`examples/rust/src/bin/broad_phase.rs`(3 个 AABB) | 覆盖「随机多体的不变量 + broad phase 剪枝」,**规模是 50 而非 500**;「成堆后稳定 3 秒」无断言 | ❌ **规模不符** |
+| §2.4 Jointed Pendulum<br>(**2 段 box 用 hinge joint** 连接,从水平位置释放) | —— | **无锚点,且当前不可实现**:`gvpe-constraint` 的 `JointKind` 只有 `Point` / `Distance` / `Fixed` 三个变体,**`Hinge` 尚未实现**(`gvpe-constraint` 的 `KNOWN_GAPS` #3.1 明列「`Hinge` / `Slider` / 限位行 / 破坏性留 v0.12」) | ❌ **能力缺口**(不是缺测试,是缺功能) |
+| §2.5 Sleeping Validation 1000<br>(1000 sphere 静止 5 秒,验证 step 耗时下降 80%+) | `gvpe-solver/src/tests.rs::sleep_transitions_after_n_frames`、`sleep_counter_resets_when_velocity_exceeds_threshold`、`static_body_never_sleeps`、`wake_up_sleeping_body`、`sleep_state_machine_is_deterministic`;`gvpe-runtime/src/tests.rs::sleeping_body_has_exactly_zero_jitter`、`force_does_not_accumulate_while_sleeping` | 只有**单元级**的 sleeping 状态机断言;**「1000 body」「耗时下降 80%+」两项均无任何测试** | ❌ **无锚点** |
+
+### 9.3 顺带查出的一条:§5 性能基线表无实测来源
+
+§5「性能数字基线」给出的数字(Box stack 10 → 60 Hz、Sphere pile 500 → 60/120 Hz 等)
+**没有任何实测来源** —— 且工作区内**没有任何 crate 声明 `[[bench]]`**,
+`cargo bench` 无被测对象(见 `39_release_checklist.md` §1.2 的实测记录)。
+⇒ 这些数字目前只能当作**集成方的目标值**,不能当作 GVPE 自己的**实测值**;
+集成方签字时须知道这一区别。
+
+### 9.4 补齐这些缺口需要什么(给后续批次用)
+
+按「缺口类型」分三类,处置路径完全不同 —— **不要混作一谈**:
+
+| 类型 | 涉及场景 | 补齐所需 | 难度 |
+|---|---|---|---|
+| **功能未落地** | §2.4 Jointed Pendulum | 先在 `gvpe-constraint` 实现 `Hinge`(1 条角度行 + 限位行),再写场景测试 | 高 —— `JointRow` 数据表示需按 `GVPE-DOC-18` §18.1 扩展 |
+| **规模未达标** | §2.2 Box Stack 10 / §2.3 Sphere Pile 500 | **只需加测试**,不改产品代码:把既有 `gvpe-runtime` / `gvpe-it` 的多体场景放大到 10 / 500 body 规模并加稳定性断言 | 低 —— 但需先确认 500 body 的**性能**是否达标(与 §9.3 同一个问题) |
+| **指标未实现** | §2.5 Sleeping Validation | 需**基准设施**:先落 `[[bench]]`(或等价的计时 harness),才能断言「耗时下降 80%+」 | 中 —— 与 §1.2 的 `cargo bench` 空门禁是同一件事,建议**合并成一个专项** |
+
+### 9.5 与其它文档的关系
+
+- `39_release_checklist.md` §1.6 —— 本节是那条清单项「`33` L1 全部 ✅」的**证据来源**;
+- `BUILD_VERIFICATION.md` §6.5.4 —— 本节结论在总台账中的位置;
+- `gvpe-constraint` 的 `KNOWN_GAPS` #3.1 —— §2.4 能力缺口的登记处;
+- `28_workflow.md` 步 79(シナリオ試験,标「⚠️ 待补:需与集成方对齐典型场景」)——
+  本节把「对齐」的第一步(把 L1 场景变成可执行锚点)做了,**与集成方签字对齐**仍待办。

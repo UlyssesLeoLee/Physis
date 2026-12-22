@@ -12,6 +12,7 @@
 > | v0.1 | — | — | 初版:空模板,条目仅有描述无可执行命令 |
 > | v0.2 | 2026-10-03 | 架构师(Mavis 接手 agent per DEC-008) | 改为可执行清单(每条补命令 + 判定标准);修正 §2.1 与 `gvpe-ffi` manifest 矛盾的 `cdylib` 条目(实际 `crate-type` 为 `["staticlib","rlib"]`);新增 §0.1 发布阻塞项快照(基于 `BUILD_VERIFICATION.md` 实测);新增"证据等级"标注约定 |
 > | v0.3 | 2026-10-06 | 架构师(Mavis 接手 agent per DEC-008) | §1.3 MSRV 验证由 `1.75.0` 校准为 `1.98.1`(命令 + CI 步骤名同步);三条 `check` 由"不加"改为"必须加 `--all-targets`"(原阻塞 `proptest 1.11.0` msrv 1.85 已低于新 MSRV);§0.1 第 4 项标记为已解决。§1.4 跨平台 5 target 与 §1.5 `cargo deny check` **仍未实测**,本版不动 |
+> | v0.4 | 2026-12-21 | 架构师(Mavis 接手 agent per DEC-008) | 商品级品质复核:§1.2 / §1.3 / §1.6 三节追加**实测记录**(不改写原有条目原文)。§1.2:7 条命令全 exit 0、miri 抓到并修掉 `gvpe-memory` `Arena` 的真实 UB、unsafe「< 30」降级为历史目标 + 两条可机检门禁;§1.3:3 条 MSRV `check --all-targets` 全部 exit 0(补齐了 v0.3 遗留的「未单独实跑」);§1.6:4 条逐条核对 —— determinism ✅ / `32` 与 `34` N/A / L1 场景 ❌(其中 Jointed Pendulum 是 `Hinge` 关节未实现的**能力缺口**)。明细见 `33` §9 与 `BUILD_VERIFICATION.md` §6.5 |
 
 ## 0. Release 元数据
 
@@ -196,6 +197,63 @@ cargo deny check
 - [ ] `33_typical_game_scenarios.md` L1 全部 ✅
 - [ ] `34_uat_plan_template.md` 全部 ✅ 项通过(若有 pilot / UAT)
 - [ ] determinism harness 在 `--no-default-features` 下行为不变(`AC-03`)
+
+> **2026-12-21 实测记录 `[实测]`(dev @ `99a97db`;Windows / MSVC / rustc 1.98.1)**:
+>
+> 本节 4 条逐条核对,结论 **1 条通过 / 2 条 N/A / 1 条未达标**。
+> 逐场景锚点明细见 `33_typical_game_scenarios.md` §9(新增),
+> 完整台账见 `BUILD_VERIFICATION.md` §6.5.6。
+>
+> - ✅ **determinism harness 在 `--no-default-features` 下行为不变** —— **本节唯一通过项**:
+>   - `cargo +1.98.1 test -p gvpe-runtime --test golden_island_fanout --all-features --locked`
+>     → **4 passed / 0 failed**;
+>     同一测试 `--no-default-features --locked` → **4 passed / 0 failed**。
+>     该文件把场景跑出的**每个 `f32` 的 `to_bits()` 位模式**全部写死
+>     (`const GOLDEN_BITS: [u32; TOTAL_BITS]`) + `StepStats` 全计数器逐位相等,
+>     **零容差** —— 两种 feature 组合下逐位相同。
+>   - `cargo +1.98.1 test -p gvpe-island --test proptest_determinism --all-features --locked`
+>     → **4 passed / 0 failed**;`--no-default-features --locked` → **4 passed / 0 failed**
+>     (同一接触对集合的**排列不变性**,xorshift64 + Fisher–Yates 确定性洗牌)。
+>   - ⚠️ **口径澄清**:本条括号里标的 `AC-03` 与本条**不是同一件事**。
+>     `AC-03` 要求「从 Graph 经 Compiler 编译出的 `PhysicsProfile` 与手工构造的
+>     同形 `PhysicsProfile` 产生**逐字节一致**的运行时行为」,而 `gvpe-compiler`
+>     crate 在 `Cargo.toml` 里是注释状态、磁盘上无该目录 ⇒ **没有对照物**,
+>     AC-03 已于 2026-12-14 **显式 Deferred**(`01_requirements.md` §9)。
+>     ⇒ 本条**可验证的部分已实证通过**;括注的 AC-03 是 Deferred 项,
+>     两者不可混为一谈(既不能因本条通过就说 AC-03 通过)。
+> - ⚠️ **`32_system_test_spec_template.md` 全章节通过** —— **N/A(不可判定)**:
+>   `32` 是**模板**:§2 功能测试 / §3 场景测试 / §4 性能测试都是
+>   「ID / 场景 / 关联 / 通过标准」四列表,**没有执行状态列**,也没有任何 ✅ 标记。
+>   佐证:`28_workflow.md` 步 77(システム試験仕様書作成)仍标「⚠️ 待补」。
+>   ⇒ 本条**当前无被测对象** —— 既不能判 ✅ 也不能判 ❌。
+>   要判定它,需要 Release Manager 按 `32` 的模板写出**填好的**系统测试规格书
+>   (含实际执行结果),这是**发布流程的下一步**,不是代码缺陷。
+> - ❌ **`33_typical_game_scenarios.md` L1 全部 ✅** —— **未达标**:
+>   `33` §2 的 L1 五场景**没有任何「已通过」状态标记**(注意:§1 分级表里的 ✅ 是
+>   「测试必跑」的**必跑性**标记,与「已通过」标记语义不同,不可混用);
+>   逐场景的可执行锚点实测结果 —— **1 条有锚点 / 2 条规模不符 / 2 条无锚点**:
+>
+>   | L1 场景 | 可执行锚点(实测) | 判定 |
+>   |---|---|---|
+>   | §2.1 Single Sphere Drop | `gvpe-it/tests/physics_crate.rs::case_it_10_multi_body_free_fall_matches_analytic`(+ `case_it_11..13`)、`gvpe-it/src/physics_fixture.rs::analytic_free_fall_drop`、`examples/rust/src/bin/free_fall.rs` | **有锚点**(但未覆盖「落到地面静止 + sleeping 触发」后半段) |
+>   | §2.2 Box Stack 10 | `gvpe-runtime/tests/golden_island_fanout.rs` 岛 A = 静态地面 + **两层**堆叠方块 + 入睡断言 | **规模不符**(2 层 vs 10 box) |
+>   | §2.3 Sphere Pile 500 | `gvpe-it/tests/cross_crate.rs::case_it_04_random_50_body_invariants` / `case_it_08_random_50_deterministic_across_calls`(**50** body)、`examples/rust/src/bin/broad_phase.rs`(3 AABB) | **规模不符**(50 vs 500);broad phase 剪枝只在小规模验证过 |
+>   | §2.4 Jointed Pendulum | `gvpe-constraint` 的 `JointKind` 只有 `Point` / `Distance` / `Fixed` —— **`Hinge` 未实现**(`KNOWN_GAPS` #3.1 明列留 v0.12) | **能力缺口**:§2.4 要求的「2 段 box 用 hinge joint」**当前代码不可能实现** —— 不是「没写测试」,是**功能未落地** |
+>   | §2.5 Sleeping Validation 1000 | 只有**单元级**断言(`gvpe-solver/src/tests.rs::sleep_transitions_after_n_frames`、`gvpe-runtime/src/tests.rs::sleeping_body_has_exactly_zero_jitter`) | **无锚点**;「1000 sphere 静止 5 秒 → step 耗时下降 80%+」**完全未测** |
+>
+>   附带发现:`33` §5「性能数字基线」表里的数字(Box stack 10 → 60 Hz 等)
+>   **没有任何实测来源**,且工作区内**无任何 crate 声明 `[[bench]]`**
+>   ⇒ 同样属「文档声称 ≠ 现状」(与 §1.2 的 `cargo bench` 空门禁同源)。
+> - ➖ **`34_uat_plan_template.md` 全部 ✅ 项通过(若有 pilot / UAT)** —— **N/A**:
+>   清单原文自带「(若有 pilot / UAT)」限定,而**当前前提不成立**:
+>   - `31_pilot_integration_agreement.md` 与 `34_uat_plan_template.md` 的 §0 元数据
+>     **全是占位符**(`<公司 / 团队名>` / `<vX.Y.Z>` / `<YYYY-MM-DD> ~ <YYYY-MM-DD>`);
+>   - `36_project_plan.md` §3:M5 集成方 pilot = **T0+32 周**,而 v0.22.0
+>     发布处于 Phase 0(T0 ~ T0+6 月);
+>   - `28_workflow.md` 步 73 / 90 / 91(外部系统协作测试 / UAT 计划 / UAT 规格书)
+>     **仍标「⚠️ 待补」**。
+>
+>   ⇒ 本条 N/A,**不是缺陷**;它是 MVP 之后的里程碑(M5)才该兑现的条目。
 
 ## 2. Release day(发布日)
 

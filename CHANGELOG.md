@@ -86,6 +86,16 @@
   两个 Rust 示例 18s / 2s、3 条 MSRV `check --all-targets` 8s / 5s / 1s、
   AC-02 `cargo tree` 1s);§1.3 遗留的「默认组合与 `--no-default-features` 未单独实跑」
   已补齐。
+- `39_release_checklist.md` §1.6 **追加 2026-12-21 实测记录**:4 条逐条核对 ——
+  determinism ✅ 通过(`golden_island_fanout` 与 `proptest_determinism`
+  在 `--all-features` / `--no-default-features` 下**各 4 passed / 0 failed**,
+  逐位零容差)/ `32` 与 `34` ➖ N/A / L1 场景 ❌ 未达标。
+  连带在 `33_typical_game_scenarios.md` **追加 §9**(L1 场景锚点实测表):
+  把 §2 的 5 个 L1 场景逐条对应到仓库内真实存在的测试函数与示例二进制,
+  并标出哪些未覆盖、为什么。`BUILD_VERIFICATION.md` 追加 §6.5.6 收录总台账。
+  **口径澄清**:§1.6 第 4 条括号里标的 `AC-03` 与该条**不是同一件事** ——
+  AC-03 需要尚未落地的 `gvpe-compiler`,已于 2026-12-14 **显式 Deferred**;
+  本条可验证的部分(两种 feature 组合下 determinism 行为不变)已实证通过。
 
 ### Known limitations
 
@@ -100,6 +110,15 @@
 - **`cargo bench` 门禁目前无被测对象**:工作区内没有任何 crate 声明 `[[bench]]`。
 - **`Cargo.lock` 入库与 CI `--locked` 尚未经人工确认**:该决定取自 goal 问卷的
   推荐项(问卷超时自动选定),待发布负责人追认后才会推送。
+- **`33_typical_game_scenarios.md` 的 L1 场景尚无完整可执行锚点**(2026-12-21 实测):
+  5 个 L1 场景中 1 条部分覆盖(Single Sphere Drop)、2 条**规模不符**
+  (Box Stack 实为 2 层 vs 要求的 10 box;Sphere Pile 实为 50 body vs 要求的 500)、
+  2 条无覆盖(Sleeping Validation 的「1000 body / 耗时下降 80%+」完全未测)。
+  其中 **Jointed Pendulum 是能力缺口而非测试缺口** —— `gvpe-constraint` 的
+  `JointKind` 只有 `Point` / `Distance` / `Fixed`,**`Hinge` 尚未实现**
+  (`KNOWN_GAPS` #3.1),该场景当前**不可能实现**。
+  另:`33` §5 的性能基线数字**无实测来源**,且工作区内无任何 crate 声明 `[[bench]]`。
+  逐场景锚点与补齐路径见 `33` §9。
 
 
 ## [v0.22.0] - 2026-12-20

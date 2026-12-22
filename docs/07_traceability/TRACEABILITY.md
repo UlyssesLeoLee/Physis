@@ -11,7 +11,7 @@
 | 现行文档编号（去重） | 67 |
 | 归档设计文档（份） | 13 |
 | 代码侧引用（处） | 117 |
-| 文档侧引用（处） | 981 |
+| 文档侧引用（处） | 982 |
 | error / warning | 0 / 33 |
 
 ## 2. 规则命中统计
@@ -138,7 +138,7 @@
 | GVPE-DOC-15 | `docs/03_cross_cutting/15_testing_strategy.md` | GVPE — 测试策略（テスト戦略）（基本設計書） | 0 | 38 | 仅文档互引 |
 | GVPE-DOC-16 | `docs/03_cross_cutting/16_dependency_license.md` | GVPE — 依赖与许可证审查（依存関係・ライセンス審査）（基本設計書） | 1 | 43 | 已连通 |
 | GVPE-DOC-17 | `docs/04_detailed_design/17_detailed_design.md` | GVPE — Detailed Design（詳細設計書） | 14 | 73 | 已连通 |
-| GVPE-DOC-18 | `docs/02_modules/18_joints_ccd_design.md` | GVPE — Joints & CCD Detailed Design（ジョイント・CCD 詳細設計書） | 10 | 13 | 已连通 |
+| GVPE-DOC-18 | `docs/02_modules/18_joints_ccd_design.md` | GVPE — Joints & CCD Detailed Design（ジョイント・CCD 詳細設計書） | 10 | 14 | 已连通 |
 | GVPE-DOC-19 | `docs/02_modules/19_softbody_xpbd_design.md` | GVPE — XPBD / Rope / Cloth / SoftBody / Particle Detailed Design（詳細設計書） | 0 | 10 | 仅文档互引 |
 | GVPE-DOC-20 | `docs/02_modules/20_shape_advanced_design.md` | GVPE — Advanced Shapes & GJK/EPA Detailed Design（詳細設計書） | 2 | 3 | 已连通 |
 | GVPE-DOC-21 | `docs/04_detailed_design/21_graph_compiler_detailed_design.md` | GVPE — Graph Store & Compiler Detailed Design（詳細設計書） | 0 | 15 | 仅文档互引 |
@@ -247,7 +247,7 @@
 
 ## 6. 章节锚点覆盖
 
-带 `§` 章节锚点的引用：377 / 1098（34.3%）
+带 `§` 章节锚点的引用：378 / 1099（34.4%）
 
-带链接目标的引用：23 / 1098
+带链接目标的引用：23 / 1099
 
