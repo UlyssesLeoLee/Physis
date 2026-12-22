@@ -100,8 +100,8 @@
   依据:旧 lock 上的 `pin-project-lite 0.2.17` 已被 crates.io **yank**
   (经 `tracing` → `gvpe-dynamics` → `gvpe-it` 引入),刷新后 `cargo deny check`
   才由 exit 1 转 exit 0 —— 这正是「解析结果随上游漂移」的实际代价。
-  **注**:该决定取自 goal 问卷的推荐项,**问卷超时自动选定、非人工确认**,
-  待发布负责人追认。
+  **注**:该决定最初取自 goal 问卷的推荐项(**问卷超时自动选定、
+  非人工确认**),**已于 2026-12-22 由发布负责人正式追认**(全部追认)。
 - `39_release_checklist.md` §1.2 / §1.3 **追加 2026-12-21 实测记录**:
   §1.2 的 7 条命令全部 exit 0(默认组合 187s、`--no-default-features` 37s、
   两个 Rust 示例 18s / 2s、3 条 MSRV `check --all-targets` 8s / 5s / 1s、
@@ -133,6 +133,21 @@
 - `gvpe-runtime` `KNOWN_GAPS` **追加 #11**(两个静态体相接 ⇒ 整帧失败),
   `gvpe-collision` **追加**「宽相 AABB 判据是包含式的」小节与
   `#7` 的口径更正(「工作区内无任何 crate 用 `[[bench]]`」已过时)。
+- **发布负责人裁定回写(2026-12-22)**:
+  - **三项此前「问卷超时自动选定、非人工确认」的策略全部追认** ——
+    `Cargo.lock` 入库 + CI `--locked`、unsafe「< 30」降级为历史目标
+    (改以「数量与登记基线一致 + SAFETY 注释全覆盖」为实际门禁)、
+    多平台制品维持 Windows x86_64-msvc 单平台。
+    各文档中「待发布负责人追认」的标注已改为「已于 2026-12-22 正式追认」。
+  - **静态体相接 ⇒ 整帧失败**(上表 KNOWN_GAPS #11)按「**维持登记不改语义**」处置:
+    **不动**宽相 AABB 判据、**不动** `gvpe-solver` 对「两端都静态」刻意不短路的
+    设计;缺陷保留在 `gvpe-runtime` `KNOWN_GAPS` #11,由特征化测试
+    (`static_bodies_touching_each_other_abort_the_frame`,`#[ignore]`)钉住当前行为,
+    由守护测试(`static_bodies_with_a_gap_run_fine`)钉住可用绕法(静态体留 0.2 m 缝)。
+    若日后改语义,`cargo test -- --ignored` 会立刻报出「行为已变」。
+  - L1 场景缺口按「补写可执行测试」处置:「规模未达标」两类已落为真锚点;
+    「实现 `Hinge` 关节」与「基准进 CI」**仍未立项**,记于
+    `BUILD_VERIFICATION.md` §6.5.5 的待裁定表。
 
 ### Known limitations
 
@@ -145,8 +160,8 @@
 - **unsafe 块总数实测 68 块**,超出 `62_unsafe_inventory.md` §3 的「< 30」目标。
   原因与替代门禁建议见该文 §10.6 —— 该取舍待发布负责人裁定。
 - **`cargo bench` 门禁目前无被测对象**:工作区内没有任何 crate 声明 `[[bench]]`。
-- **`Cargo.lock` 入库与 CI `--locked` 尚未经人工确认**:该决定取自 goal 问卷的
-  推荐项(问卷超时自动选定),待发布负责人追认后才会推送。
+- **`Cargo.lock` 入库与 CI `--locked` 已由发布负责人追认**(2026-12-22):该决定最初取自
+  goal 问卷的推荐项(问卷超时自动选定),现已**正式追认**(全部追认)。
 - **两个静态体恰好相接 ⇒ 整个帧循环起不来**(2026-12-21 实测):
   `World::step` 在**第 0 帧**返回 `Err(StepFailed(DegenerateJacobian))` ——
   不是「跳过这两个体」,而是**整帧失败**、调用方拿到 `Err`。
