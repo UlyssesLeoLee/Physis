@@ -55,6 +55,14 @@
   `RUSTFLAGS="-D warnings"` 拦不住它们,必须显式 `-D`。
 - **CI 新增 job `Miri`**(ubuntu,仅 main / dev):`cargo +nightly miri test -p gvpe-memory --lib`。
   此前 `62_unsafe_inventory.md` §4 声称「CI 必跑 miri」,但 `ci.yml` 从不跑 miri。
+- **本地门禁新增 `deny` 关** `tools/verify-gates.ps1`:跑 `cargo deny --locked check`
+  —— 与 CI `Full CI` 第 9 步**同一条命令**。此前本地门禁**没有**这一关,
+  而 CI 那条命令的**参数位置**写错了(见下方 Fixed 段)⇒ push 前
+  **没有任何一道本地门禁能发现它**。
+  cargo-deny 未安装时**跳过**而不是失败(工具缺失 ≠ 门禁红,但会打印清楚);
+  并带第二道钉 `git diff --exit-code -- Cargo.lock`。
+  **变异对照实测**:把该关的命令改回错写法后重跑,门禁如实报 `deny = 2`、脚本 exit 1
+  ⇒ 这一关确实能拦住它要拦的那类缺陷。
 - `62_unsafe_inventory.md` **追加 §10**:实测基线(块 68 / `unsafe fn` 8 / `unsafe impl` 20)、
   逐文件登记与不变式分类(A–F 六类)、§2 原文 9 条与现实的逐条对照表、
   §3「< 30」偏差的原因分析与替代门禁建议、§4 miri 矩阵的真实状态、
@@ -90,6 +98,23 @@
   而这些扩展名此前没有换行符规则,Windows 检出为 CRLF ⇒ 字节数偏大 ⇒
   自检在 Windows 上**恒 FAIL 2 项(C3)**,而 CI 在 Linux / macOS 上一直绿。
   补规则后本机自检 **RESULT: PASS(全部校验通过)**。
+- **CI 的 `cargo deny check` 步骤此前是坏的 —— 首次实跑即红(2026-12-22)**:
+  `cargo deny check --locked` 的**参数位置**错了。cargo-deny 的 `--locked` 是
+  **顶层全局参数**(help 文案原文 “Assert that `Cargo.lock` will remain unchanged.”)，
+  必须写在子命令**之前**;写成 `check --locked` 会被 clap 当成 `check` 自己的参数 ⇒
+  `error: unexpected argument '--locked' found` + **exit 2** ——
+  门禁在**真正开始检查之前**就死了。触发场景:CI run `51156503585`
+  (`Full CI (main / dev)` 的第 9 步;**前 8 步全绿**)。
+  **修法**:`cargo deny --locked check`;同时把 cargo-deny 版本**钉死**为 `0.22.3`
+  (原写法 `cargo install --locked cargo-deny` 装的是「当时最新」,工具版本随上游发版
+  漂移 ⇒ 同一份 `Cargo.lock` 在不同时间可能得到不同结论;**只冻结检查器、不冻结数据** ——
+  advisory-db 仍每次实时拉取 ⇒ 新出现的 RUSTSEC advisory 照样命中);
+  再加一道与工具版本无关的钉:`git diff --exit-code -- Cargo.lock`。
+  本地复现:错写法 exit 2(与 CI 日志同一类错误),修法 exit 0
+  (`advisories ok, bans ok, licenses ok, sources ok`)—— 且在**与 CI 同一个
+  cargo-deny 0.22.3** 上复现同样 exit 0 ⇒ 修法在 CI 实际使用的那版工具上
+  已端到端验证通过。
+  详见 `BUILD_VERIFICATION.md` §2.8.4。
 
 ### Changed
 
@@ -214,6 +239,16 @@
   (`KNOWN_GAPS` #3.1),该场景当前**不可能实现**。
   另:`33` §5 的性能基线数字**无实测来源**,且工作区内无任何 crate 声明 `[[bench]]`。
   逐场景锚点与补齐路径见 `33` §9。
+- **CI 的 macOS `aarch64-apple-darwin` 那格可能整格拿不到 runner**(2026-12-22 实测):
+  run `51156503585` 里该 job **排队 15 分钟后被取消**,`steps` 为**空**
+  (一个步骤都没执行过),`runner_name` 也为空 ⇒ **不是构建失败,是排队阶段就没拿到机器**。
+  同一 run 里 `macos-latest / x86_64-apple-darwin` 那格**排队 10 分钟后跑通**(success),
+  说明两格在**争抢同一个 `macos-latest` 池**。
+  旁证:GitHub 状态页在 20:02–20:17 UTC 窗口内**没有** Actions 相关事故
+  (当天唯一事故是 16:30–16:43 的 Code Scanning,已恢复);
+  历史 run(`50405767778` / `50406452271` / `50709664279`)两格 macOS **都跑通过**。
+  ⇒ 判定为**基础设施容量事件**,不计入代码质量结论。
+  **待办**:CI 目前没有对「排队被取消」与「真失败」做区分的标记,重跑即可补齐。
 
 
 ## [v0.22.0] - 2026-12-20

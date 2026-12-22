@@ -256,11 +256,28 @@ jobs:
         # 政策,未用到的条目是对未来依赖的预留,故不删条目,详见 deny.toml 注释)。
         # 真正会让本步失败的是 advisories(yanked = "deny")、bans 命中拒绝清单、
         # 或任何缺 `version` 的 path 依赖(会再次触发 bans FAILED)。
-        # 本仓未提交 Cargo.lock(.gitignore 第 11 行),故解析结果随时间漂移 ——
-        # 依赖侧引入高 MSRV / 被 yank 的版本时本步可能突然变红。
+        #
+        # ── 2026-12-22 更正(依据:CI run 51156503585 实测失败,根因见下)──
+        # ① **参数位置错了(直接病因)。** cargo-deny 的 `--locked` 是**全局**参数,
+        #    必须写在子命令**之前**:`cargo deny --locked check`。
+        #    写成 `cargo deny check --locked` 会被 clap 当成 `check` 子命令的参数 ⇒
+        #    `error: unexpected argument '--locked' found` + **exit 2**,
+        #    本步整步红(该 run 的前 8 步全绿,红在这一步)。
+        # ② **工具版本钉死(隐性病因)。** 原写法 `cargo install --locked cargo-deny`
+        #    装的是**当时最新**(CI 上是 0.22.3),工具版本随上游发版漂移 ⇒
+        #    同一份 Cargo.lock 在不同时间可能得到不同结论,失败原因也会与本仓代码无关。
+        #    改钉 `--version 0.22.3`:只冻结**检查器**,**不冻结数据** ——
+        #    advisory-db 仍每次实时拉取,故新出现的 RUSTSEC advisory 照样能命中。
+        # ③ **原文更正(状态漂移):** 下面原注释「本仓未提交 Cargo.lock(.gitignore 第 11 行),
+        #    故解析结果随时间漂移」已于 2026-12-21 失效 —— Cargo.lock 已改为入库
+        #    (见 .gitignore 第 10-18 行),依赖解析结果不再随上游发版漂移。
         run: |
-          cargo install --locked cargo-deny
-          cargo deny check --locked
+          cargo install --locked --version 0.22.3 cargo-deny
+          cargo deny --locked check
+          # 第二道钉(与 cargo-deny 版本无关):锁文件不得被任何工具悄悄改写。
+          # `cargo deny --locked` 会在锁文件需要更新时直接报错;这条再从
+          # 文件层面确认一次 —— 依赖图检查跑完之后 Cargo.lock 必须逐字节未变。
+          git diff --exit-code -- Cargo.lock
 
       - name: cargo tree artifact (full)
         run: |

@@ -211,6 +211,69 @@ else {
     }
 }
 
+# ---- cargo deny：与 CI 的 `Full CI` 第 9 步**同一条命令** ----
+#
+# 为什么补这一关(2026-12-22 实测得出):
+#   CI 里的 `cargo deny check --locked` 写错了**参数位置** —— cargo-deny 的
+#   `--locked` 是**顶层全局参数**,必须写在子命令**之前**(正确写法:
+#   `cargo deny --locked check`)。写错后 clap 报
+#   `error: unexpected argument '--locked' found` + exit 2,门禁在真正开始
+#   检查之前就死了。而这行命令**此前从未在 CI 里执行过一次**
+#   (引入它的提交 `99a97db` 晚于上一次全绿的 run),**本地门禁又没有这一关**
+#   ⇒ 没有任何一道门禁能在 push 前发现它。
+#   这一关存在的意义就只有一个:**让 CI 跑的那条命令在 push 前先跑一遍**。
+#
+# 两条细节:
+#   * **cargo-deny 没装时跳过,不算失败** —— 工具缺失 ≠ 门禁红;但会打印
+#     清楚,免得被误当成「已经跑过了」。
+#   * **第二道钉**:`git diff --exit-code -- Cargo.lock` —— 锁文件不得被
+#     任何工具悄悄改写(与 CI 同一条命令)。
+if ($Skip -contains 'deny') {
+    $results.Add([pscustomobject]@{ Gate = 'deny'; Exit = 'SKIPPED'; Seconds = 0 })
+    Write-Host "[skip] deny"
+}
+else {
+    $denyProbeOut = & cargo @tc deny --version 2>&1
+    $denyProbeCode = $LASTEXITCODE
+    $denyProbe = ($denyProbeOut | Out-String).Trim()
+    if ($denyProbeCode -ne 0 -or $denyProbe -notmatch 'cargo-deny') {
+        $results.Add([pscustomobject]@{ Gate = 'deny'; Exit = 'SKIPPED(no cargo-deny)'; Seconds = 0 })
+        Write-Host "--- [deny] SKIPPED：本机没有 cargo-deny（装它：cargo install --locked cargo-deny）"
+        Write-Host "    探测输出：$denyProbe"
+    }
+    else {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $denyLog = Join-Path $logDir 'deny.log'
+        Write-Host "`n=== [deny] cargo deny --locked check（$denyProbe） ==="
+        & cargo @tc deny --locked check > $denyLog 2>&1
+        $denyCode = $LASTEXITCODE
+
+        # 第二道钉：锁文件不得被悄悄改写。
+        $lockLog = Join-Path $logDir 'deny-lockfile.log'
+        & git -C $Repo diff --exit-code -- Cargo.lock > $lockLog 2>&1
+        $lockCode = $LASTEXITCODE
+        if ($lockCode -ne 0) {
+            $denyCode = $lockCode
+            Add-Content -LiteralPath $denyLog -Value '--- Cargo.lock 被改写（第二道钉）---'
+            Get-Content -LiteralPath $lockLog -ErrorAction SilentlyContinue |
+                ForEach-Object { Add-Content -LiteralPath $denyLog -Value $_ }
+        }
+        $sw.Stop()
+
+        $denyTail = if ($denyCode -eq 0) { 12 } else { 60 }
+        Write-Host "--- [deny] exit=$denyCode ($([int]$sw.Elapsed.TotalSeconds)s)  log=$denyLog"
+        Get-Content -LiteralPath $denyLog -Tail $denyTail -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "    $_" }
+
+        $results.Add([pscustomobject]@{
+            Gate    = 'deny'
+            Exit    = $denyCode
+            Seconds = [int]$sw.Elapsed.TotalSeconds
+            Log     = $denyLog
+        })
+    }
+}
+
 Write-Host "`n================ 门禁汇总 ================"
 $results | Format-Table -AutoSize | Out-String | Write-Host
 

@@ -329,6 +329,107 @@ advisories ok, bans ok, licenses ok, sources ok
 > **2026-10-06 当天的快照，不是可复现的不变量**。这是 §2.8.2 那条建议的实际代价。
 
 
+#### 2.8.4 CI 首次实跑：`cargo deny check` 因**参数位置**错而整步红（2026-12-22 新）
+
+> **状态更新（2026-12-22）：§2.8.3 的命令此前从未在 CI 里跑过 —— 第一次跑就红。**
+> §2.8.3 原文**保留**；本节记录首次 CI 实跑的失败与修法。
+
+**触发场景。** 2026-12-21 把「`Cargo.lock` 入库 + CI 全线 `--locked`」落地后，
+首次 push 触发的 CI run **51156503585**（`dev` @ `503821f`）里，
+`Full CI (main / dev)` 的**第 9 步 `cargo deny check` 失败（exit 2）**；
+**它前面的 8 步全绿**（Format / Clippy / unsafe 清单门禁 / Test (all combinations)）。
+
+**CI 日志原文（`cargo deny check` 步骤）：**
+
+```
+error: unexpected argument '--locked' found
+
+  tip: to pass '--locked' as a value, use '-- --locked'
+
+Usage: cargo-deny check [OPTIONS] [WHICH]...
+
+For more information, try '--help'.
+##[error]Process completed with exit code 2.
+```
+
+**根因：参数位置。** cargo-deny 的 `--locked` 是**顶层全局参数**，不是 `check`
+子命令的参数 —— 必须写在子命令**之前**。`cargo deny check --locked` 里的 `--locked`
+落到了 `check` 子命令自己的解析器上 ⇒ clap 报「未知参数」⇒ exit 2。
+**这与依赖图、advisory、许可矩阵全都无关**：门禁在**真正开始检查之前**就死了。
+
+**源码层面的确证（cargo-deny `0.22.3`，`src/cargo-deny/main.rs`）：**
+
+- `--locked` 定义在顶层结构 `GraphContext` 里，help 文案原文就是
+  **“Assert that `Cargo.lock` will remain unchanged.”**；
+- `0.22.3` 用的是**两段式手写解析**：先 `GraphContext::parse(args)` 解析顶层参数，
+  再 `args.remove_subcommand()` 取出子命令名、把**剩余**参数交给
+  `check::Args::parse(&mut args)`。
+  ⇒ `--locked` 在 `check` 被消费掉之后就不再被认识 ⇒ **位置必须靠前**。
+
+**修法（`ci.yml` 第 9 步，三处改动各有各的理由）：**
+
+```bash
+cargo install --locked --version 0.22.3 cargo-deny
+cargo deny --locked check
+git diff --exit-code -- Cargo.lock
+```
+
+| 改动 | 理由 |
+|---|---|
+| `check --locked` → `--locked check` | 修**直接病因**。cargo-deny 的两段式解析要求顶层参数在前 |
+| `cargo install --locked cargo-deny` → 追加 `--version 0.22.3` | 冻结**检查器**版本。原写法装的是**当时最新**（CI 上是 0.22.3），工具版本会随上游发版漂移 ⇒ 同一份 `Cargo.lock` 在不同时间可能得到不同结论。**只冻结检查器、不冻结数据** —— advisory-db 仍每次实时拉取，新出现的 RUSTSEC advisory 照样命中 |
+| 新增 `git diff --exit-code -- Cargo.lock` | **第二道钉**，与 cargo-deny 版本无关：依赖图检查跑完之后锁文件必须逐字节未变 |
+
+**本地复现验证 `[实测]`：**
+
+| 命令 | 工具版本 | 结果 |
+|---|---|---|
+| `cargo deny --locked check` | `cargo-deny 0.20.2`(本机原有) | **exit 0**,`advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo deny check --locked`(CI 里的**错**写法) | `cargo-deny 0.20.2` | **exit 2** —— 与 CI 日志同一类错误(clap 拒绝未知参数) |
+| `cargo deny --locked check` | **`cargo-deny 0.22.3`(与 CI 同版本)** | **exit 0**,`advisories ok, bans ok, licenses ok, sources ok` |
+
+> ℹ️ `cargo install --locked --version 0.22.3 cargo-deny` 会打印一条警告:
+> `package serde_core v1.0.229 in Cargo.lock is yanked in registry crates-io`。
+> **那是 cargo-deny 自己打包的 `Cargo.lock`**(它自身的依赖被 yank),**与本仓无关** ——
+> 本仓 `Cargo.lock` 里锁的是 **`serde_core 1.0.230`**,**未被 yank**。
+> 实测该警告**不影响**安装(本地 exit 0)也**不影响**检查(本地 exit 0)。
+>
+> ℠️ 本机安装踩到的坑(**仅本机环境,不影响 CI**):`cargo install` 在最后一步
+> 「替换 `E:\DevCache\cargo\bin\cargo-deny.exe`」时连续两次报
+> `failed to move ... 拒绝访问。(os error 5)` —— 目标 exe 被占(Windows 瞬时文件锁,
+> 与仓库 `5D_TUNING_REPORT.md` §12.37 第 4 节记录的 LNK1104 同源)。
+> 绕法:`cargo install ... --root E:\Temp\gvd-tool` 装到独立目录,直接跑那个 exe。
+> **CI 上无此问题**(runner 是 Linux)。
+
+**本地门禁同步补齐(同一批落地)。** 本地 `tools/verify-gates.ps1` 此前**没有**
+`cargo deny` 这一关 ⇒ 上面那条错写法的命令**在 push 前没有任何一道本地门禁能发现**。
+本批新增 `deny` 关,与 CI 的 `Full CI` 第 9 步**跑同一条命令**:
+
+| 项 | 处置 |
+|---|---|
+| 命令 | `cargo deny --locked check`(**与 CI 完全一致**) |
+| cargo-deny 未安装 | **跳过**而不是失败(工具缺失 ≠ 门禁红),但会打印清楚,免得被误当成「跑过了」 |
+| 第二道钉 | `git diff --exit-code -- Cargo.lock`,同样在本机跑 |
+| 版本差异 | 本机 cargo-deny 版本**不钉死**(本机 0.20.2 / CI 0.22.3)—— 这一关要抓的是**命令形态**错,不是工具版本漂移;版本由 CI 那侧钉死 |
+
+**变异对照实测(证明这一关不是摆设)**:把该关的命令改回 CI 的错写法
+(`cargo deny check --locked`)后重跑,门禁如实报 **`deny = 2`**、脚本 **exit 1**
+⇒ **这一关确实能拦住它要拦的那类缺陷**。
+
+**第二道钉(`git diff --exit-code -- Cargo.lock`)的检测语义同构实测**:
+对**已改动**的已跟踪文件 `BUILD_VERIFICATION.md` 跑同一条命令 → **exit 1**;
+对**未改动**的 `Cargo.lock` → **exit 0**;`git ls-files --error-unmatch Cargo.lock`
+→ exit 0(确认它是**已跟踪**文件,否则这条检查没有意义)。
+
+**对 §2.8.2 / §2.8.3 的状态更正（原文保留，不改写）：**
+
+- §2.8.2「本仓没有提交 `Cargo.lock`」与 §2.8.3 末尾「本仓不提交 `Cargo.lock`」
+  两处陈述**已于 2026-12-21 失效** —— `Cargo.lock` 改为入库（`.gitignore` 第 10-18 行）。
+  本节起，依赖解析结果**不再随上游发版漂移**，§2.8.3 那句「快照、不是可复现的不变量」
+  的告警**不再适用**（但 advisory-db 本身仍是实时拉取，`advisories` 一项仍随当天内容变化）。
+- §2.8.3 记录的 `cargo-deny 0.20.2` **原文保留**；CI 现在用的是 **0.22.3**，
+  两者的四项判定口径一致（`advisories` / `bans` / `licenses` / `sources`）。
+
 ### 2.9 cargo tree (AC-02 验证)
 
 ```bash
@@ -1507,4 +1608,63 @@ Sphere pile 500 = **52.4 Hz**(中位)、Box stack 10 = **3800.8 Hz**、
 1000 body = **23.0 Hz**。
 L2 的「1 万 body → 30 Hz」:本机 **1000 body 只有 23.0 Hz**
 ⇒ 1 万 body 必然远低于 30 Hz —— 这条**不是「待验证」,是已知达不到**。
+
+**6.5.8 CI 首次实跑:9 个 job 的完整记分板 + 一条真缺陷(2026-12-22)**
+
+**6.5.8.1 记分板(run `51156503585`,`dev` @ `503821f`)**
+
+| job | 结论 | 说明 |
+|---|---|---|
+| PR Checks (Core) | ✅ success | 含本轮新增的 unsafe 清单一致性门禁 + AC-02 派生门禁 |
+| Integration Tests (gvpe-it + gvpe-mock) | ✅ success | |
+| **Miri (gvpe-memory unsafe 路径)** | ✅ **success** | **首次真正跑通**(`cargo +nightly miri test -p gvpe-memory --lib`,ubuntu runner) |
+| Cross-Platform Build (ubuntu-latest / x86_64-unknown-linux-gnu) | ✅ success | |
+| Cross-Platform Build (ubuntu-22.04-arm / aarch64-unknown-linux-gnu) | ✅ success | |
+| Cross-Platform Build (windows-latest / x86_64-pc-windows-msvc) | ✅ success | |
+| Cross-Platform Build (macos-latest / x86_64-apple-darwin) | ✅ success | **排队 10 分钟后**才开始跑(2m27s 跑完) |
+| **Full CI (main / dev)** | ❌ **failure** | **前 8 步全绿**(Format / Clippy / unsafe 清单门禁 / Test (all combinations)),红在**第 9 步 `cargo deny check`**(exit 2) |
+| Cross-Platform Build (macos-latest / aarch64-apple-darwin) | ⚠️ **cancelled** | 排队 **15 分钟**后被取消,**一个步骤都没执行过** |
+
+run 总结论 = `failure`(由第 9 步决定)。
+
+**6.5.8.2 唯一的真缺陷:`cargo deny check --locked` 的参数位置**
+
+根因、CI 日志原文、源码级确证(cargo-deny 0.22.3 的两段式手写解析)、三处修法与
+本地复现验证,**全部记在 §2.8.4**。这里只补一条**范围界定**:
+
+`git log -L` 实测确认,`cargo deny check` 改成 `cargo deny check --locked` 的那次提交是
+**`99a97db`**(「`Cargo.lock` 入库 + CI 全部 cargo 调用改带 `--locked`」),
+它**晚于**上一次全绿的 run `50709664279`(跑在 `087ab6e` 上,那时还是不带 `--locked` 的
+`cargo deny check`)。
+⇒ **`cargo deny check --locked` 这条命令在 CI 里此前从未被执行过一次**,
+本次是**首跑即红**,不是回归。
+
+依赖图本身是干净的:上一次全绿 run 的 `cargo deny check`(不带 `--locked`)通过,
+本机 `cargo deny --locked check` 也 exit 0(`advisories ok, bans ok, licenses ok, sources ok`)。
+⇒ **红的原因 100% 是参数位置,与依赖、advisory、许可矩阵无关。**
+
+**6.5.8.3 macOS arm64 那格:基础设施事件,不计入代码质量结论**
+
+`gh api .../actions/jobs/157990331421` 实测:
+
+```json
+{"conclusion":"cancelled","labels":["macos-latest"],"started_at":"2026-12-22T20:02:54Z",
+ "completed_at":"2026-12-22T20:17:54Z","runner_name":"","steps":[]}
+```
+
+`steps` 为**空数组**、`runner_name` 为**空串** ⇒ **它连第一步都没执行过**,
+不是构建失败、不是编译错误、不是测试红 —— 是**排队阶段就没拿到 runner**。
+
+四条旁证:
+
+1. 同一 run 的 `macos-latest / x86_64-apple-darwin` **排队 10 分钟后跑通**(success)
+   ⇒ 两格在**争抢同一个 `macos-latest` 池**;
+2. GitHub 状态页在 **20:02–20:17 UTC** 窗口内**没有** Actions 相关事故
+   (当天唯一事故是 16:30–16:43 的 Code Scanning,16:43 已恢复);
+3. 历史 run `50405767778` / `50406452271` / `50709664279` 的**两格 macOS 都 success**
+   ⇒ 不是新增代码带来的;
+4. 该 job 的日志 blob 在 GitHub 侧 **404**(BlobNotFound)—— 与「从未开跑」一致。
+
+⇒ 判定为**基础设施容量事件**。**未决**:CI 目前无法区分「排队被取消」与「真失败」,
+重跑即可补齐这一格;若反复出现,再考虑给跨平台 job 加超时或拆分 macOS 池。
 

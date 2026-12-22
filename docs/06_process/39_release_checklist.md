@@ -14,6 +14,7 @@
 > | v0.3 | 2026-10-06 | 架构师(Mavis 接手 agent per DEC-008) | §1.3 MSRV 验证由 `1.75.0` 校准为 `1.98.1`(命令 + CI 步骤名同步);三条 `check` 由"不加"改为"必须加 `--all-targets`"(原阻塞 `proptest 1.11.0` msrv 1.85 已低于新 MSRV);§0.1 第 4 项标记为已解决。§1.4 跨平台 5 target 与 §1.5 `cargo deny check` **仍未实测**,本版不动 |
 > | v0.4 | 2026-12-21 | 架构师(Mavis 接手 agent per DEC-008) | 商品级品质复核:§1.2 / §1.3 / §1.6 三节追加**实测记录**(不改写原有条目原文)。§1.2:7 条命令全 exit 0、miri 抓到并修掉 `gvpe-memory` `Arena` 的真实 UB、unsafe「< 30」降级为历史目标 + 两条可机检门禁;§1.3:3 条 MSRV `check --all-targets` 全部 exit 0(补齐了 v0.3 遗留的「未单独实跑」);§1.6:4 条逐条核对 —— determinism ✅ / `32` 与 `34` N/A / L1 场景 ❌(其中 Jointed Pendulum 是 `Hinge` 关节未实现的**能力缺口**)。明细见 `33` §9 与 `BUILD_VERIFICATION.md` §6.5 |
 > | v0.5 | 2026-12-22 | 架构师(Mavis 接手 agent per DEC-008) | 发布负责人裁定回写:§0.1 第 5 项(`Cargo.lock` 入库)与 §1.2 的 unsafe「< 30」降级、多平台制品维持单平台 —— 三项**全部追认**(此前标注为「问卷超时自动选定、非人工确认」);§1.2 / §1.6 的补记追加 L1 锚点补齐与两条新缺陷的实测结论;§1.6 的静态体相接缺陷(整帧 `DegenerateJacobian`)按「**维持登记不改语义**」处置。详见 `BUILD_VERIFICATION.md` §6.5.5 |
+> | v0.6 | 2026-12-22 | 架构师(Mavis 接手 agent per DEC-008) | **CI 首次实跑的记分板与一处红**:§1.2 追加 `[CI]` 补记 —— 9 个 job 里 7 success / 1 failure(`Full CI` 第 9 步 `cargo deny check`,exit 2,前 8 步全绿)/ 1 cancelled(macOS arm64 排队 15 分钟**未拿到 runner**,`steps` 为空);`cargo deny check --locked` 的**参数位置**已修(`cargo deny --locked check` + 版本钉死 + 锁文件不可改写第二道钉)。Miri job **首次真正跑通**。详见 `BUILD_VERIFICATION.md` §2.8.4 与 §6.5.8 |
 
 ## 0. Release 元数据
 
@@ -128,6 +129,27 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 >   却按 `align_of::<T>()` 偏移后写 `T`。已修复并补回归测试,详见
 >   `62_unsafe_inventory.md` §10.7.1 与 `BUILD_VERIFICATION.md` §6.5.3。
 >   —— 这条也说明:§4 声称的「CI 必跑 miri」若早两年兑现,这个 UB 不会进 v0.22.0。
+>
+> **2026-12-22 补记 `[CI]`(run `51156503585`,`dev` @ `503821f`)** ——
+> §1.2 的门禁**第一次真的在 CI 上跑完**,记分板与一处红:
+>
+> - ✅ **9 个 job 里 7 个 success**:`PR Checks (Core)` / `Integration Tests` /
+>   `Miri` / `Cross-Platform Build` × 4(ubuntu-latest、ubuntu-22.04-arm、
+>   windows-latest、macos-latest / x86_64-apple-darwin)。
+>   **Miri job 是首次真正跑通**(此前 `62_unsafe_inventory.md` §4 声称「CI 必跑 miri」,
+>   而 `ci.yml` 从不跑 miri)。
+> - ❌ **1 个 job 红**:`Full CI (main / dev)` 的**第 9 步 `cargo deny check`**
+>   (exit 2)——**它前面的 8 步全绿**。根因是 `cargo deny check --locked` 的
+>   **参数位置**错了(cargo-deny 的 `--locked` 是**顶层全局参数**,必须写在子命令
+>   **之前**),门禁在真正开始检查之前就死了。已修为 `cargo deny --locked check`
+>   + cargo-deny 版本钉死(`0.22.3`)+ 锁文件不可改写的第二道钉。
+>   详见 `BUILD_VERIFICATION.md` §2.8.4 与 §6.5.8。
+>   ⚠️ 该命令**此前从未在 CI 里执行过一次**(引入 `--locked` 的提交 `99a97db`
+>   晚于上一次全绿的 run `50709664279`)⇒ **首跑即红,不是回归**。
+> - ⚠️ **1 个 job 被取消**:`Cross-Platform Build (macos-latest / aarch64-apple-darwin)`
+>   **排队 15 分钟后被取消**,`steps` 为**空数组** ⇒ 它**一个步骤都没执行过**,
+>   是**排队阶段没拿到 runner** 的基础设施容量事件,**不是构建失败**。
+>   该格需重跑补齐。
 
 ### 1.3 MSRV 验证
 
@@ -202,6 +224,17 @@ cargo deny check
       **不要**用 `cargo tree --workspace` 做判定(会把成员自身也打印出来,恒命中)
 - [ ] RUSTSEC advisory-db 已拉取最新;无未处理的 High / Critical
 - [ ] 新增依赖已在 `16_dependency_license.md` 矩阵登记
+
+> **2026-12-22 补记 `[实测]`**:`Cargo.lock` 已于 2026-12-21 入库后,§1.5 的
+> `cargo deny check` 建议改用 **`cargo deny --locked check`** —— 与 CI
+> `Full CI` 第 9 步**逐字一致**,且 `--locked` 会断言「`Cargo.lock` 保持不变」
+> (不加也能跑通,但不锁这一点)。
+> ⚠️ **参数位置**:cargo-deny 的 `--locked` 是**顶层全局参数**,必须写在子命令
+> **之前** —— `cargo deny --locked check` ✅,`cargo deny check --locked` ❌
+> (后者报 `error: unexpected argument '--locked' found` + exit 2,
+> 见 `BUILD_VERIFICATION.md` §2.8.4)。
+> 本地 `tools/verify-gates.ps1` **已补上 `deny` 关**(跑同一条命令),
+> cargo-deny 未安装时跳过而不是失败。
 
 ### 1.6 性能 / 测试报告
 
