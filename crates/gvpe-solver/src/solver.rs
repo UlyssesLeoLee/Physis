@@ -428,8 +428,36 @@ impl Solver {
 
     /// 同步摩擦 box 上下界（每 3 行一接触组：normal/t1/t2）。
     ///
-    /// Heuristic：normal 行的 `bias > 0`（穿透修正），
-    /// 摩擦行 `bias == 0`。本函数找到该模式后调用 [`update_friction_bounds`]。
+    /// Heuristic：**接触法向行** + 后两行 `bias == 0` ⇒ 认定为一个接触组，
+    /// 调用 [`update_friction_bounds`]。**「接触法向行」必须显式判定** ——
+    /// 见下面的「为什么不能只看 bias」。
+    ///
+    /// ## 为什么不能只看 bias（2026-12-22 实测查出）
+    ///
+    /// 原判据只有「`rows[i].bias != 0` 且后两行 `bias == 0`」，**不检查这三行
+    /// 是不是同一个接触组**。而**关节行恰好符合这个模式**：
+    ///
+    /// - **铰链**的行序是 `[点行 X, 点行 Y, 点行 Z, 角行 u, 角行 v]`，**角行的
+    ///   `bias` 恒为 `0`**（角行只锁角速度、不修正角位置误差）。于是扫描到
+    ///   `i = 点行 Z` 时（它有位置误差 ⇒ `bias != 0`），后两行（两条角行）
+    ///   `bias == 0` ⇒ **被误判成摩擦行**，被刷上 `±μ·|λ_点行Z|` 的边界。
+    /// - 后果：铰链的角约束从**双边**（`[-inf, +inf]`，可拉可推、量级不限）
+    ///   被偷偷改成**一侧、量级只有摩擦**（`±μ·|λ|`）。`λ_点行Z` 在面内摆动
+    ///   时接近 0 ⇒ 两条角行几乎**完全失效** ⇒ 铰链根本锁不住面外两个角自由度
+    ///   —— 也就是铰链的全部意义。
+    /// - 同理，**点关节链**的行序 `[关节 A 的 3 条点行, 关节 B 的 3 条点行]`
+    ///   里，只要某条点行的位置误差**恰好为 0**（`bias == 0`），后面两条点行
+    ///   就会被误判成摩擦行并被钳制 —— 这条误判在链场景里**同样存在**。
+    ///   **但它不是链失稳的成因**（2026-12-22 实测）：修完本条之后，
+    ///   等质量双段链**仍然**在第 **21** 帧发散（`#[ignore]` 的特征化测试
+    ///   `l1_jointed_pendulum_equal_mass_chain_diverges` 的读数未变）
+    ///   ⇒ 链失稳另有成因，见 `gvpe-runtime` `KNOWN_GAPS` #14。
+    ///
+    /// **判据补强**：接触法向行是**单边**的（`lower = 0`、`upper = +inf`，
+    /// 见 [`ConstraintRow::contact_normal`]），而**关节行是双边的**
+    /// （`lower = -inf`、`upper = +inf`）。加上这一条 ⇒ 关节行**永远**不会被
+    /// 误判成接触法向行，接触组的识别口径保持不变（接触法向行本来就满足
+    /// `lower = 0` / `upper = +inf`）⇒ **不改变任何接触场景的既有数值**。
     ///
     /// 接收 `&mut [ConstraintRow]` 而不是 `&mut Island`：摩擦 box 是
     /// 「行集」层面的概念，不该跟 `Island` 这个容器绑死 —— 拆出
@@ -438,10 +466,13 @@ impl Solver {
         let cfg_fric = &self.cfg.friction;
         let mut i = 0;
         while i + 2 < rows.len() {
+            // **只认「接触法向行」**：单边（`lower = 0` / `upper = +inf`）是接触
+            // 法向行的专属形状 —— 关节行一律双边（`lower = -inf` / `upper = +inf`）。
+            let is_contact_normal = rows[i].lower == 0.0 && rows[i].upper == f32::INFINITY;
             let normal_has_bias = rows[i].bias.abs() > f32::EPSILON;
             let t1_zero_bias = rows[i + 1].bias.abs() <= f32::EPSILON;
             let t2_zero_bias = rows[i + 2].bias.abs() <= f32::EPSILON;
-            if normal_has_bias && t1_zero_bias && t2_zero_bias {
+            if is_contact_normal && normal_has_bias && t1_zero_bias && t2_zero_bias {
                 let normal_lambda = rows[i].lambda;
                 let max_friction = cfg_fric.mu * normal_lambda.abs();
                 rows[i + 1].lower = -max_friction;
@@ -1019,5 +1050,112 @@ mod flush_scope_tests {
             POS_ZERO_BITS,
             "IEEE 754: -0.0 + 0.0 == +0.0 —— 这就是旧实现会翻转符号的那一步"
         );
+    }
+}
+
+// ============================================================================
+// `sync_friction_bounds` 的「接触组识别」（2026-12-22）
+// ============================================================================
+
+/// 这组测试要直接调私有的 `sync_friction_bounds` 并直接读行的 `lower` / `upper`，
+/// 因此必须住在 `solver` 模块**内部**（`src/tests.rs` 是兄弟模块，够不着）。
+///
+/// 黑盒侧的对应锚点在 `crates/gvpe-runtime/tests/hinge_joint.rs`
+/// （铰链面外锁定）与 `crates/gvpe-runtime/tests/l1_scenarios.rs`（§2.4 摆）。
+#[cfg(test)]
+mod friction_group_tests {
+    use super::*;
+
+    /// 关节行：**双边**（`lower = -inf` / `upper = +inf`）。
+    ///
+    /// 这是 `gvpe-constraint` 里全部关节行（点行 / 距离行 / 角行）的形状。
+    fn joint_row(a: BodyHandle, b: BodyHandle, bias: f32) -> ConstraintRow {
+        let mut row = ConstraintRow::contact_normal(a, b, Vec3::Z, Vec3::ZERO, Vec3::ZERO, bias);
+        row.lower = f32::NEG_INFINITY;
+        row.upper = f32::INFINITY;
+        row
+    }
+
+    /// 接触法向行：**单边**（`lower = 0` / `upper = +inf`）。
+    fn contact_normal_row(a: BodyHandle, b: BodyHandle, bias: f32, lambda: f32) -> ConstraintRow {
+        let mut row = ConstraintRow::contact_normal(a, b, Vec3::Z, Vec3::ZERO, Vec3::ZERO, bias);
+        row.lambda = lambda;
+        row
+    }
+
+    /// 关节行**永远**不得被当成「接触法向行 + 两条摩擦行」。
+    ///
+    /// 铰链的行序是 `[点行 X, 点行 Y, 点行 Z, 角行 u, 角行 v]`，而**角行的
+    /// `bias` 恒为 `0`**（角行只锁角速度、不修正角位置误差）。旧判据只看
+    /// bias ⇒ 扫描到「点行 Z（`bias != 0`）」时把后面两条角行认成摩擦行，
+    /// 刷上 `±μ·|λ|` 的边界 ⇒ **铰链的面外角约束从双边被改成单边且量级只有
+    /// 摩擦** ⇒ 铰链锁不住面外（它存在的全部意义都没了）。
+    #[test]
+    // 逐位比较是确定性契约：这里断言的就是「行边界**精确**是 ±inf」——
+    // 相等性本身就是契约（被刷成摩擦界就意味着它不再是 ±inf），不是数值近似。
+    #[allow(clippy::float_cmp)]
+    fn joint_rows_are_never_treated_as_a_contact_group() {
+        let solver = Solver::new(SolverConfig::default());
+        let a = BodyHandle::new(0, 0);
+        let b = BodyHandle::new(1, 0);
+        // 行序模拟铰链的尾巴：`[点行 Z(有位置误差), 角行 u, 角行 v]`。
+        let mut rows = vec![
+            joint_row(a, b, 1.0),
+            joint_row(a, b, 0.0),
+            joint_row(a, b, 0.0),
+        ];
+        rows[0].lambda = 0.25;
+
+        solver.sync_friction_bounds(&mut rows);
+
+        for (i, row) in rows.iter().enumerate().skip(1) {
+            assert_eq!(
+                row.lower,
+                f32::NEG_INFINITY,
+                "关节行 {i} 的下界必须保持双边（-inf），实测 {} —— 它被误判成摩擦行了？",
+                row.lower
+            );
+            assert_eq!(
+                row.upper,
+                f32::INFINITY,
+                "关节行 {i} 的上界必须保持双边（+inf），实测 {} —— 它被误判成摩擦行了？",
+                row.upper
+            );
+        }
+    }
+
+    /// 正向对照：**真正的接触组仍要刷上摩擦界**（修法不得改掉既有接触行为）。
+    #[test]
+    fn contact_group_still_gets_friction_bounds() {
+        let mu = 0.5;
+        let solver = Solver::new(SolverConfig {
+            friction: FrictionConfig { mu },
+            ..SolverConfig::default()
+        });
+        let a = BodyHandle::new(0, 0);
+        let b = BodyHandle::new(1, 0);
+        let mut rows = vec![
+            contact_normal_row(a, b, 1.0, 0.4),
+            joint_row(a, b, 0.0),
+            joint_row(a, b, 0.0),
+        ];
+        // 把后两行改成「摩擦行的初始形状」（有限边界），让断言只反映
+        // 「是否被刷上 ±μ·|λ|」这一个变量。
+        rows[1].lower = 0.0;
+        rows[1].upper = 0.0;
+        rows[2].lower = 0.0;
+        rows[2].upper = 0.0;
+
+        solver.sync_friction_bounds(&mut rows);
+
+        let expect = mu * 0.4;
+        for (i, row) in rows.iter().enumerate().skip(1) {
+            assert!(
+                (row.lower + expect).abs() < 1.0e-6 && (row.upper - expect).abs() < 1.0e-6,
+                "摩擦行 {i} 应被刷上 ±μ·|λ| = ±{expect}，实测 [{}, {}]",
+                row.lower,
+                row.upper
+            );
+        }
     }
 }

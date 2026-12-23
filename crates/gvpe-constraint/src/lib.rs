@@ -52,7 +52,7 @@
 //!
 //! - 接触翻译层：法向行 + 2 条切向行 / 点，行布局恒为 `[normal, t1, t2]` 三元组；
 //! - 关节最小可用集：[`JointKind::Point`]（3 行）/ [`JointKind::Distance`]（1 行）/
-//!   [`JointKind::Fixed`]（3 点行 + 3 角行）；
+//!   [`JointKind::Fixed`]（3 点行 + 3 角行）/ [`JointKind::Hinge`]（3 点行 + 2 角行）；
 //! - 确定性：全序规范化（排序 + 内容去重）+ 固定拼接顺序，任意输入排列产出行序相同；
 //! - 退化鲁棒：空流形 / 自指 / `NaN` 法线 / 零长法线 / 非有限深度 / 极端尺度
 //!   / 缺 body / 退化关节全部不 panic，并有显式计数口径（[`BuildStats`]）；
@@ -69,7 +69,7 @@
 //! |---|---|---|---|
 //! | 1 | CCD（连续碰撞检测） | **明确不做** | `GVPE-DOC-18` §18.5 的保守推进属于 `gvpe-runtime` 帧阶段，不在本 crate；本 crate 只消费帧内流形 |
 //! | 2 | 零穿透接触组的摩擦 box | **开放** | `Solver::sync_friction_bounds` 以"法向行 `\|bias\| > EPSILON`"识别接触组，故 `bias == 0` 的零穿透组不会被它同步，摩擦行沿用构建期边界（首帧 = 零宽度 = 无摩擦）。修它要改 `gvpe-solver`（本轮只读依赖） |
-//! | 3.1 | 关节类型覆盖 | **部分关闭** | 已做 Point / Distance / Fixed；`Hinge` / `Slider` / 限位行 / 破坏性（breakable）留 v0.12（数据表示按 `GVPE-DOC-18` §18.1 的 `JointRow` 预留位置扩展） |
+//! | 3.1 | 关节类型覆盖 | **部分关闭** | 已做 Point / Distance / Fixed / **Hinge**（铰链：3 点行 + 2 条垂直于铰链轴的角行，`GVPE-DOC-18` §7.1 的「垂直轴约束」）；`Slider` / 限位行 / 破坏性（breakable）留后续批次（数据表示按 `GVPE-DOC-18` §18.1 的 `JointRow` 预留位置扩展）。**铰链不做角度限位**：`JointRow::Hinge` 预留了限位行的位置（`GVPE-DOC-18` §18.1 的 `limit_row: Option<ConstraintRow>`），但本轮不产出 —— 限位需要**相对朝向**（当前只约束角速度、不修正角位置，见 #3.2），缺了它算不出限位角 |
 //! | 3.2 | 固定关节角行语义 | **部分关闭** | 3 条角行按**世界轴**锁相对角速度且 `bias = 0`（不修正角位置误差）；相对四元数的角位置修正 + 任意初始朝向的相对角锁留 v0.12 |
 //! | 4 | 恢复系数（restitution）无落点 | **开放** | `ConstraintRow` 无该字段，MVP SI 循环也不消费；`PhysicsProfile::restitution` 目前无法影响求解，需 `gvpe-solver` 侧扩展（只读依赖） |
 //! | 5 | 热路径分配 | **部分关闭** | 所有批量入口是 `*_into(out)` 复用调用方缓冲；但 [`WarmStartCache`] 与单个 [`ContactConstraint`] 的内部存储仍是 `std::vec::Vec`，未接 `gvpe-memory` 的 `Arena` / `FrameScratch`（`08_memory_design.md` §7.1） |

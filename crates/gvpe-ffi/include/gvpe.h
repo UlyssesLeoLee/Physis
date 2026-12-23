@@ -137,6 +137,15 @@
 #define GVPE_JOINT_FIXED 2
 
 /**
+ * [`GvpeJointDesc::kind`] 值：铰链关节 —— 3 条点行 + **2 条**角行，把两个锚点
+ * 钉在同一世界位置，同时只锁死「垂直于 [`GvpeJointDesc::axis`]」的两个角
+ * 自由度 —— 留出绕铰链轴自转的那一个自由度（摆动的来源）。
+ *
+ * 固定关节锁 3 个角自由度，铰链锁 2 个，差的就是这一条。
+ */
+#define GVPE_JOINT_HINGE 3
+
+/**
  * Runtime opaque 句柄（C ABI 端类型 = `GvpeRuntime*`）。
  *
  * C 端不可解引用,只能传回 destroy / step / query 系列函数。
@@ -499,25 +508,32 @@ typedef struct GvpeWorldStepStats {
  * C 端定义:
  * ```c
  * typedef struct {
- *     uint32_t kind;          // GVPE_JOINT_POINT / _DISTANCE / _FIXED
+ *     uint32_t kind;          // GVPE_JOINT_POINT / _DISTANCE / _FIXED / _HINGE
  *     uint32_t body_a;        // 稠密 body 索引(gvpe_ffi_add_body 的返回值)
  *     uint32_t body_b;        // 稠密 body 索引;不得等于 body_a
  *     float    anchor_a[3];   // body A **局部系**锚点(米)
  *     float    anchor_b[3];   // body B **局部系**锚点(米)
  *     float    rest_length;   // 仅 GVPE_JOINT_DISTANCE 读;其余 kind 忽略
  *     float    compliance;    // 0 = 硬约束;>0 = XPBD 柔度
+ *     float    axis[3];       // 仅 GVPE_JOINT_HINGE 读;body A 局部系的铰链轴
  * } GvpeJointDesc;
  * ```
  *
- * 布局：`u32 + u32 + u32 + 3×f32 + 3×f32 + f32 + f32` = `4+4+4+12+12+4+4` =
- * **44 字节**，4 字节对齐，无 padding。
+ * 布局：`u32 + u32 + u32 + 3×f32 + 3×f32 + f32 + f32 + 3×f32` =
+ * `4+4+4+12+12+4+4+12` = **56 字节**，4 字节对齐，无 padding。
+ *
+ * **v0.23 变更**：`axis` 字段追加在末尾 ⇒ 结构体 44 → 56 字节，
+ * 而既有字段（`kind` / `body_a` / `body_b` / `anchor_a` / `anchor_b` /
+ * `rest_length` / `compliance`）的偏移**逐个不变**。
  *
  * **锚点是 body 局部系坐标**，不是世界坐标 —— 引擎侧通常表达"挂在这根骨头
  * 的某个端点上"，世界坐标会随物体运动立即失效。构建时由 body 的旋转转到
  * 世界系，故 body 自转时锚点跟着转，这正是挂点应有的行为。
  *
- * `rest_length` **只对** [`GVPE_JOINT_DISTANCE`] 有意义。点关节与固定关节
- * 忽略该字段（`Zeroable` 初始化时留 `0` 即可）。
+ * `rest_length` **只对** [`GVPE_JOINT_DISTANCE`] 有意义。点关节、固定关节与
+ * 铰链关节忽略该字段（`Zeroable` 初始化时留 `0` 即可）。
+ *
+ * `axis` **只对** [`GVPE_JOINT_HINGE`] 有意义，其余 kind 由库内归一为全零。
  *
  * `compliance` 用 `0` 表示硬约束。给正值会让约束"变软"（可被外力拉伸），
  * 是调优项而非正确性开关。
@@ -555,6 +571,16 @@ typedef struct GvpeJointDesc {
      * 柔度。`0` = 硬约束。
      */
     float compliance;
+    /**
+     * 铰链轴（**body A 局部系**）。**仅** [`GVPE_JOINT_HINGE`] 读取。
+     *
+     * 不要求单位长度（库内归一化），但不能是零向量、也不能含非有限分量。
+     * 对**非**铰链关节，本字段被库内**归一为全零** ⇒ 无需调用方操心。
+     *
+     * **v0.23 新增**：追加在结构体**末尾** ⇒ 既有字段偏移不变，
+     * 但结构体大小 44 → 56 字节（C 端若按值传递需同步）。
+     */
+    float axis[3];
 } GvpeJointDesc;
 
 #ifdef __cplusplus

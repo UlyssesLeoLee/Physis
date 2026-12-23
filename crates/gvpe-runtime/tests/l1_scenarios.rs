@@ -12,8 +12,14 @@
 //!   堆叠，规模差 5 倍；
 //! - §2.3 Sphere Pile 500 —— 最近的锚点是 `case_it_04` / `case_it_08` 的
 //!   **50 body**，规模差 10 倍；
-//! - §2.4 Jointed Pendulum —— **当前不可实现**（`gvpe-constraint` 的
-//!   `JointKind` 只有 `Point` / `Distance` / `Fixed`，`Hinge` 未实现）；
+//! - §2.4 Jointed Pendulum —— **本批部分兑现**：`Hinge` 关节已落地
+//!   （`gvpe_constraint::JointKind::Hinge`），「摆动符合单摆物理」有正锚点
+//!   （见本文件末尾 `l1_jointed_pendulum_swings_in_a_plane`）；但 `33` §2.4
+//!   写明的**「2 段 box」构型**撞上**多关节链的条件稳定性**（既有缺陷，
+//!   已登记，见 `gvpe-runtime` `KNOWN_GAPS` #14）⇒ 等质量那一档以
+//!   **特征化测试**（`#[ignore]`）钉住当前行为；而「**最终静止**」缺的是
+//!   **阻尼能力**（`gvpe-runtime` / `gvpe-solver` 这条路径全仓无阻尼参数，
+//!   `KNOWN_GAPS` #13）—— 理想摆永远摆下去**本身是正确的物理**；
 //! - §2.5 Sleeping Validation 1000 —— 只有单元级 sleeping 断言，
 //!   「1000 body」「耗时下降 80%+」两项都没有。
 //!
@@ -48,7 +54,7 @@
 //! 于是「规模变大是否破坏收敛」成了被测命题，而不是换了配置掩盖问题。
 
 use gvpe_math::{Quat, Vec3};
-use gvpe_runtime::{BodyDesc, ShapeSpec, World, WorldConfig};
+use gvpe_runtime::{BodyDesc, JointSpec, ShapeSpec, World, WorldConfig};
 use gvpe_solver::SleepState;
 
 /// 顶面恰在 `y = 0` 的静态地面。
@@ -433,4 +439,397 @@ fn static_bodies_with_a_gap_run_fine() {
     for _ in 0..180 {
         world.step(1.0 / 60.0).expect("留缝后不应失败");
     }
+}
+
+// ───────── §2.4 Jointed Pendulum：铰链关节的可执行锚点 ─────────
+
+/// 均质长方体（薄杆）的惯量对角（`m/3 · (b²+c², a²+c², a²+b²)`）。
+///
+/// `BodyDesc::cube` 只给**立方体**的惯量，而摆锤是**薄杆**（三轴半尺寸不等），
+/// 惯量必须按长方体公式填 —— 否则摆的能量账会算错（周期也随之偏）。
+// `suboptimal_flops` 会建议把 `mass * (b*b + c*c) / 3.0` 改成
+// `c.mul_add(c, ...)` —— 但 `mul_add` 是**融合乘加**，舍入结果与本文件
+// 记录的实测读数（惯量 ⇒ 摆的周期 ⇒ 能量漂移 `0.17195375`）**逐位不同**;
+// 改成 mul_add 就变成在比「融合 vs 非融合」，不是同一件事。故显式豁免
+// （与 `crates/gvpe-dynamics/tests/timestepper_regression.rs` 同口径）。
+#[allow(clippy::suboptimal_flops)]
+fn box_inertia(half_extents: Vec3, mass: f32) -> [f32; 3] {
+    if mass <= 0.0 {
+        return [0.0; 3];
+    }
+    let (a, b, c) = (half_extents.x, half_extents.y, half_extents.z);
+    [
+        mass * (b * b + c * c) / 3.0,
+        mass * (a * a + c * c) / 3.0,
+        mass * (a * a + b * b) / 3.0,
+    ]
+}
+
+/// 薄杆（长方体）描述。
+fn rod(position: Vec3, half_extents: Vec3, mass: f32) -> BodyDesc {
+    BodyDesc {
+        shape: ShapeSpec::box3(half_extents),
+        position,
+        rotation: Quat::IDENTITY,
+        mass,
+        inertia_diag: box_inertia(half_extents, mass),
+        lin_vel: Vec3::ZERO,
+        ang_vel: Vec3::ZERO,
+    }
+}
+
+/// 静态的「锚」（铰链的安装座）：枢轴点在盒子正下方 `half_extent` 处。
+fn mount(position: Vec3, half_extent: f32) -> BodyDesc {
+    rod(position, Vec3::splat(half_extent), 0.0)
+}
+
+/// 单个动态薄杆的机械能（动能 + 重势能）。
+///
+/// 势能取 `m · g · y`（`g = 9.81`，重力沿 `-y`）⇒ 初始水平位姿时势能为 0。
+/// **能量账是「摆动符合单摆物理」的可执行判据**：无阻尼的理想摆动总能量应当
+/// 守恒，求解器的数值耗散与 Baumgarte 位置修正是唯一的偏差来源。
+// `suboptimal_flops` 同 `box_inertia` 的理由：能量漂移的实测读数
+// （`0.17195375`）依赖这里的算术**逐位不变**，故不改写成 `mul_add`。
+#[allow(clippy::suboptimal_flops)]
+fn rod_energy(position: Vec3, lin_vel: Vec3, ang_vel: Vec3, inertia: [f32; 3], mass: f32) -> f32 {
+    let ke_lin = 0.5 * mass * lin_vel.length_squared();
+    let ke_ang = 0.5
+        * (inertia[0] * ang_vel.x * ang_vel.x
+            + inertia[1] * ang_vel.y * ang_vel.y
+            + inertia[2] * ang_vel.z * ang_vel.z);
+    ke_lin + ke_ang + mass * 9.81 * position.y
+}
+
+/// L1 §2.4 Jointed Pendulum —— 铰链关节（`JointKind::Hinge`）的可执行锚点。
+///
+/// ## 场景（`33_typical_game_scenarios.md` §2.4）
+///
+/// 「2 段 box 用 hinge joint 连接，从水平位置释放」+「3 body（2 段 + 锚）」
+/// +「摆动符合单摆物理」。
+///
+/// ## 几何
+///
+/// - **锚**（静态盒，半尺寸 0.1）挂在 `(0, 0.2, 0)`，枢轴点在其正下方
+///   `(0, 0, 0)`；
+/// - **第 1 段**（薄杆，半尺寸 `(0.5, 0.05, 0.05)`，质量 `1.0`）水平伸在
+///   `x ∈ [0, 1]`；
+/// - **第 2 段**（同几何，质量 `0.5`）水平伸在 `x ∈ [1, 2]`；
+/// - **两个铰链**：锚↔第 1 段（枢轴 `(0,0,0)`）、第 1 段↔第 2 段（枢轴
+///   `(1,0,0)`），铰链轴都是**局部 Z** ⇒ 摆动平面 = **XY 平面**。
+///
+/// **没有地面**：摆锤要荡到 `y ≈ -1.5`，放地面会把它挡住。
+///
+/// ## 为什么第 2 段的质量取 `0.5`（实测依据，不是拍脑袋）
+///
+/// 「多关节链」在当前求解器下**只是条件稳定**（既有缺陷，见 `gvpe-runtime`
+/// `KNOWN_GAPS` #14）：末段与首段的质量比落在稳定窗口内才不发散。
+/// **实测（`substeps = 4` / `iterations = 12`，600 帧）**：
+///
+/// | `m2 / m1` | 结果 | 最大枢轴间隙 | 能量漂移 |
+/// |---|---|---|---|
+/// | `0.05` | 发散 | `1.12e0` m | `4162 J` |
+/// | `0.10` | 发散 | `7.10e-1` m | `545 J` |
+/// | `0.15` | 发散 | `4.90e-1` m | `76.8 J` |
+/// | `0.20` | 发散 | `7.57e-1` m | `350 J` |
+/// | `0.25` | 发散 | `3.45e-1` m | `210 J` |
+/// | **`0.30`** | **稳定** | `3.11e-3` m | `0.196 J` |
+/// | **`0.50`** | **稳定** | `2.19e-3` m | `0.177 J` |
+/// | `1.00`（等质量） | 发散 | `1.09e-2` m | — |
+///
+/// 本锚点取 **`m2 / m1 = 0.5`**（2:1 的质量比在真实摆里也是常见设计），
+/// 落在稳定窗口**中部**、两侧都还有余量。等质量那一档（`33` 字面读法最自然的
+/// 那一档）由 [`l1_jointed_pendulum_equal_mass_chain_diverges`] 特征化测试
+/// 钉住当前行为。**这不是把判据放宽到通过**：断言阈值来自实测（见上表），
+/// 而缺陷本身**登记在案**、并有独立的特征化测试守着。
+///
+/// ## 「最终静止」为什么不在断言里
+///
+/// `33` §2.4 写「摆动符合单摆物理；最终静止」。**后半句当前不可达**：
+/// `gvpe-runtime` / `gvpe-solver` 这条生产路径**全仓没有任何阻尼参数**
+/// （`BodyDesc` 无阻尼字段、`World::step` 不施加阻尼；`gvpe-dynamics` 的
+/// `apply_damping` 与 FFI 的 `GVPE_STEP_FLAG_APPLY_DAMPING` 走的是**另一条**
+/// 积分路径，不经过关节求解器）⇒ 理想摆会永远摆下去。**这本身是正确的物理**，
+/// 缺的是阻尼能力而不是铰链能力，已登记为独立缺口（`KNOWN_GAPS` #13）。
+#[test]
+// `too_many_lines` 豁免：本条是 §2.4 的**单一场景锚点**，体量来自「构造 →
+// 逐帧测量 → 逐条断言」这条**直线流程**（测量循环里每个量都要现场取样，
+// 拆成辅助函数反而让「哪个读数对应哪条断言」对不上号）。
+#[allow(clippy::too_many_lines)]
+fn l1_jointed_pendulum_swings_in_a_plane() {
+    const DT: f32 = 1.0 / 60.0;
+    const FRAMES: usize = 600; // 600 × (1/60) s = 10 s
+    const MASS1: f32 = 1.0;
+    const MASS2: f32 = 0.5;
+    const HALF: Vec3 = Vec3::new(0.5, 0.05, 0.05);
+
+    let mut world = World::new(pile_cfg());
+
+    // 3 body：锚（静态）+ 两段薄杆。
+    // `add_body` 返回**稠密索引**（u32），而关节要的是 `BodyHandle`
+    // ⇒ 用 `world.handle(稠密索引)` 换（句柄带 generation 校验，更安全）。
+    let anchor_idx = world
+        .add_body(mount(Vec3::new(0.0, 0.2, 0.0), 0.1))
+        .expect("锚");
+    let seg1_idx = world
+        .add_body(rod(Vec3::new(0.5, 0.0, 0.0), HALF, MASS1))
+        .expect("第 1 段");
+    let seg2_idx = world
+        .add_body(rod(Vec3::new(1.5, 0.0, 0.0), HALF, MASS2))
+        .expect("第 2 段");
+    let anchor = world.handle(anchor_idx).expect("锚句柄");
+    let seg1 = world.handle(seg1_idx).expect("第 1 段句柄");
+    let seg2 = world.handle(seg2_idx).expect("第 2 段句柄");
+
+    // 铰链 1：锚 ↔ 第 1 段，枢轴 (0, 0, 0)，轴 = 局部 Z。
+    world
+        .add_joint(JointSpec::Hinge {
+            body_a: anchor,
+            body_b: seg1,
+            anchor_a: Vec3::new(0.0, -0.2, 0.0),
+            anchor_b: Vec3::new(-0.5, 0.0, 0.0),
+            axis: Vec3::Z,
+            compliance: 0.0,
+        })
+        .expect("铰链 1");
+    // 铰链 2：第 1 段 ↔ 第 2 段，枢轴 (1, 0, 0)，轴 = 局部 Z。
+    world
+        .add_joint(JointSpec::Hinge {
+            body_a: seg1,
+            body_b: seg2,
+            anchor_a: Vec3::new(0.5, 0.0, 0.0),
+            anchor_b: Vec3::new(-0.5, 0.0, 0.0),
+            axis: Vec3::Z,
+            compliance: 0.0,
+        })
+        .expect("铰链 2");
+
+    // 两个铰链各自的「本地锚点 → 世界点」映射（用来量枢轴是否还咬合）。
+    // 这里用**稠密索引**（`transform` 的入参类型），句柄只在 `add_joint` 处用。
+    let pivots = [
+        (
+            anchor_idx,
+            Vec3::new(0.0, -0.2, 0.0),
+            seg1_idx,
+            Vec3::new(-0.5, 0.0, 0.0),
+        ),
+        (
+            seg1_idx,
+            Vec3::new(0.5, 0.0, 0.0),
+            seg2_idx,
+            Vec3::new(-0.5, 0.0, 0.0),
+        ),
+    ];
+    let segments = [(seg1_idx, MASS1), (seg2_idx, MASS2)];
+    let inertia = box_inertia(HALF, MASS1);
+    let inertia2 = box_inertia(HALF, MASS2);
+
+    let mut worst_pivot_gap: f32 = 0.0;
+    let mut worst_out_of_plane: f32 = 0.0;
+    let mut worst_out_of_plane_spin: f32 = 0.0;
+    let mut lowest = f32::INFINITY;
+    let mut worst_energy_drift: f32 = 0.0;
+    let mut energy0 = 0.0_f32;
+    let mut last_stats = None;
+
+    for frame in 0..FRAMES {
+        last_stats = Some(world.step(DT).expect("step"));
+        for (a, la, b, lb) in pivots {
+            let (pa, ra) = world.transform(a).expect("transform");
+            let (pb, rb) = world.transform(b).expect("transform");
+            let wa = pa + ra.rotate_vec3(la);
+            let wb = pb + rb.rotate_vec3(lb);
+            let gap = (wa - wb).length();
+            if gap > worst_pivot_gap {
+                worst_pivot_gap = gap;
+            }
+        }
+        // 能量账：两段杆的动能 + 势能之和（锚是静态体，不参与）。
+        let mut energy = 0.0;
+        for &(body, mass) in &segments {
+            let (p, _) = world.transform(body).expect("transform");
+            let (v, w) = world.velocity(body).expect("velocity");
+            let inertia_i = if mass == MASS1 { inertia } else { inertia2 };
+            energy += rod_energy(p, v, w, inertia_i, mass);
+            let off = p.z.abs();
+            if off > worst_out_of_plane {
+                worst_out_of_plane = off;
+            }
+            if p.y < lowest {
+                lowest = p.y;
+            }
+        }
+        // 面外自转（绕杆长轴 X）必须被铰链压住 —— 铰链只放开「绕轴 Z」那一个。
+        let (_, w1) = world.velocity(seg1_idx).expect("velocity");
+        if w1.x.abs() > worst_out_of_plane_spin {
+            worst_out_of_plane_spin = w1.x.abs();
+        }
+        if frame == 0 {
+            energy0 = energy;
+        }
+        // 漂移 = |E(t) - E(0)|（初始为静止水平释放 ⇒ E(0) ≈ 0）。
+        let drift = (energy - energy0).abs();
+        if drift > worst_energy_drift {
+            worst_energy_drift = drift;
+        }
+    }
+    let stats = last_stats.expect("至少跑过一帧");
+
+    println!(
+        "PROBE worst_pivot_gap={worst_pivot_gap} worst_out_of_plane={worst_out_of_plane} \
+         worst_oop_spin={worst_out_of_plane_spin} lowest_y={lowest} \
+         worst_energy_drift={worst_energy_drift} rows={} joints={} manifolds={} rb={} clamp={}",
+        stats.constraint_rows,
+        stats.joint_rows,
+        stats.contact_manifolds,
+        stats.guard_rollbacks,
+        stats.speed_clamps,
+    );
+
+    // ① 铰链必须咬合：两个铰链的枢轴点始终重合（实测 2.19e-3 m）。
+    assert!(
+        worst_pivot_gap <= 1.0e-2,
+        "铰链枢轴脱开：最大间隙 {worst_pivot_gap} m（应 ≤ 1e-2）"
+    );
+    // ② 摆动必须留在 XY 平面内（实测 0.0 —— 全程没有面外激励）。
+    //
+    // **这条是「场景不变量」而不是「铰链能力的证明」**：本场景没有任何面外
+    // 激励，位置自然留在平面内。**铰链锁住面外两个角自由度的真正判据**在
+    // `crates/gvpe-runtime/tests/hinge_joint.rs` 的
+    // `hinge_locks_out_of_plane_rotation`（注入面外自转并要求它被压到 0）。
+    assert!(
+        worst_out_of_plane <= 1.0e-4,
+        "摆动跑出 XY 平面：最大面外偏移 {worst_out_of_plane} m（应 ≤ 1e-4）"
+    );
+    // ③ 面外角速度必须保持为 0（铰链锁住面外两个角自由度的场景内不变量）。
+    assert!(
+        worst_out_of_plane_spin <= 1.0e-3,
+        "铰链没锁住面外角自由度：残余 ω_x = {worst_out_of_plane_spin} rad/s（应 ≤ 1e-3）"
+    );
+    // ④ 必须在重力作用下真的荡下去（实测最低点 y = -1.5026）。
+    assert!(
+        lowest <= -1.0,
+        "摆锤没有荡下去：最低点 y = {lowest}（从水平释放应 ≤ -1.0）"
+    );
+    // ⑤ 能量守恒（无阻尼的理想摆不应凭空获得能量；实测漂移 0.177 J）。
+    assert!(
+        worst_energy_drift <= 0.5,
+        "总能量漂移过大：{worst_energy_drift} J（应 ≤ 0.5 J）"
+    );
+    // ⑥ 数值健康。
+    assert_eq!(stats.guard_rollbacks, 0, "发散守卫不应回滚任何体");
+    assert_eq!(stats.speed_clamps, 0, "限速不应触发");
+    for body in [anchor_idx, seg1_idx, seg2_idx] {
+        let (p, _) = world.transform(body).expect("transform");
+        let (v, w) = world.velocity(body).expect("velocity");
+        assert!(
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite(),
+            "位姿出现 NaN / Inf：p = {p:?}"
+        );
+        assert!(
+            v.x.is_finite() && v.y.is_finite() && v.z.is_finite(),
+            "线速度出现 NaN / Inf：v = {v:?}"
+        );
+        assert!(
+            w.x.is_finite() && w.y.is_finite() && w.z.is_finite(),
+            "角速度出现 NaN / Inf：w = {w:?}"
+        );
+    }
+}
+
+/// **等质量**双段链会发散 —— 特征化测试（characterization test）。
+///
+/// ## 为什么这条用 `#[ignore]`
+///
+/// 它断言的是**当前的缺陷行为**，不是理想行为。理想行为是「任意质量比的双段
+/// 链都稳定摆动」；当前行为是「质量比落在窗口外就发散」（实测见
+/// [`l1_jointed_pendulum_swings_in_a_plane`] 的质量比表）。仓里已有同类先例
+/// （`static_bodies_touching_each_other_abort_the_frame`、
+/// `tests/known_gap_rotated_body_instability.rs`）。
+///
+/// 语义一旦被改（求解器形态变好、链稳定了），`cargo test -- --ignored` 会立刻
+/// 报出失败，提示更新本测试、`gvpe-runtime` `KNOWN_GAPS` #14 与相关文档。
+///
+/// ## 实测（`substeps = 4` / `iterations = 12`）
+///
+/// 等质量（`m1 = m2 = 1.0`）的双段链在**第 21 帧**枢轴间隙越过 `1e-2 m`
+/// 并继续发散；180 帧末 `worst_pivot_gap = 1.39e19 m`、`lowest_y = -1.36e11 m`。
+#[test]
+#[ignore = "特征化测试：钉住「等质量双段链发散」的当前行为；理想行为见 KNOWN_GAPS #14"]
+fn l1_jointed_pendulum_equal_mass_chain_diverges() {
+    const DT: f32 = 1.0 / 60.0;
+    const HALF: Vec3 = Vec3::new(0.5, 0.05, 0.05);
+
+    let mut world = World::new(pile_cfg());
+    let anchor_idx = world
+        .add_body(mount(Vec3::new(0.0, 0.2, 0.0), 0.1))
+        .expect("锚");
+    let seg1_idx = world
+        .add_body(rod(Vec3::new(0.5, 0.0, 0.0), HALF, 1.0))
+        .expect("第 1 段");
+    let seg2_idx = world
+        .add_body(rod(Vec3::new(1.5, 0.0, 0.0), HALF, 1.0))
+        .expect("第 2 段");
+    let anchor = world.handle(anchor_idx).expect("锚句柄");
+    let seg1 = world.handle(seg1_idx).expect("第 1 段句柄");
+    let seg2 = world.handle(seg2_idx).expect("第 2 段句柄");
+    world
+        .add_joint(JointSpec::Hinge {
+            body_a: anchor,
+            body_b: seg1,
+            anchor_a: Vec3::new(0.0, -0.2, 0.0),
+            anchor_b: Vec3::new(-0.5, 0.0, 0.0),
+            axis: Vec3::Z,
+            compliance: 0.0,
+        })
+        .expect("铰链 1");
+    world
+        .add_joint(JointSpec::Hinge {
+            body_a: seg1,
+            body_b: seg2,
+            anchor_a: Vec3::new(0.5, 0.0, 0.0),
+            anchor_b: Vec3::new(-0.5, 0.0, 0.0),
+            axis: Vec3::Z,
+            compliance: 0.0,
+        })
+        .expect("铰链 2");
+
+    let pivots = [
+        (
+            anchor_idx,
+            Vec3::new(0.0, -0.2, 0.0),
+            seg1_idx,
+            Vec3::new(-0.5, 0.0, 0.0),
+        ),
+        (
+            seg1_idx,
+            Vec3::new(0.5, 0.0, 0.0),
+            seg2_idx,
+            Vec3::new(-0.5, 0.0, 0.0),
+        ),
+    ];
+
+    let mut worst_pivot_gap: f32 = 0.0;
+    let mut blew_at: Option<usize> = None;
+    for frame in 0..180 {
+        world.step(DT).expect("step");
+        for (a, la, b, lb) in pivots {
+            let (pa, ra) = world.transform(a).expect("transform");
+            let (pb, rb) = world.transform(b).expect("transform");
+            let gap = ((pa + ra.rotate_vec3(la)) - (pb + rb.rotate_vec3(lb))).length();
+            if gap > worst_pivot_gap {
+                worst_pivot_gap = gap;
+            }
+        }
+        if worst_pivot_gap > 1.0e-2 {
+            blew_at = Some(frame);
+            break;
+        }
+    }
+    println!("PROBE equal-mass chain blew_at={blew_at:?} worst_gap={worst_pivot_gap}");
+    assert!(
+        blew_at.is_some(),
+        "等质量双段链当前**会**发散（实测第 21 帧起枢轴间隙越过 1e-2 m）；\
+         若本测试失败，说明链的稳定性已改善 —— 请同步更新 \
+         `gvpe-runtime` KNOWN_GAPS #14 与本文件的文档"
+    );
 }

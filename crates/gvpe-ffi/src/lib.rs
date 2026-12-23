@@ -123,7 +123,7 @@
 //! | 1 | **`BodyState` 与 `World` 的 body 是两份存储** | **开放** | 本 crate 维护自己的 `BodyState` 表，每步对 `World` 做一次 `O(n)` 位置 / 速度镜像（见 `GvpeRuntime` 的 `world` 字段注释）。`gvpe_ffi_body_get_*` 读的是 `BodyState` | 长期方案是让 `World` 成为唯一真值存储（`gvpe_ffi_body_get_*` 直读它）。当前镜像保证 C 端读到的值与内部一致，代价是每帧一次 `O(n)` 拷贝 |
 //! | 2 | **无逐体批量交换接口** | **开放** | `GVPE-DOC-10` §10.3 要求批量数据交换走批量入口；本 crate 现有 18 个入口全是**逐体**形态（场景构建 / 稀疏访问用得上，但每帧全量状态搬运需要后续补批量入口） | 补 `gvpe_ffi_body_get_transforms_bulk` 一类的批量入口 |
 //! | 3 | **release 未启用 `panic = "abort"`** | **开放** | Cargo stable 不支持 per-package panic override（需 nightly `-Z profile-rustflags`），本 crate 沿用 workspace 根 `[profile.release]` 的 `panic = "unwind"`；`catch_unwind` 包裹所有 `extern "C"` 入口作为主屏障 | 切到 nightly / 引入 build script 设置 RUSTFLAGS 时再启用 abort 模式 |
-//! | 4 | **关节的 C ABI 覆盖不完整** | **部分关闭** | 关节入口已存在且可用：`gvpe_ffi_add_joint` / `gvpe_ffi_remove_joint` / `gvpe_ffi_joint_count`（`GvpeJointDesc` 覆盖球窝 / 距离 / 固定三种）。**未覆盖**：关节规格的批量读写、关节预热冲量的导入 | 视集成方实际需求补齐 |
+//! | 4 | **关节的 C ABI 覆盖不完整** | **部分关闭** | 关节入口已存在且可用：`gvpe_ffi_add_joint` / `gvpe_ffi_remove_joint` / `gvpe_ffi_joint_count`（`GvpeJointDesc` 覆盖球窝 / 距离 / 固定 / **铰链**四种；铰链的 `axis` 在 `GvpeJointDesc` **末尾**，故既有字段偏移逐个不变，结构体 44 → 56 字节）。**未覆盖**：关节规格的批量读写、关节预热冲量的导入 | 视集成方实际需求补齐 |
 //! | 5 | **引擎 wrapper 不在本 crate** | **明确不做** | binding 留给各引擎侧仓库（`gvpe-unity` / `gvpe-unreal` / `gvpe-godot`，post-MVP 规划） | 不在本 crate 范围内 |
 
 #![deny(unsafe_op_in_unsafe_fn, missing_debug_implementations, missing_docs)]
@@ -956,6 +956,14 @@ impl RuntimeInner {
                 body_b: hb,
                 anchor_a,
                 anchor_b,
+                compliance: desc.compliance,
+            },
+            GVPE_JOINT_HINGE => gvpe_runtime::JointSpec::Hinge {
+                body_a: ha,
+                body_b: hb,
+                anchor_a,
+                anchor_b,
+                axis: gvpe_math::Vec3::new(desc.axis[0], desc.axis[1], desc.axis[2]),
                 compliance: desc.compliance,
             },
             _ => gvpe_runtime::JointSpec::Distance {
@@ -2831,6 +2839,13 @@ pub const GVPE_JOINT_DISTANCE: u32 = 1;
 /// 位置与相对朝向。
 pub const GVPE_JOINT_FIXED: u32 = 2;
 
+/// [`GvpeJointDesc::kind`] 值：铰链关节 —— 3 条点行 + **2 条**角行，把两个锚点
+/// 钉在同一世界位置，同时只锁死「垂直于 [`GvpeJointDesc::axis`]」的两个角
+/// 自由度 —— 留出绕铰链轴自转的那一个自由度（摆动的来源）。
+///
+/// 固定关节锁 3 个角自由度，铰链锁 2 个，差的就是这一条。
+pub const GVPE_JOINT_HINGE: u32 = 3;
+
 /// [`gvpe_ffi_add_joint`] 的输入（关节规格）。
 ///
 /// C 端定义:
@@ -2879,6 +2894,16 @@ pub struct GvpeJointDesc {
     pub rest_length: f32,
     /// 柔度。`0` = 硬约束。
     pub compliance: f32,
+    /// 铰链轴（**body A 局部系**）。**仅** [`GVPE_JOINT_HINGE`] 读取。
+    ///
+    /// 不要求单位长度（库内归一化），但不能是零向量、也不能含非有限分量。
+    /// 对**非**铰链关节，本字段被入口**归一为全零**（与 `rest_length` 对
+    /// 非距离关节的处理同构）—— 否则「内容相同」的两个非铰链关节会因这个
+    /// 无意义字段的差异而躲过重复检测。
+    ///
+    /// **v0.23**：本字段是**新增**的 ⇒ 结构体大小从 44 字节增至 56 字节。
+    /// 追加在**末尾** ⇒ 既有字段的偏移**逐个不变**。
+    pub axis: [f32; 3],
 }
 
 impl GvpeJointDesc {
@@ -2890,6 +2915,25 @@ impl GvpeJointDesc {
             .iter()
             .chain(self.anchor_b.iter())
             .all(|c| c.is_finite())
+    }
+
+    /// 铰链轴是否可用（逐分量有限且非零向量）。
+    ///
+    /// **长度平方走 [`gvpe_math::Vec3::length_squared`]**（而不是手写乘加链）——
+    /// 那才是引擎各处实际使用的算式：`gvpe-runtime` 的 `add_joint` 退化门槛
+    /// （`MIN_HINGE_AXIS_LEN_SQ`）与 `gvpe-constraint` 的行构建门槛
+    /// （`MIN_AXIS_LEN_SQ`）都走 `Vec3::length_squared`。
+    /// 用同一套算式 ⇒ **同一根轴在入口与引擎内部不会因为末位舍入而得到不同结论**
+    /// （手写乘加链的舍入与 `dot` 的 `mul_add` 版本差 1 ULP,恰好卡在退化门槛
+    /// 附近时会出现「入口放行、引擎判退化」的不一致）。
+    #[inline]
+    #[must_use]
+    fn axis_usable(&self) -> bool {
+        if !self.axis.iter().all(|c| c.is_finite()) {
+            return false;
+        }
+        let axis = gvpe_math::Vec3::new(self.axis[0], self.axis[1], self.axis[2]);
+        axis.length_squared() > 0.0
     }
 }
 
@@ -2931,14 +2975,15 @@ pub extern "C" fn gvpe_ffi_add_joint(handle: *mut GvpeRuntime, desc: *const Gvpe
 
         // SAFETY: 调用方保证 desc 指向至少 1 个 GvpeJointDesc 大小的有效可读
         // 内存,生命周期覆盖本次调用(FFI 契约)。
-        let d = unsafe { *desc };
+        let mut d = unsafe { *desc };
 
         // ── 校验:全部先于状态写入 ──
-        // kind 只用于"是否需要读 rest_length"这一条判断,故归一成 bool,
-        // 避免把一个中间枚举值留在入口里当半成品状态传递。
-        let is_distance = match d.kind {
-            GVPE_JOINT_POINT | GVPE_JOINT_FIXED => false,
-            GVPE_JOINT_DISTANCE => true,
+        // kind 只用于"是否需要读 rest_length / axis"这一条判断,故归一成
+        // 两个 bool,避免把一个中间枚举值留在入口里当半成品状态传递。
+        let (is_distance, is_hinge) = match d.kind {
+            GVPE_JOINT_POINT | GVPE_JOINT_FIXED => (false, false),
+            GVPE_JOINT_DISTANCE => (true, false),
+            GVPE_JOINT_HINGE => (false, true),
             other => {
                 return Err(FfiError::InvalidArgument {
                     field: "joint_kind",
@@ -2965,6 +3010,18 @@ pub extern "C" fn gvpe_ffi_add_joint(handle: *mut GvpeRuntime, desc: *const Gvpe
                 field: "joint_rest_length",
                 value: f32::NAN,
             });
+        }
+        if is_hinge {
+            if !d.axis_usable() {
+                return Err(FfiError::InvalidArgument {
+                    field: "joint_axis",
+                    value: f32::NAN,
+                });
+            }
+        } else {
+            // 非铰链关节的轴字段无语义 ⇒ 归一为全零,让「内容相同」的判定
+            // 不被这个无用字段的差异搅乱（与 rest_length 的处理同构）。
+            d.axis = [0.0, 0.0, 0.0];
         }
         let count = u32::try_from(inner.body_count()).unwrap_or(u32::MAX);
         for idx in [d.body_a, d.body_b] {

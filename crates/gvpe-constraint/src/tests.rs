@@ -1016,6 +1016,193 @@ fn distance_joint_sanitizes_rest_length() {
     }
 }
 
+// ============================================================================
+// 铰链关节（v0.23 新增）
+// ============================================================================
+
+/// 便捷构造铰链关节规格（轴在 body A 局部系）。
+fn hinge_spec(axis: Vec3) -> JointSpec {
+    JointSpec::Hinge {
+        body_a: h(0),
+        body_b: h(1),
+        anchor_a: Vec3::ZERO,
+        anchor_b: Vec3::ZERO,
+        axis,
+        compliance: 0.0,
+    }
+}
+
+/// 取角行的角块（`J_a_ang`）。
+fn ang(row: &ConstraintRow) -> Vec3 {
+    Vec3::new(row.jacobian[3], row.jacobian[4], row.jacobian[5])
+}
+
+#[test]
+// 逐位比较是确定性契约：分量由 0 / 1 / -1 等可精确表示的常量构造
+// （per 本文件头的 `float_cmp` 口径）。
+#[allow(clippy::float_cmp)]
+fn hinge_joint_emits_three_point_and_two_angular_rows() {
+    let row =
+        build_joint_row(&hinge_spec(Vec3::Z), &frames(), &exact_joint_cfg()).expect("铰链关节");
+    assert_eq!(row.kind(), JointKind::Hinge);
+    assert_eq!(row.len(), 5);
+    assert_eq!(row.anchor_rows().len(), 3);
+    assert_eq!(row.angular_rows().len(), 2);
+    // 点行的线性块非 0；角行的线性块全 0（角行只管角速度）。
+    assert_eq!(row.anchor_rows()[0].jacobian[0], -1.0);
+    for r in row.angular_rows() {
+        assert_eq!(&r.jacobian[0..3], &[0.0, 0.0, 0.0]);
+        assert_eq!(&r.jacobian[6..9], &[0.0, 0.0, 0.0]);
+    }
+}
+
+#[test]
+// 两条角行的轴必须**垂直于铰链轴**（否则锁错自由度，摆动不起来）。
+fn hinge_angular_rows_are_perpendicular_to_the_hinge_axis() {
+    let row =
+        build_joint_row(&hinge_spec(Vec3::Z), &frames(), &exact_joint_cfg()).expect("铰链关节");
+    let angular = row.angular_rows();
+    for r in angular {
+        let axis = ang(r);
+        assert!(
+            (axis.length() - 1.0).abs() <= 1e-5,
+            "角行轴必须是单位向量,实际 {}",
+            axis.length()
+        );
+        assert!(
+            axis.dot(Vec3::Z).abs() <= 1e-5,
+            "角行轴 {axis:?} 必须垂直于铰链轴 Z"
+        );
+    }
+    // 两条角行彼此正交。
+    let (u, v) = (ang(&angular[0]), ang(&angular[1]));
+    assert!(
+        u.dot(v).abs() <= 1e-5,
+        "两条角行轴必须正交,实际点积 {}",
+        u.dot(v)
+    );
+}
+
+#[test]
+// 铰链轴在 **body A 局部系**:body A 转了,世界轴跟着转。
+fn hinge_axis_follows_body_a_rotation() {
+    // body A 绕 Y 转 90° ⇒ 局部 +Z 变成世界 +X。
+    let rotated = BodyFrames::new(
+        Vec3::ZERO,
+        Quat::from_axis_angle(Vec3::Y, core::f32::consts::FRAC_PI_2),
+        Vec3::new(1.0, 0.0, 0.0),
+        Quat::IDENTITY,
+    );
+    let row =
+        build_joint_row(&hinge_spec(Vec3::Z), &rotated, &exact_joint_cfg()).expect("铰链关节");
+    for r in row.angular_rows() {
+        let axis = ang(r);
+        // 角行轴 ⟂ 世界铰链轴(+X) ⇒ 与 +X 的点积为 0。
+        assert!(
+            axis.dot(Vec3::X).abs() <= 1e-5,
+            "body A 转 90° 后铰链轴应为世界 +X,角行轴 {axis:?} 与它的点积应为 0"
+        );
+    }
+}
+
+#[test]
+// 退化轴（零向量 / 非有限）⇒ 关节被判退化,返回 `None` 且**不 panic**。
+fn hinge_joint_rejects_degenerate_axis() {
+    for axis in [
+        Vec3::ZERO,
+        Vec3::new(f32::NAN, 0.0, 0.0),
+        Vec3::new(f32::INFINITY, 0.0, 0.0),
+    ] {
+        assert!(
+            build_joint_row(&hinge_spec(axis), &frames(), &exact_joint_cfg()).is_none(),
+            "退化轴 {axis:?} 应被判为退化"
+        );
+    }
+}
+
+#[test]
+// 正交补基是**确定性**的:同一根轴必须永远得到同一对角行轴
+// （否则关节行序与 warm-start 键会在帧间漂移）。
+fn hinge_joint_rows_are_bitwise_deterministic() {
+    let a = build_joint_row(&hinge_spec(Vec3::Z), &frames(), &exact_joint_cfg()).expect("铰链");
+    let b = build_joint_row(&hinge_spec(Vec3::Z), &frames(), &exact_joint_cfg()).expect("铰链");
+    for (ra, rb) in a.rows().iter().zip(b.rows().iter()) {
+        assert_eq!(row_bits(ra), row_bits(rb), "同一规格两次构建必须逐位相同");
+    }
+}
+
+#[test]
+// 同一对 body 上两个**铰链轴不同**的铰链是**两个不同的物理约束**
+// ⇒ 全序比较必须把它们分开（否则会被判成"重复关节"而互相顶掉）。
+fn compare_joint_specs_distinguishes_hinge_axis() {
+    let z = hinge_spec(Vec3::Z);
+    let x = hinge_spec(Vec3::X);
+    assert_ne!(
+        compare_joint_specs(&z, &x),
+        core::cmp::Ordering::Equal,
+        "铰链轴不同 ⇒ 比较结果不能是 Equal"
+    );
+    assert_eq!(
+        compare_joint_specs(&z, &hinge_spec(Vec3::Z)),
+        core::cmp::Ordering::Equal,
+        "完全相同的铰链规格 ⇒ Equal"
+    );
+}
+
+#[test]
+// warm-start 的键同样必须区分铰链轴（否则冲量会互相顶掉 ⇒ 静默物理错误）。
+fn joint_key_distinguishes_hinge_axis() {
+    let kz = crate::warm_start::JointKey::of(&hinge_spec(Vec3::Z));
+    let kx = crate::warm_start::JointKey::of(&hinge_spec(Vec3::X));
+    assert_ne!(kz, kx, "铰链轴不同 ⇒ 键必须不同");
+    assert_eq!(
+        crate::warm_start::JointKey::of(&hinge_spec(Vec3::Z)),
+        kz,
+        "同一规格 ⇒ 键必须相同"
+    );
+}
+
+#[test]
+// 既有变体之间的相对顺序**逐位不变**（`axis` 排在比较的最后,
+// 且非铰链规格的轴一律 `None`）—— 这是黄金常量不被破坏的前提。
+fn hinge_variant_does_not_reorder_existing_kinds() {
+    let point = JointSpec::Point {
+        body_a: h(0),
+        body_b: h(1),
+        anchor_a: Vec3::ZERO,
+        anchor_b: Vec3::ZERO,
+        compliance: 0.0,
+    };
+    let distance = JointSpec::Distance {
+        body_a: h(0),
+        body_b: h(1),
+        anchor_a: Vec3::ZERO,
+        anchor_b: Vec3::ZERO,
+        rest_length: 1.0,
+        compliance: 0.0,
+    };
+    let fixed = JointSpec::Fixed {
+        body_a: h(0),
+        body_b: h(1),
+        anchor_a: Vec3::ZERO,
+        anchor_b: Vec3::ZERO,
+        compliance: 0.0,
+    };
+    assert!(JointKind::Point < JointKind::Distance);
+    assert!(JointKind::Distance < JointKind::Fixed);
+    assert!(JointKind::Fixed < JointKind::Hinge);
+    assert_eq!(
+        compare_joint_specs(&point, &distance),
+        core::cmp::Ordering::Less,
+        "点关节仍排在距离关节之前"
+    );
+    assert_eq!(
+        compare_joint_specs(&distance, &fixed),
+        core::cmp::Ordering::Less,
+        "距离关节仍排在固定关节之前"
+    );
+}
+
 #[test]
 fn distance_joint_is_degenerate_when_anchors_coincide() {
     let spec = JointSpec::Distance {
@@ -1691,6 +1878,7 @@ fn joint_row_count(kind: JointKind) -> usize {
         JointKind::Point => 3,
         JointKind::Distance => 1,
         JointKind::Fixed => 6,
+        JointKind::Hinge => 5,
     }
 }
 
@@ -2014,6 +2202,7 @@ fn joint_key_round_trips_through_spec() {
         Vec3::ZERO,
         7.0,
         0.0,
+        Vec3::ZERO,
     );
     assert_eq!(JointKey::of(&manual.spec()), manual);
 }

@@ -302,12 +302,31 @@ pub struct JointKey {
     pub rest_length: f32,
     /// 柔度（XPBD 风格；`0` = 硬约束）。
     pub compliance: f32,
+    /// 铰链轴（**仅** [`JointKind::Hinge`] 有效；其余 kind 由 [`JointKey::of`]
+    /// 归一为 [`Vec3::ZERO`]）。
+    ///
+    /// **为什么键里必须有轴**：同一对 body 上两个**铰链轴不同**的铰链是**两个
+    /// 不同的物理约束**（角行的轴不同 ⇒ 锁住的自由度不同）。若键不含轴,
+    /// 它们会被判成同一个键 ⇒ warm-start 的冲量互相顶掉 ⇒ 静默的物理错误。
+    ///
+    /// **它不影响既有键的顺序**：本类型的 [`Ord`] **委托** `compare_joint_specs`
+    /// （见 [`JointKey::spec`]),而 `compare_joint_specs` 把轴排在**最后**,
+    /// 既有变体的轴一律为 `None` ⇒ 既有键之间的相对顺序逐位不变。
+    pub axis: Vec3,
 }
 
 impl JointKey {
     /// 显式构造关节键。
+    ///
+    /// **参数多于 7 个是有意的**:本构造器的参数与 [`JointKey`] 的字段**一一对应**
+    /// （顺序也一致),而字段集合**就是键的身份** —— 少传一个就意味着键缺一维身份
+    /// ⇒ 两个不同的关节规格会被判成同一个键 ⇒ warm-start 的冲量互相顶掉 ⇒
+    /// 静默的物理错误（见 [`JointKey::axis`] 的说明）。
+    /// 故这里**不**用「打包成一个结构体参数」来规避 lint —— 那会把同样的字段
+    /// 换个地方放,并不降低误用风险。
     #[inline]
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub const fn new(
         body_a: BodyHandle,
         body_b: BodyHandle,
@@ -316,6 +335,7 @@ impl JointKey {
         anchor_b: Vec3,
         rest_length: f32,
         compliance: f32,
+        axis: Vec3,
     ) -> Self {
         Self {
             body_a,
@@ -325,6 +345,7 @@ impl JointKey {
             anchor_b,
             rest_length,
             compliance,
+            axis,
         }
     }
 
@@ -342,6 +363,7 @@ impl JointKey {
             anchor_b: spec.anchor_b(),
             rest_length: spec.rest_length().unwrap_or(0.0),
             compliance: spec.compliance(),
+            axis: spec.axis().unwrap_or(Vec3::ZERO),
         }
     }
 
@@ -373,6 +395,14 @@ impl JointKey {
                 body_b: self.body_b,
                 anchor_a: self.anchor_a,
                 anchor_b: self.anchor_b,
+                compliance: self.compliance,
+            },
+            JointKind::Hinge => JointSpec::Hinge {
+                body_a: self.body_a,
+                body_b: self.body_b,
+                anchor_a: self.anchor_a,
+                anchor_b: self.anchor_b,
+                axis: self.axis,
                 compliance: self.compliance,
             },
         }

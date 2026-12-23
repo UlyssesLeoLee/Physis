@@ -32,7 +32,7 @@
 | GVPE-DOC-10 | [`10_ffi_design.md`](02_modules/10_ffi_design.md) | GVPE — FFI 设计（C ABI 設計）（基本設計書） | 6 |
 | GVPE-DOC-11 | [`11_vector_design.md`](02_modules/11_vector_design.md) | GVPE — 向量空间设计（ベクトル空間設計）（基本設計書） ⚠ 未被代码引用 | 0 |
 | GVPE-DOC-12 | [`12_energy_wave_field_design.md`](02_modules/12_energy_wave_field_design.md) | GVPE — 能量 / 波 / 场 / 过程 扩展设计（基本設計書） ⚠ 未被代码引用 | 0 |
-| GVPE-DOC-18 | [`18_joints_ccd_design.md`](02_modules/18_joints_ccd_design.md) | GVPE — Joints & CCD Detailed Design（ジョイント・CCD 詳細設計書） | 10 |
+| GVPE-DOC-18 | [`18_joints_ccd_design.md`](02_modules/18_joints_ccd_design.md) | GVPE — Joints & CCD Detailed Design（ジョイント・CCD 詳細設計書） | 14 |
 | GVPE-DOC-19 | [`19_softbody_xpbd_design.md`](02_modules/19_softbody_xpbd_design.md) | GVPE — XPBD / Rope / Cloth / SoftBody / Particle Detailed Design（詳細設計書） ⚠ 未被代码引用 | 0 |
 | GVPE-DOC-20 | [`20_shape_advanced_design.md`](02_modules/20_shape_advanced_design.md) | GVPE — Advanced Shapes & GJK/EPA Detailed Design（詳細設計書） | 2 |
 | GVPE-DOC-22 | [`22_vector_detailed_design.md`](02_modules/22_vector_detailed_design.md) | GVPE — Vector Space Detailed Design（詳細設計書） ⚠ 未被代码引用 | 0 |

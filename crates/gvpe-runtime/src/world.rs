@@ -18,8 +18,8 @@
 //!
 //! ## 关节
 //!
-//! [`World::add_joint`] 收 [`gvpe_constraint::JointSpec`]（球窝 / 距离 / 固定），
-//! 关节在第 7 步产出约束行、**追加在接触行之后**（与
+//! [`World::add_joint`] 收 [`gvpe_constraint::JointSpec`]（球窝 / 距离 / 固定 /
+//! **铰链**），关节在第 7 步产出约束行、**追加在接触行之后**（与
 //! `gvpe_constraint::build_frame_rows` 规定的行序一致），并在第 5 步作为
 //! union-find 的边参与岛构建 —— 即**刚性相连的两个 body 必落进同一岛**。
 //!
@@ -55,6 +55,12 @@ use gvpe_solver::{BodySlab, ConstraintRow, SleepState, Solver, SolverConfig};
 use crate::config::{StepStats, WorldConfig};
 use crate::error::RuntimeError;
 use crate::shape::{position_is_finite, quat_is_finite, ShapeSpec};
+
+/// 铰链轴的最小长度平方（退化门槛）。
+///
+/// 与 `gvpe-constraint` 的 `MIN_AXIS_LEN_SQ` **同值同义** —— 入口的拒绝门槛
+/// 必须与行构建阶段的丢弃门槛一致，否则同一个关节会在两处得到不同结论。
+const MIN_HINGE_AXIS_LEN_SQ: f32 = 1e-12;
 
 /// body 的上一份可信状态（发散守卫的回滚点）。
 #[derive(Clone, Copy, Debug)]
@@ -690,6 +696,21 @@ pub struct World {
     joint_order: Vec<u32>,
     /// 本子步的活跃关节规格（与 `joint_order` 同序；每子步重建、复用缓冲）。
     joint_live: Vec<JointSpec>,
+    /// 关节相连的 body 对（`(小, 大)` 规范化 + 去重 + 按句柄全序升序）。
+    ///
+    /// **用途**：窄相的「关节相连体不互撞」过滤（见 [`Self::narrow_phase`]）。
+    ///
+    /// **为什么必须过滤**：两个由铰链相连的 box 一旦相对转动就必然互相穿模
+    /// （端对端的两段 box 在枢轴处共享一个面），而「接触禁止穿透」与
+    /// 「关节要求锚点重合」在枢轴处是**互相矛盾**的两条约束 ——
+    /// 求解器在两者之间来回拉扯，表现为场景发散（实测：铰链摆场景在
+    /// 两段杆接触时把枢轴拉开 `1.8e-1 m` 并在数帧内发散；把接触去掉
+    /// （两段留 `5 cm`）后同一场景稳定摆动）。业界标准做法是让相连体
+    /// 不参与彼此碰撞（PhysX `disableCollision` / Bullet `noCollisionConnected`）。
+    ///
+    /// **维护**：只在关节集合变化时改（[`Self::add_joint`] /
+    /// [`Self::remove_joint`] / [`Self::remove_body`]），窄相热路径只读。
+    joint_links: Vec<(BodyHandle, BodyHandle)>,
     /// `BodySlab::slot_index` → 稠密索引；`u32::MAX` = 该槽位无活跃体。
     ///
     /// **必须映射的原因**：`slot_index` 来自只增不减的分配游标
@@ -760,6 +781,7 @@ impl World {
             next_joint_id: 0,
             joint_order: Vec::new(),
             joint_live: Vec::new(),
+            joint_links: Vec::new(),
             dense_of_slot: Vec::new(),
             slot_dense: SlotDenseCache::default(),
             solver: Solver::new(SolverConfig {
@@ -1052,6 +1074,9 @@ impl World {
         }
         self.joint_order
             .retain(|&id| self.joints.get(id as usize).and_then(|s| *s).is_some());
+        // 删体连带作废了引用它的关节 ⇒ 相连体对表要重建（否则那一对体
+        // 会被永久「不互撞」，而关节已经没了）。
+        self.sync_joint_links();
         Ok(())
     }
 
@@ -1078,6 +1103,7 @@ impl World {
     /// - 锚点非有限；
     /// - 距离关节的 `rest_length` 非有限（负值**允许**，按 `0.0` 处理 ——
     ///   这与 `build_joint_row` 的既有净化规则一致）；
+    /// - 铰链关节的 `axis` 非有限或为零向量（方向未定义 ⇒ 退化）；
     /// - 与一个既有活跃关节在 `compare_joint_specs` 下完全相等
     ///   （内容相同的重复关节只会让同一约束被施加两次刚度）。
     ///
@@ -1104,6 +1130,16 @@ impl World {
                 return Err(RuntimeError::InvalidJoint("距离关节的静止长度必须有限"));
             }
         }
+        if let Some(axis) = spec.axis() {
+            // 铰链轴的方向必须明确：非有限或零向量都判退化（与
+            // `build_joint_row` 的同一门槛一致 ⇒ 入口报错与行构建丢弃同口径）。
+            if !position_is_finite(axis) {
+                return Err(RuntimeError::InvalidJoint("铰链关节的轴必须逐分量有限"));
+            }
+            if axis.length_squared() <= MIN_HINGE_AXIS_LEN_SQ {
+                return Err(RuntimeError::InvalidJoint("铰链关节的轴不能是零向量"));
+            }
+        }
         // `joint_order` 恒按 `compare_joint_specs` 全序升序，二分定位同时
         // 完成「插入点」与「是否已存在」的判定（比较相等即内容相同）。
         let pos = self.joint_order.partition_point(|&id| {
@@ -1124,6 +1160,8 @@ impl World {
         }
         self.joints[id as usize] = Some(spec);
         self.joint_order.insert(pos, id);
+        // 相连体对表同步：这一对体此后**不参与彼此碰撞**（见 `joint_links`）。
+        self.insert_joint_link(spec.body_a(), spec.body_b());
         Ok(id)
     }
 
@@ -1146,6 +1184,8 @@ impl World {
         }
         *slot = None;
         self.joint_order.retain(|&existing| existing != id);
+        // 重建相连体对表：同一对体上若还有别的关节，仍应保持「不互撞」。
+        self.sync_joint_links();
         Ok(())
     }
 
@@ -1175,6 +1215,46 @@ impl World {
                 .flatten()
                 .map(|s| (id, s))
         })
+    }
+
+    /// 关节相连的两个 body 是否**不参与彼此碰撞**（窄相过滤）。
+    ///
+    /// 见 [`Self::joint_links`] 的字段文档：相连体同时被「接触」与「关节」
+    /// 约束时两条约束互相矛盾，会把场景推爆。
+    #[inline]
+    fn joint_linked(&self, a: BodyHandle, b: BodyHandle) -> bool {
+        let (lo, hi) = link_pair(a, b);
+        self.joint_links
+            .binary_search_by(|&(x, y)| cmp_link(x, y, lo, hi))
+            .is_ok()
+    }
+
+    /// 记下一个关节相连的 body 对（幂等：同一对体上的多个关节只记一条）。
+    fn insert_joint_link(&mut self, a: BodyHandle, b: BodyHandle) {
+        let pair = link_pair(a, b);
+        if let Err(pos) = self
+            .joint_links
+            .binary_search_by(|&(x, y)| cmp_link(x, y, pair.0, pair.1))
+        {
+            self.joint_links.insert(pos, pair);
+        }
+    }
+
+    /// 按当前活跃关节**重建**相连体对表（关节增删后调用）。
+    ///
+    /// 重建而不是增量删，是因为「同一对体上有多个关节」时，删掉其中一个
+    /// 并**不**代表这一对体不再相连 —— 增量删会误放行碰撞过滤。
+    /// 关节增删是配置期操作（不是热路径），`O(J log J)` 的重建可接受。
+    fn sync_joint_links(&mut self) {
+        let mut links: Vec<(BodyHandle, BodyHandle)> = self
+            .joint_order
+            .iter()
+            .filter_map(|&id| self.joints.get(id as usize).copied().flatten())
+            .map(|s| link_pair(s.body_a(), s.body_b()))
+            .collect();
+        links.sort_unstable_by(|&(x, y), &(a, b)| cmp_link(x, y, a, b));
+        links.dedup();
+        self.joint_links = links;
     }
 
     /// `slot_index` → 稠密索引；该槽位无活跃体时返回 `None`。
@@ -1524,6 +1604,13 @@ impl World {
             let (Some(ha), Some(hb)) = (self.order.get(a), self.order.get(b)) else {
                 continue;
             };
+            // **关节相连的两个体不互撞**：铰链让两体在枢轴处相对转动，
+            // 而端对端的 box 在枢轴处共享一个面 —— 若同时让它们碰撞，
+            // 「接触禁止穿透」与「关节要求锚点重合」互相矛盾，会把场景推爆。
+            // 详见 [`Self::joint_links`] 的字段文档与实测数据。
+            if self.joint_linked(*ha, *hb) {
+                continue;
+            }
             if let Some(manifold) =
                 crate::narrow::narrow_phase(*ha, *hb, &self.shapes[a], &self.shapes[b])
             {
@@ -1760,6 +1847,32 @@ impl World {
 /// AABB 各向外扩 `margin`。
 fn expand(bb: Aabb, margin: Vec3) -> Aabb {
     Aabb::new(bb.min - margin, bb.max + margin)
+}
+
+/// `BodyHandle` 全序比较（`BodyHandle` 未实现 `Ord`）。
+///
+/// 与 `gvpe-constraint` 的 `cmp_handle` 同口径（先 `index` 后 `generation`）。
+#[inline]
+fn cmp_handle(a: BodyHandle, b: BodyHandle) -> core::cmp::Ordering {
+    a.index
+        .cmp(&b.index)
+        .then_with(|| a.generation.cmp(&b.generation))
+}
+
+/// 关节相连对：把 `(a, b)` 规范化成 `(小, 大)`（按 [`cmp_handle`]）。
+#[inline]
+fn link_pair(a: BodyHandle, b: BodyHandle) -> (BodyHandle, BodyHandle) {
+    if cmp_handle(a, b) == core::cmp::Ordering::Greater {
+        (b, a)
+    } else {
+        (a, b)
+    }
+}
+
+/// 相连对 `(x, y)` 与 `(a, b)` 的全序比较。
+#[inline]
+fn cmp_link(x: BodyHandle, y: BodyHandle, a: BodyHandle, b: BodyHandle) -> core::cmp::Ordering {
+    cmp_handle(x, a).then_with(|| cmp_handle(y, b))
 }
 
 /// `slot_index` → 稠密索引；槽位无活跃体 / 越界时 `None`。

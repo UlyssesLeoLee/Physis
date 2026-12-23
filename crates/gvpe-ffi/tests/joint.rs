@@ -83,6 +83,7 @@ const fn distance(body_a: u32, body_b: u32, rest: f32) -> GvpeJointDesc {
         anchor_b: [0.0; 3],
         rest_length: rest,
         compliance: 0.0,
+        axis: [0.0; 3],
     }
 }
 
@@ -96,6 +97,7 @@ const fn point(body_a: u32, body_b: u32) -> GvpeJointDesc {
         anchor_b: [0.0, -0.5, 0.0],
         rest_length: 0.0,
         compliance: 0.0,
+        axis: [0.0; 3],
     }
 }
 
@@ -140,14 +142,18 @@ fn step(handle: *mut gvpe_ffi::GvpeRuntime) -> GvpeWorldStepStats {
 // A. ABI 布局快照 + 头文件声明守护
 // ============================================================================
 
-/// `GvpeJointDesc` 布局：`u32×3 + [f32;3]×2 + f32×2` = 44 字节。
+/// `GvpeJointDesc` 布局：`u32×3 + [f32;3]×2 + f32×2 + [f32;3]` = 56 字节。
+///
+/// **v0.23 变更**：`axis` 字段**追加在末尾** ⇒ 结构体 44 → 56 字节,
+/// 而既有字段（`kind` / `body_a` / `body_b` / `anchor_a` / `anchor_b` /
+/// `rest_length` / `compliance`）的偏移**逐个不变**（下面逐条钉住）。
 #[test]
 fn abi_snapshot_gvpe_joint_desc_layout() {
     use std::mem::{align_of, size_of};
     assert_eq!(
         size_of::<GvpeJointDesc>(),
-        44,
-        "GvpeJointDesc = 4+4+4+12+12+4+4 = 44 字节"
+        56,
+        "GvpeJointDesc = 4+4+4+12+12+4+4+12 = 56 字节"
     );
     assert_eq!(align_of::<GvpeJointDesc>(), 4, "u32/f32 对齐均为 4");
 
@@ -161,6 +167,7 @@ fn abi_snapshot_gvpe_joint_desc_layout() {
         anchor_b: [4.0, 5.0, 6.0],
         rest_length: 7.5,
         compliance: 0.125,
+        axis: [0.25, 0.5, 0.75],
     };
     let base = ptr::from_ref(&sample) as usize;
     let off = |p: *const f32| p as usize - base;
@@ -169,11 +176,13 @@ fn abi_snapshot_gvpe_joint_desc_layout() {
     let p_anchor_b = ptr::from_ref(&sample.anchor_b[0]);
     let p_rest = ptr::from_ref(&sample.rest_length);
     let p_compliance = ptr::from_ref(&sample.compliance);
+    let p_axis = ptr::from_ref(&sample.axis[0]);
     assert_eq!(off(p_kind), 0, "kind 偏移 0");
     assert_eq!(off(p_anchor_a), 12, "anchor_a 偏移 12");
     assert_eq!(off(p_anchor_b), 24, "anchor_b 偏移 24");
     assert_eq!(off(p_rest), 36, "rest_length 偏移 36");
     assert_eq!(off(p_compliance), 40, "compliance 偏移 40");
+    assert_eq!(off(p_axis), 44, "axis 偏移 44(v0.23 新增,追加在末尾)");
 
     // 逐字节往返:C 端按此布局写入, Rust 端必须读回逐位相同的值。
     // 用 `from_bytes`（走 `Zeroable`）而非 `Pod::read_from` —— 与
@@ -184,6 +193,7 @@ fn abi_snapshot_gvpe_joint_desc_layout() {
     assert_eq!(&bytes[12..16], &1.0_f32.to_ne_bytes());
     assert_eq!(&bytes[36..40], &7.5_f32.to_ne_bytes());
     assert_eq!(&bytes[40..44], &0.125_f32.to_ne_bytes());
+    assert_eq!(&bytes[44..48], &0.25_f32.to_ne_bytes());
     let round: GvpeJointDesc = *bytemuck::from_bytes(bytes);
     assert_eq!(round, sample);
 }
@@ -239,6 +249,7 @@ fn header_declares_joint_abi() {
         ("GVPE_JOINT_POINT", 0),
         ("GVPE_JOINT_DISTANCE", 1),
         ("GVPE_JOINT_FIXED", 2),
+        ("GVPE_JOINT_HINGE", 3),
     ] {
         assert!(
             header.contains(&format!("#define {macro_name} {value}")),
@@ -605,6 +616,7 @@ fn fixed_joint_is_accepted_and_unites_islands() {
         anchor_b: [0.0, -0.5, 0.0],
         rest_length: 0.0,
         compliance: 0.0,
+        axis: [0.0; 3],
     };
     assert_eq!(gvpe_ffi_add_joint(handle, ptr::from_ref(&fixed)), 0);
     let stats = step(handle);
@@ -725,6 +737,7 @@ fn joint_rows_tracks_joint_kind_row_expansion() {
         anchor_b: [0.0, -0.5, 0.0],
         rest_length: 0.0,
         compliance: 0.0,
+        axis: [0.0; 3],
     };
     assert_eq!(gvpe_ffi_add_joint(handle, ptr::from_ref(&fixed)), 0);
     let stats = step(handle);

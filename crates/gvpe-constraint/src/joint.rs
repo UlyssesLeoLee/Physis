@@ -12,8 +12,14 @@
 //! | [`JointKind::Point`] | 3 | 世界轴 X/Y/Z 点约束 | 两锚点世界位置重合（球窝） |
 //! | [`JointKind::Distance`] | 1 | 沿锚点连线的距离行 | `\|d\| = rest_length` |
 //! | [`JointKind::Fixed`] | 6 | 3 点行 + 3 角行 | 锚点重合 + 相对角速度锁死 |
+//! | [`JointKind::Hinge`] | 5 | 3 点行 + 2 角行 | 锚点重合 + 相对角速度锁死「垂直于铰链轴」的两个分量 |
 //!
-//! **未实现**（`Hinge` / `Slider` / 限位行 / 破坏性 / 柔度求解路径）见
+//! **铰链的实现要点**（`GVPE-DOC-18` §7.1 / §18.2 的「垂直轴约束」）：
+//! 铰链角行的雅可比是 `-axis / +axis`（[`angular_row`]），`axis` 是**任意**
+//! 方向向量、不是只认世界基轴 ⇒ 铰链**不需要改求解器**，只需给两条角行各挑
+//! 一个与铰链轴垂直的单位向量（[`perpendicular_basis`]，确定性构造）。
+//!
+//! **未实现**（`Slider` / 限位行 / 破坏性 / 柔度求解路径）见
 //! `lib.rs` 的 `KNOWN_GAPS` #3。
 //!
 //! ## 关节行的冲量边界
@@ -21,13 +27,19 @@
 //! 关节是**双边**约束（既可拉也可推），故行边界取 `[∓inf, +inf]`：
 //! [`ConstraintRow::contact_normal`] 默认产出的是**单边**接触行
 //! （`lower = 0`, `upper = +inf`，"只推不拉"），本模块逐行改写为双边。
-//! 限位行（`Hinge` / `Slider`）会复用 `lower` / `upper` 钳制机制，本轮不产出。
+//! 限位行（`Slider`）会复用 `lower` / `upper` 钳制机制，本轮不产出。
 //!
-//! ## 固定关节的角行口径（已知的建模简化）
+//! ## 固定关节与铰链的角行口径（已知的建模简化）
 //!
-//! 3 条角行按**世界轴**构造（`J_a_lin = 0`, `J_a_ang = -e`, `J_b_ang = +e`），
+//! 固定关节的 3 条角行按**世界轴**构造（`J_a_lin = 0`, `J_a_ang = -e`, `J_b_ang = +e`），
 //! `bias = 0`：即锁的是"两 body 的世界朝向差"，且**只锁角速度**——
 //! 角位置误差不做 Baumgarte 修正。后果与建议见 `lib.rs` 的 `KNOWN_GAPS` #3.2。
+//!
+//! 铰链的 2 条角行同理：`bias = 0`，只锁角速度、不修正角位置误差。
+//! 铰链轴放在 **body A 局部系**（随 body A 旋转，标准关节语义）；两条角行的
+//! 轴向量由 `perpendicular_basis(world_axis)` 给出 —— **约束子空间只取决于
+//! 「垂直于铰链轴的那个平面」**，与基向量本身的选择无关（同一个 2 维子空间有
+//! 无数组基），故这个确定性构造不改变物理语义。
 
 use core::cmp::Ordering;
 
@@ -45,7 +57,17 @@ const WORLD_AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 /// 低于该值时锚点方向不确定（`d / |d|` 病态），关节被判退化并返回 `None`。
 const MIN_ANCHOR_DIST_SQ: f32 = 1e-12;
 
+/// 铰链轴的最小长度平方（退化门槛）。
+///
+/// 低于该值时铰链轴的方向不确定（归一化病态），关节被判退化并返回 `None`。
+const MIN_AXIS_LEN_SQ: f32 = 1e-12;
+
 /// 关节类型。
+///
+/// **变体顺序是契约**：`JointKind` 参与关节规格的全序比较
+/// （[`compare_joint_specs`]），而全序决定关节行的行序 —— 行序变了，
+/// warm-start 的冲量回填就会落到别的关节上。新增变体**必须追加在末尾**,
+/// 否则既有变体之间的相对顺序会变,已入库的黄金常量会失效。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JointKind {
     /// 球窝（点）关节：3 条点行把两个锚点钉在同一世界位置。
@@ -54,6 +76,15 @@ pub enum JointKind {
     Distance,
     /// 固定关节：3 条点行 + 3 条世界轴角行。
     Fixed,
+    /// 铰链关节：3 条点行 + **2 条**角行（绕铰链轴的正交方向）。
+    ///
+    /// 相对固定关节**少一条角行** —— 固定关节锁死 3 个角自由度,铰链只锁
+    /// 2 个,留下「绕铰链轴自转」这一个自由度。
+    ///
+    /// **实现说明**：角行的雅可比是 `-axis / +axis`（[`angular_row`]),
+    /// `axis` 是**任意**方向向量,不是只认世界轴 —— 所以铰链不需要改求解器,
+    /// 只需给两条角行各挑一个与铰链轴垂直的单位向量。
+    Hinge,
 }
 
 /// 关节描述（数据表示，不含求解状态）。
@@ -104,6 +135,29 @@ pub enum JointSpec {
         /// 柔度（XPBD 风格；`0` = 硬约束）。
         compliance: f32,
     },
+    /// 铰链关节。
+    ///
+    /// **语义**：两个锚点被钉在同一世界位置（3 条点行）,而相对朝向只被锁死
+    /// 「绕铰链轴垂直的两个方向」上的分量（2 条角行）—— 留出绕铰链轴自转
+    /// 这一个自由度。固定关节锁 3 个角自由度,铰链锁 2 个,差的就是这一条。
+    Hinge {
+        /// body A 句柄。
+        body_a: BodyHandle,
+        /// body B 句柄。
+        body_b: BodyHandle,
+        /// body A 局部系锚点（铰链的枢轴点）。
+        anchor_a: Vec3,
+        /// body B 局部系锚点（铰链的枢轴点）。
+        anchor_b: Vec3,
+        /// **body A 局部系**下的铰链轴方向（不要求单位长度,构建时归一化）。
+        ///
+        /// 放在 body A 的局部系 ⇒ 轴随 body A 的旋转一起转（标准关节语义）。
+        /// 退化情形：零向量或含非有限分量 ⇒ 关节被判退化,`build_joint_row`
+        /// 返回 `None`（**不 panic**）。
+        axis: Vec3,
+        /// 柔度（XPBD 风格；`0` = 硬约束）。
+        compliance: f32,
+    },
 }
 
 impl JointSpec {
@@ -115,6 +169,7 @@ impl JointSpec {
             Self::Point { .. } => JointKind::Point,
             Self::Distance { .. } => JointKind::Distance,
             Self::Fixed { .. } => JointKind::Fixed,
+            Self::Hinge { .. } => JointKind::Hinge,
         }
     }
 
@@ -144,6 +199,14 @@ impl JointSpec {
                 anchor_a: _,
                 anchor_b: _,
                 compliance: _,
+            }
+            | Self::Hinge {
+                body_a,
+                body_b: _,
+                anchor_a: _,
+                anchor_b: _,
+                axis: _,
+                compliance: _,
             } => body_a,
         }
     }
@@ -155,7 +218,8 @@ impl JointSpec {
         match *self {
             Self::Point { body_b, .. }
             | Self::Distance { body_b, .. }
-            | Self::Fixed { body_b, .. } => body_b,
+            | Self::Fixed { body_b, .. }
+            | Self::Hinge { body_b, .. } => body_b,
         }
     }
 
@@ -166,7 +230,8 @@ impl JointSpec {
         match *self {
             Self::Point { anchor_a, .. }
             | Self::Distance { anchor_a, .. }
-            | Self::Fixed { anchor_a, .. } => anchor_a,
+            | Self::Fixed { anchor_a, .. }
+            | Self::Hinge { anchor_a, .. } => anchor_a,
         }
     }
 
@@ -177,7 +242,8 @@ impl JointSpec {
         match *self {
             Self::Point { anchor_b, .. }
             | Self::Distance { anchor_b, .. }
-            | Self::Fixed { anchor_b, .. } => anchor_b,
+            | Self::Fixed { anchor_b, .. }
+            | Self::Hinge { anchor_b, .. } => anchor_b,
         }
     }
 
@@ -188,7 +254,8 @@ impl JointSpec {
         match *self {
             Self::Point { compliance, .. }
             | Self::Distance { compliance, .. }
-            | Self::Fixed { compliance, .. } => compliance,
+            | Self::Fixed { compliance, .. }
+            | Self::Hinge { compliance, .. } => compliance,
         }
     }
 
@@ -198,6 +265,20 @@ impl JointSpec {
     pub const fn rest_length(&self) -> Option<f32> {
         match *self {
             Self::Distance { rest_length, .. } => Some(rest_length),
+            _ => None,
+        }
+    }
+
+    /// 铰链轴（**body A 局部系**；仅 [`JointKind::Hinge`] 有效，其余返回 `None`）。
+    ///
+    /// 与 [`rest_length`](Self::rest_length) 同理：非铰链规格归一为 `None`,
+    /// 使「同一个非铰链规格」在排序键里**只派生出一个键**
+    /// （见 [`compare_joint_specs`] 与 [`crate::warm_start::JointKey::of`]）。
+    #[inline]
+    #[must_use]
+    pub const fn axis(&self) -> Option<Vec3> {
+        match *self {
+            Self::Hinge { axis, .. } => Some(axis),
             _ => None,
         }
     }
@@ -279,6 +360,18 @@ pub enum JointRow {
         /// `[点行 X, 点行 Y, 点行 Z, 角行 X, 角行 Y, 角行 Z]`。
         rows: [ConstraintRow; 6],
     },
+    /// 铰链关节：3 条点行 + 2 条角行。
+    ///
+    /// 枚举体的大小由**最大变体**决定 —— `Fixed` 的 6 行仍是最大值,
+    /// `Hinge` 的 5 行不会让 `JointRow` 变大（`ConstraintRow` = 84 字节）。
+    Hinge {
+        /// `[点行 X, 点行 Y, 点行 Z, 角行 u, 角行 v]`。
+        ///
+        /// `u` / `v` 是铰链轴的正交单位向量对（确定性构造,见
+        /// [`build_joint_row`] 的说明）—— 绕这两个方向的相对角速度被锁死,
+        /// 绕铰链轴的相对角速度自由。
+        rows: [ConstraintRow; 5],
+    },
 }
 
 impl JointRow {
@@ -290,6 +383,7 @@ impl JointRow {
             Self::Point { .. } => JointKind::Point,
             Self::Distance { .. } => JointKind::Distance,
             Self::Fixed { .. } => JointKind::Fixed,
+            Self::Hinge { .. } => JointKind::Hinge,
         }
     }
 
@@ -301,6 +395,7 @@ impl JointRow {
             Self::Point { anchor_rows } => anchor_rows,
             Self::Distance { row, .. } => core::slice::from_ref(row),
             Self::Fixed { rows } => rows,
+            Self::Hinge { rows } => rows,
         }
     }
 
@@ -311,10 +406,11 @@ impl JointRow {
             Self::Point { anchor_rows } => anchor_rows,
             Self::Distance { row, .. } => core::slice::from_mut(row),
             Self::Fixed { rows } => rows,
+            Self::Hinge { rows } => rows,
         }
     }
 
-    /// 点行（`Fixed` 取前 3 条；`Distance` 无点行，返回空切片）。
+    /// 点行（`Fixed` / `Hinge` 取前 3 条；`Distance` 无点行，返回空切片）。
     #[inline]
     #[must_use]
     pub fn anchor_rows(&self) -> &[ConstraintRow] {
@@ -322,15 +418,17 @@ impl JointRow {
             Self::Point { anchor_rows } => anchor_rows,
             Self::Distance { .. } => &[],
             Self::Fixed { rows } => &rows[..3],
+            Self::Hinge { rows } => &rows[..3],
         }
     }
 
-    /// 角行（仅 `Fixed`；其余返回空切片）。
+    /// 角行（仅 `Fixed` / `Hinge`；其余返回空切片）。
     #[inline]
     #[must_use]
     pub fn angular_rows(&self) -> &[ConstraintRow] {
         match self {
             Self::Fixed { rows } => &rows[3..],
+            Self::Hinge { rows } => &rows[3..],
             _ => &[],
         }
     }
@@ -400,7 +498,13 @@ pub fn flatten_joint_specs(
 
 /// 关节规格的全序比较（确定性排序键）。
 ///
-/// 比较顺序：`(body_a, body_b, kind, anchor_a, anchor_b, rest_length, compliance)`。
+/// 比较顺序：`(body_a, body_b, kind, anchor_a, anchor_b, rest_length, compliance, axis)`。
+///
+/// **`axis` 排在最后**是刻意的：它只对 [`JointKind::Hinge`] 有值,其余规格一律
+/// `None` ⇒ 既有变体之间的相对顺序**逐位不变**（已入库的黄金常量不受影响）。
+/// 但它**必须**参与比较 —— 同一对 body 上两个铰链轴不同的关节是**两个不同的
+/// 物理约束**,若不比较轴,它们会被判成「完全相同」而互相顶掉。
+///
 /// 浮点比较对 `NaN` 退化为 `Equal`（含 `NaN` 的规格在构建期被丢弃，不影响行序）。
 pub fn compare_joint_specs(a: &JointSpec, b: &JointSpec) -> Ordering {
     cmp_handle(a.body_a(), b.body_a())
@@ -410,6 +514,18 @@ pub fn compare_joint_specs(a: &JointSpec, b: &JointSpec) -> Ordering {
         .then_with(|| cmp_vec3(a.anchor_b(), b.anchor_b()))
         .then_with(|| cmp_f32(a.rest_length(), b.rest_length()))
         .then_with(|| cmp_f32(Some(a.compliance()), Some(b.compliance())))
+        .then_with(|| cmp_axis(a.axis(), b.axis()))
+}
+
+/// 铰链轴的全序比较（`None` < `Some`;`Some` 逐分量比较）。
+#[inline]
+fn cmp_axis(a: Option<Vec3>, b: Option<Vec3>) -> Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) => cmp_vec3(x, y),
+        (Some(_), None) => Ordering::Greater,
+        (None, Some(_)) => Ordering::Less,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 /// `BodyHandle` 全序比较（`BodyHandle` 未实现 `Ord`）。
@@ -544,6 +660,35 @@ pub fn build_joint_row(
             });
             Some(JointRow::Fixed { rows })
         }
+        JointSpec::Hinge { axis, .. } => {
+            // 局部铰链轴 → 世界铰链轴（随 body A 旋转）→ 归一化。
+            let world_axis_raw = frames.rotation_a.rotate_vec3(axis);
+            if !is_finite_vec3(world_axis_raw) {
+                return None;
+            }
+            let axis_len_sq = world_axis_raw.length_squared();
+            if !axis_len_sq.is_finite() || axis_len_sq <= MIN_AXIS_LEN_SQ {
+                return None;
+            }
+            let world_axis = world_axis_raw * (1.0 / axis_len_sq.sqrt());
+            let (u, v) = perpendicular_basis(world_axis)?;
+            // 行序：[点行 X, 点行 Y, 点行 Z, 角行 u, 角行 v]。
+            //
+            // **为什么只锁 2 条角行**：固定关节锁 3 条（相对朝向完全固定），
+            // 铰链锁 2 条 —— 剩下的「绕铰链轴」那一个角自由度就是摆动的来源。
+            let rows: [ConstraintRow; 5] = core::array::from_fn(|i| {
+                if i < 3 {
+                    point_row(
+                        &ctx,
+                        WORLD_AXES[i],
+                        point_error(world_a, world_b, WORLD_AXES[i]),
+                    )
+                } else {
+                    angular_row(body_a, body_b, if i == 3 { u } else { v }, compliance)
+                }
+            });
+            Some(JointRow::Hinge { rows })
+        }
         JointSpec::Distance { rest_length, .. } => {
             let rest = if rest_length.is_finite() && rest_length > 0.0 {
                 rest_length
@@ -613,6 +758,9 @@ fn point_row(ctx: &PointCtx, axis: Vec3, error: f32) -> ConstraintRow {
 ///
 /// 雅可比布局 `[J_a_lin(3), J_a_ang(3), J_b_lin(3), J_b_ang(3)]`：
 /// 线性块全零，角块为 `-axis` / `+axis`，故 `J·v = axis · (ω_b - ω_a)`。
+///
+/// **`axis` 是任意方向向量**，不是只认世界基轴 —— 铰链关节正是靠这一点
+/// 用「与铰链轴垂直的两个方向」当角行轴，而无需改动求解器。
 fn angular_row(
     body_a: BodyHandle,
     body_b: BodyHandle,
@@ -631,4 +779,41 @@ fn angular_row(
         lower: f32::NEG_INFINITY,
         upper: f32::INFINITY,
     }
+}
+
+/// 铰链轴的正交补基：两个单位向量 `(u, v)`，都与 `axis` 垂直且彼此正交。
+///
+/// **确定性是硬要求** —— 同一根铰链轴必须永远得到**同一对**基向量，否则
+/// 关节行序与 warm-start 键会在帧间漂移。构造法（无随机、无依赖库的迭代序）：
+///
+/// 1. 取与 `axis` 点积**绝对值最小**的世界轴 `seed`（并列时取索引小者）；
+/// 2. `u = normalize(cross(axis, seed))`；
+/// 3. `v = cross(axis, u)`。
+///
+/// **为什么不会退化**：`axis` 是单位向量，三个世界轴与它的点积绝对值中
+/// **最大**的那个至少是 `1/√3` ⇒ 被选中的 `seed` 与 `axis` 的夹角
+/// ≥ `arccos(1/√3) ≈ 54.7°` ⇒ `|cross| ≥ √(2/3) ≈ 0.816`，远离零。
+/// 仍保留长度门槛作为兜底。
+fn perpendicular_basis(axis: Vec3) -> Option<(Vec3, Vec3)> {
+    let mut seed = WORLD_AXES[0];
+    let mut best = axis.dot(WORLD_AXES[0]).abs();
+    for w in WORLD_AXES.iter().skip(1) {
+        let d = axis.dot(*w).abs();
+        // 严格小于 ⇒ 并列时保留索引更小的世界轴（确定性）。
+        if d < best {
+            best = d;
+            seed = *w;
+        }
+    }
+    let u_raw = axis.cross(seed);
+    let u_len_sq = u_raw.length_squared();
+    if !u_len_sq.is_finite() || u_len_sq <= MIN_AXIS_LEN_SQ {
+        return None;
+    }
+    let u = u_raw * (1.0 / u_len_sq.sqrt());
+    let v = axis.cross(u);
+    if !is_finite_vec3(u) || !is_finite_vec3(v) {
+        return None;
+    }
+    Some((u, v))
 }

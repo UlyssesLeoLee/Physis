@@ -325,9 +325,15 @@ jobs:
   # 但这是本矩阵里唯一"host ≠ target"的组合,历史上没有实测记录,首次跑通/跑红
   # 都请记录到 BUILD_VERIFICATION.md §3。
   #
-  # crate-type 兼容性:`gvpe-ffi` 的 `crate-type = ["staticlib", "rlib"]`
+  # crate-type 兼容性:`gvpe-ffi` 的 `crate-type = ["staticlib", "rlib", "cdylib"]`
   # (crates/gvpe-ffi/Cargo.toml)在这 5 个 target 上都是受支持的 crate 类型
-  # (staticlib 是 tier-1 target 的标准类型);注意它**不含** `cdylib`。
+  # (staticlib / cdylib 都是 tier-1 target 的标准类型)。
+  #
+  # **2026-12-22 更正**:此处此前写着「注意它**不含** `cdylib`」,与清单**不符**
+  # —— `crates/gvpe-ffi/Cargo.toml` 第 31 行实测就是
+  # `crate-type = ["staticlib", "rlib", "cdylib"]`。`cdylib` 恰恰是 Unity
+  # `DllImport` / Unreal 动态加载路径需要的产物(见该 Cargo.toml 的注释),
+  # 把它写成"不含"会让人以为跨平台构建**不需要**验证动态库产物。
   cross-platform:
     name: Cross-Platform Build (${{ matrix.os }} / ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
