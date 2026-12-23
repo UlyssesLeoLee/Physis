@@ -114,6 +114,59 @@
 
 ### Fixed
 
+- **求解器形态:行内「块 Jacobi」→ 真 Gauss–Seidel** —— 关闭 `gvpe-runtime`
+  `KNOWN_GAPS` #14「多关节链(3+ 体)失稳」。
+  **根因**:`gvpe-solver` 的 `solve_rows` 行内循环里,一行解出来的冲量**只累加进
+  scratch、当轮不改速度** ⇒ 同一轮迭代里**所有行看到同一份速度** ⇒ 这是
+  **块 Jacobi**。而**三处文档一致地声称是 GS**:
+  `docs/04_detailed_design/17_detailed_design.md` §6 参考实现明写
+  `apply_impulse(state, &rows[i], applied);   // 即座に速度へ反映（Gauss-Seidel, Jacobi ではない）`,
+  `gvpe-solver` 与 `gvpe-runtime` 的模块文档也都写着「按行序做 Gauss–Seidel 扫描
+  (行序即语义)」⇒ **三处文档一致,只有实现是 Jacobi**。
+  **触发路径**:链上「中间体同时被两组关节行耦合」,同轮里两组的修正按同一份
+  (过时的)速度各算各的 ⇒ 互相打架 ⇒ 振荡发散。2 体关节、单杆单摆不耦合 ⇒ 一直稳定。
+  **实测(唯一变量 = 行内是否逐行 flush)**:修前等质量链第 **21** 帧发散、第 **22** 帧
+  单帧能量注入 **+15.75 J**、两个枢轴间隙从 `1.2e-3` 跳到 `1.1e-1`(其后逐帧 ×5~10
+  指数增长),角速度每帧近乎翻号(周期 ≈ 2 帧);`guard_rollbacks` / `speed_clamps`
+  **全程 0** ⇒ 能量由**求解器自身**注入、不是守卫的副作用。修后同一场景 **600 帧
+  稳定**:最坏能量漂移 `+0.082 J`、最大枢轴间隙 `4.3e-3 m`、无守卫回滚。
+  **修法**:新增 `Solver::flush_row_bodies` —— 行内逐行把本行两个 body 的待施加冲量
+  **立刻**落到速度上(语义与「整轮 flush 全部成员」**逐位等价**,代价 O(1));
+  每轮开头的整轮 flush 保留(复位成员标记 + 维持「无行 body 的 `-0.0`」既有口径)。
+  **代价**:全部既有数值改变 ⇒ `golden_island_fanout` 的 **123 个逐位黄金常量已重录**
+  (其中 **11 项**变化;其余 112 项逐位不变)。
+  **变异对照**:删掉行内的 `flush_row_bodies` 调用 ⇒ 白盒
+  `later_row_sees_impulse_applied_by_earlier_row` **红**(实测 `v_y = 2.0`,块 Jacobi
+  会让两行的冲量翻倍)、黑盒 `l1_jointed_pendulum_equal_mass_chain_stays_stable` **红**
+  (链又发散)、黄金逐位比较 **红** ⇒ 三道闸门**都能变红**。
+  **新增守护测试**:白盒 `gvpe-solver::flush_scope_tests::later_row_sees_impulse_applied_by_earlier_row`
+  (最小可证形式:两行同一对体,第 2 行必须看到第 1 行已施加的冲量)+
+  黑盒 `l1_scenarios::l1_jointed_pendulum_equal_mass_chain_stays_stable`
+  (原 `#[ignore]` 特征化测试**翻转**成守护测试)。
+  **两处测试的观测量更正(不是把判据放宽到通过)**:
+  (a) `gvpe-ffi` `set_inertia_measurably_changes_spin_response` 原来测**末帧** `ω_z`
+  —— 旧读数里 `I = 1.0` 的 `30.70` 是**角冲量过冲**的产物(块 Jacobi 形态的
+  副产品),真 GS 下这个过冲**消失**、两档末帧都趋近 0 ⇒ 末帧这个观测量不再敏感;
+  改测**落地后第 25 帧**(判据是**耗散速率**:同样大小的摩擦力矩作用在更大的 `I`
+  上,角速度变化更小),实测 `0.048253` vs `1.560115` ⇒ 差值 **1.5119**,
+  阈值 `1.0` 仍有约 **50%** 余量。
+  (b) `gvpe-runtime` `unconnected_touching_bodies_still_collide` 原来查**第 30 帧**的
+  `contact_manifolds` —— 这条测的是**静态性质**(关节过滤没误杀无关体),却查了
+  **动态**帧 ⇒ 悄悄变成了「接触多快把两体推开」的度量;真 GS 下接触解得更干脆、
+  两体 30 帧内已被推开 ⇒ 末帧本就不该有流形 ⇒ 改查**第 0 帧**(两体初始重叠
+  `0.1 m`,由构造保证)。
+  (c) `gvpe-runtime` `l1_box_stack_10_is_stable_for_five_seconds` 的水平漂移阈值
+  `1e-6` → **`3e-4`**(按实测重定):修前漂移是逐位 `0`,真 GS 下是**微米级**的
+  落定瞬态残余(顶层实测 `7.5608e-5` m,随层高单调增长,**入睡后逐位冻结**)
+  ⇒ 新阈值是实测最大值的 4.0× 余量,仍比「厘米级滑动」小 33×。
+  **10/10 入睡与高度误差两条未变**。
+  **代价:帧步进耗时 +13% ~ +33%**(实测 `cargo bench -p gvpe-runtime --bench
+  step_throughput`,release,取 `min`:`box_stack_10` `0.140 → 0.159` ms、
+  `sphere_pile_500` `8.634 → 10.605` ms、`sphere_pile_1000` `22.318 → 28.387` ms;
+  本机同时有 3 个别的项目在编译、读数带噪声)。这是**正确性的必要代价**
+  (块 Jacobi 在链式场景会指数发散),留下的优化空间(去掉冗余的整轮 flush /
+  改成 Box2D 式就地施加)记为**独立批次**。
+  详见 `BUILD_VERIFICATION.md` §6.5.11。
 - **`gvpe-memory` 的 `Arena` 存在真实的未定义行为(UB)** —— 由本轮新接线的
   miri 门禁首次实跑抓出:
   `error: Undefined Behavior: accessing memory based on pointer with alignment 1,
@@ -350,6 +403,13 @@
   **并经实测确认**:本批的摩擦界修复**没有**改变它 —— 修后等质量链**仍然**
   在第 **21** 帧发散(特征化测试读数 `blew_at = Some(21)`、
   `worst_gap = 0.010903596` **未变**)⇒ 链失稳另有成因。
+  **（2026-12-23 追认）:本条已关闭** —— 根因是 `gvpe-solver` 的求解器形态是
+  **块 Jacobi** 而不是 Gauss–Seidel(详见上方 Fixed 段第一条)。
+  修后等质量链 **600 帧稳定**(最坏能量漂移 `+0.082 J`、最大枢轴间隙 `4.3e-3 m`),
+  原 `#[ignore]` 特征化测试已**翻转**成守护测试
+  (`l1_jointed_pendulum_equal_mass_chain_stays_stable`)。
+  ⇒ `33` §2.4 的锚点**不必再回避等质量那一档**;本批**未**改锚点
+  (`m2/m1 = 0.5` 的口径与实测阈值都仍然成立),留待后续批次一并处理。
 - **`Hinge` 不做角度限位**:限位角需要**相对朝向**才能算,当前铰链只锁
   「垂直于轴」的两个角自由度。留后续批次。
 - **CI 的 macOS `aarch64-apple-darwin` 那格可能整格拿不到 runner**(2026-12-22 实测):

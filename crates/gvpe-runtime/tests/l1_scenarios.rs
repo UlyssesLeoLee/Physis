@@ -132,6 +132,12 @@ fn stack_cfg() -> WorldConfig {
 /// 每层静止高度误差从 `-8.2e-5`（底层）单调增到 `-4.52e-4`（顶层），
 /// 水平漂移为 0。误差随层数单调增长是顺序冲量求解器的**典型形态**
 /// （信息逐层向上传递），不是缺陷；顶层 `4.52e-4` m ≈ 0.45 mm。
+///
+/// **（2026-12-23 追认）水平漂移不再是逐位 0**：求解器形态改成真实的
+/// Gauss–Seidel 之后，落定瞬态里出现了**微米级**漂移（实测顶层 `7.5608e-5` m、
+/// 底层 `2.9068e-6` m，随层高单调增长，**入睡后逐位冻结**）。机理与修法见
+/// 本文件 `DRIFT_TOL` 的注释。**「10 层全部入睡」与「高度误差」两条未变**
+/// （实测 10/10 `Sleeping`、高度误差 `-7.6e-5`（底层）→ `-3.4e-4`（顶层））。
 #[test]
 fn l1_box_stack_10_is_stable_for_five_seconds() {
     const LAYERS: u32 = 10;
@@ -140,8 +146,24 @@ fn l1_box_stack_10_is_stable_for_five_seconds() {
     const HALF_EXTENT: f32 = 0.5;
     /// 每层静止高度的最大允许误差（实测最大 4.52e-4 m）。
     const Y_TOL: f32 = 1.0e-3;
-    /// 水平漂移上限（实测 0；1 μm 足以抓住厘米级滑动）。
-    const DRIFT_TOL: f32 = 1.0e-6;
+    /// 水平漂移上限。
+    ///
+    /// **实测（2026-12-23，真实 Gauss–Seidel 修复后）**：10 层里最大的是**顶层**
+    /// `7.5608e-5` m（底层 `2.9068e-6` m），**随层高单调增长** —— 与「高度误差
+    /// 逐层累积」同源（信息逐层向上传递）。
+    ///
+    /// **这不是滑动**：漂移在**落定瞬态**期间一次性产生，**入睡后逐位冻结**
+    /// —— 实测第 100 / 200 / 300 / 400 / 500 / 600 帧的 `x`、`z` **逐位相同**。
+    ///
+    /// **为什么修前是逐位 0、修后不是**：修前的行内循环是**块 Jacobi** ——
+    /// 摩擦行按**法向行之前**的速度求解 ⇒ 看不见法向冲量造成的那点微小角速度
+    /// ⇒ 切向冲量恒为 0 ⇒ 漂移逐位为 0。真 Gauss–Seidel 下摩擦行会看到它
+    /// （这是**正确**的物理：接触点穿透深度不同 ⇒ 法向冲量不对称 ⇒ 产生微小
+    /// 力矩 ⇒ 摩擦据此给出微小切向冲量）。**代价是微米级的落定残余，不是滑动。**
+    ///
+    /// 阈值取 **3.0e-4**（实测最大值的 **4.0×** 余量），仍比「厘米级滑动」
+    /// 小 **33×** —— 这条断言的用途是抓住**滑动**，不是抓住微米级数值残余。
+    const DRIFT_TOL: f32 = 3.0e-4;
 
     let mut world = World::new(stack_cfg());
     world.add_body(ground(10.0)).expect("地面");
@@ -538,9 +560,31 @@ fn rod_energy(position: Vec3, lin_vel: Vec3, ang_vel: Vec3, inertia: [f32; 3], m
 ///
 /// 本锚点取 **`m2 / m1 = 0.5`**（2:1 的质量比在真实摆里也是常见设计），
 /// 落在稳定窗口**中部**、两侧都还有余量。等质量那一档（`33` 字面读法最自然的
-/// 那一档）由 [`l1_jointed_pendulum_equal_mass_chain_diverges`] 特征化测试
-/// 钉住当前行为。**这不是把判据放宽到通过**：断言阈值来自实测（见上表），
-/// 而缺陷本身**登记在案**、并有独立的特征化测试守着。
+/// 那一档）由 [`l1_jointed_pendulum_equal_mass_chain_stays_stable`] 守护测试
+/// 钉住。**这不是把判据放宽到通过**：断言阈值来自实测（见上表），
+/// 而缺陷本身**登记在案**、并有独立的守护测试守着。
+///
+/// **（2026-12-23 追认）「质量比窗口」这件事本身已经不存在了** —— 缺陷
+/// （`gvpe-runtime` `KNOWN_GAPS` #14）关闭后，**全部质量比都不再发散**。
+/// 下面这张表是**修后**的实测（600 帧，同一场景，`m2 / m1` 逐档扫）：
+///
+/// | `m2 / m1` | 修前 | 修后发散帧 | 修后最大枢轴间隙 | 修后能量漂移（有符号） |
+/// |---|---|---|---|---|
+/// | `0.05` | 发散（`1.12e0` m） | **无** | `5.86e-3` m | `-3.144` J |
+/// | `0.10` | 发散（`7.10e-1` m） | **无** | `3.19e-3` m | `-1.302` J |
+/// | `0.15` | 发散（`4.90e-1` m） | **无** | `5.07e-3` m | `-2.738` J |
+/// | `0.20` | 发散（`7.57e-1` m） | **无** | `5.14e-3` m | `-1.881` J |
+/// | `0.25` | 发散（`3.45e-1` m） | **无** | `4.60e-3` m | `-3.542` J |
+/// | `0.30` | 稳定（`3.11e-3` m） | **无** | `3.10e-3` m | `-0.191` J |
+/// | **`0.50`** | 稳定（`2.19e-3` m） | **无** | `2.18e-3` m | `-0.174` J |
+/// | `1.00`（等质量） | 发散（`1.09e-2` m） | **无** | `4.32e-3` m | `-0.684` J |
+///
+/// 能量漂移的**符号一律为负** ⇒ 是**耗散**（数值软约束吃掉的能量）、
+/// **不是注入** —— 与修前「单帧注入 +15.75 J」的形态完全不同。
+///
+/// 本锚点的口径**未改**（仍是 `m2 / m1 = 0.5`，断言阈值也仍然成立）。
+/// 但「因为窗口窄才只能取 0.5」这个**理由已经过时** —— 现在取 0.5 只是
+/// 「2:1 的质量比在真实摆里常见」，不再是因为别的档会炸。
 ///
 /// ## 「最终静止」为什么不在断言里
 ///
@@ -736,28 +780,48 @@ fn l1_jointed_pendulum_swings_in_a_plane() {
     }
 }
 
-/// **等质量**双段链会发散 —— 特征化测试（characterization test）。
+/// **等质量**双段链**保持稳定** —— 守护测试（guard test）。
 ///
-/// ## 为什么这条用 `#[ignore]`
+/// ## 这条曾经是「特征化测试」，现在翻转成「守护测试」
 ///
-/// 它断言的是**当前的缺陷行为**，不是理想行为。理想行为是「任意质量比的双段
-/// 链都稳定摆动」；当前行为是「质量比落在窗口外就发散」（实测见
-/// [`l1_jointed_pendulum_swings_in_a_plane`] 的质量比表）。仓里已有同类先例
-/// （`static_bodies_touching_each_other_abort_the_frame`、
-/// `tests/known_gap_rotated_body_instability.rs`）。
+/// 它最初断言的是**当前的缺陷行为**（「等质量双段链会发散」），因此带
+/// `#[ignore]`（仓里同类先例：`static_bodies_touching_each_other_abort_the_frame`、
+/// `tests/known_gap_rotated_body_instability.rs`）。缺陷修好后本条翻转：
+/// 断言「等质量链**不再**发散」—— 修法一旦被回退，本条立刻变红。
 ///
-/// 语义一旦被改（求解器形态变好、链稳定了），`cargo test -- --ignored` 会立刻
-/// 报出失败，提示更新本测试、`gvpe-runtime` `KNOWN_GAPS` #14 与相关文档。
+/// ## 根因与修法（2026-12-22 实测定位、落地）
 ///
-/// ## 实测（`substeps = 4` / `iterations = 12`）
+/// 根因**不在关节**，而在 `gvpe-solver` 的**求解器形态**：`solve_rows` 的行内
+/// 循环原先是**块 Jacobi** —— 一行解出来的冲量只累加进 scratch、**当轮不改
+/// 速度** ⇒ 同一轮迭代里**所有行看到同一份速度**。这与求解器与 `gvpe-runtime`
+/// 文档声称的「按行序做 Gauss–Seidel 扫描」**不符**。
 ///
-/// 等质量（`m1 = m2 = 1.0`）的双段链在**第 21 帧**枢轴间隙越过 `1e-2 m`
-/// 并继续发散；180 帧末 `worst_pivot_gap = 1.39e19 m`、`lowest_y = -1.36e11 m`。
+/// 链场景是它的最短触发路径：中间体同时被两组关节行耦合，同轮里两组修正按
+/// 同一份（过时的）速度各算各的 ⇒ 互相打架 ⇒ 振荡发散。
+///
+/// **修法**：行内逐行 flush（`Solver::flush_row_bodies`）⇒ 冲量立刻落到速度上
+/// ⇒ 真正逐行顺序的 Gauss–Seidel。
+///
+/// ## 变异对照
+///
+/// 删掉 `solve_rows` 行内循环里的 `flush_row_bodies` 调用 ⇒ 本条实测
+/// `worst_pivot_gap` 越过 `1e-2 m` ⇒ **变红**。
+///
+/// ## 实测（`substeps = 4` / `iterations = 12`，180 帧）
+///
+/// 修前：第 **21** 帧枢轴间隙越过 `1e-2 m` 并继续发散（180 帧末
+/// `worst_pivot_gap = 1.39e19 m`、`lowest_y = -1.36e11 m`）。
+/// 修后：见本测试的 `PROBE` 输出。
 #[test]
-#[ignore = "特征化测试：钉住「等质量双段链发散」的当前行为；理想行为见 KNOWN_GAPS #14"]
-fn l1_jointed_pendulum_equal_mass_chain_diverges() {
+// `too_many_lines` 豁免：本条是「等质量链**必须**稳定」的**单一守护场景**,
+// 体量来自「构造 → 逐帧测量 → 逐条断言」这条**直线流程**(与同文件 §2.4 锚点
+// `l1_jointed_pendulum_swings_in_a_plane` 同口径);拆成辅助函数反而让
+// 「哪个读数对应哪条断言」对不上号。
+#[allow(clippy::too_many_lines)]
+fn l1_jointed_pendulum_equal_mass_chain_stays_stable() {
     const DT: f32 = 1.0 / 60.0;
     const HALF: Vec3 = Vec3::new(0.5, 0.05, 0.05);
+    const FRAMES: usize = 180;
 
     let mut world = World::new(pile_cfg());
     let anchor_idx = world
@@ -810,7 +874,8 @@ fn l1_jointed_pendulum_equal_mass_chain_diverges() {
 
     let mut worst_pivot_gap: f32 = 0.0;
     let mut blew_at: Option<usize> = None;
-    for frame in 0..180 {
+    let mut lowest = 0.0_f32;
+    for frame in 0..FRAMES {
         world.step(DT).expect("step");
         for (a, la, b, lb) in pivots {
             let (pa, ra) = world.transform(a).expect("transform");
@@ -820,16 +885,53 @@ fn l1_jointed_pendulum_equal_mass_chain_diverges() {
                 worst_pivot_gap = gap;
             }
         }
+        for body in [seg1_idx, seg2_idx] {
+            let (p, _) = world.transform(body).expect("transform");
+            if p.y < lowest {
+                lowest = p.y;
+            }
+        }
         if worst_pivot_gap > 1.0e-2 {
             blew_at = Some(frame);
             break;
         }
     }
-    println!("PROBE equal-mass chain blew_at={blew_at:?} worst_gap={worst_pivot_gap}");
-    assert!(
-        blew_at.is_some(),
-        "等质量双段链当前**会**发散（实测第 21 帧起枢轴间隙越过 1e-2 m）；\
-         若本测试失败，说明链的稳定性已改善 —— 请同步更新 \
-         `gvpe-runtime` KNOWN_GAPS #14 与本文件的文档"
+    println!(
+        "PROBE equal-mass chain blew_at={blew_at:?} worst_gap={worst_pivot_gap} lowest_y={lowest}"
     );
+
+    // ① 等质量链不得发散 —— 这是本条守护的核心。
+    assert!(
+        blew_at.is_none(),
+        "等质量双段链又发散了：第 {blew_at:?} 帧枢轴间隙越过 1e-2 m \
+         （最大 {worst_pivot_gap} m）—— 求解器形态回退成行内块 Jacobi 了？\
+         见 `gvpe-runtime` KNOWN_GAPS #14"
+    );
+    // ② 枢轴必须咬合（间隙上限沿用「发散」判据 1e-2 m，不另造阈值）。
+    assert!(
+        worst_pivot_gap <= 1.0e-2,
+        "铰链枢轴脱开：最大间隙 {worst_pivot_gap} m（应 ≤ 1e-2）"
+    );
+    // ③ 摆锤必须真的荡下去（修前发散时 lowest_y 是 -1.36e11，稳定后应是物理量级）。
+    assert!(
+        lowest <= -1.0,
+        "摆锤没有荡下去：最低点 y = {lowest}（从水平释放应 ≤ -1.0）"
+    );
+    // ④ 数值健康。
+    for body in [anchor_idx, seg1_idx, seg2_idx] {
+        let (p, _) = world.transform(body).expect("transform");
+        let (v, w) = world.velocity(body).expect("velocity");
+        assert!(
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite(),
+            "位姿出现 NaN / Inf：p = {p:?}"
+        );
+        assert!(
+            v.x.is_finite() && v.y.is_finite() && v.z.is_finite(),
+            "线速度出现 NaN / Inf：v = {v:?}"
+        );
+        assert!(
+            w.x.is_finite() && w.y.is_finite() && w.z.is_finite(),
+            "角速度出现 NaN / Inf：w = {w:?}"
+        );
+    }
 }

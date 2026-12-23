@@ -296,6 +296,9 @@ impl Solver {
             self.sync_friction_bounds(rows);
 
             for row in rows.iter_mut() {
+                // 逐行 flush：把本行两个 body 的待施加冲量**立刻**落到速度上，
+                // 下一行因此看到的是「已含本行冲量」的速度 —— 真 Gauss–Seidel。
+                self.flush_row_bodies(bodies, row);
                 self.solve_row(row, bodies)?;
             }
         }
@@ -379,6 +382,70 @@ impl Solver {
         }
     }
 
+    /// 把**本行两个 body**在 scratch 里待施加的冲量刷进速度，然后清零这两个槽位。
+    ///
+    /// ## 为什么需要它（2026-12-23 实测查出）
+    ///
+    /// [`Solver::solve_rows`] 的行内循环原先是**块 Jacobi**：一行解出来的冲量
+    /// 只累加进 scratch、**当轮不改速度** ⇒ 同一轮迭代里**所有行看到同一份
+    /// 速度**。这与本 crate 的模块文档（"对所有行进行 N 次 GS 扫描"）、
+    /// [`Solver::solve_rows`] 自己的文档（"对 `rows` 跑 `iterations` 轮扫描"）
+    /// 以及 `gvpe-runtime` 的模块文档（"求解器按行序做 Gauss–Seidel 扫描
+    /// （行序即语义）"）**声称的口径不符**。
+    ///
+    /// **实测后果**（`gvpe-runtime` `KNOWN_GAPS` #14「多关节链（3+ 体）失稳」）：
+    /// 等质量双段链在第 **21** 帧发散 —— 间隙从 1.2e-3 逐帧 ×5~10 指数增长到
+    /// 1.1e-1，单帧能量注入 **+15.75 J**，角速度每帧近乎翻号（周期 ≈ 2 帧的
+    /// 振荡发散）。而发散守卫（`guard_rollbacks`）与限速（`speed_clamps`）
+    /// 全程为 **0** ⇒ 能量由**求解器自身**注入，不是守卫的副作用。
+    ///
+    /// 逐行 flush 把本行的冲量**立刻**落到速度上 ⇒ 下一行看到的是「已含本行
+    /// 冲量」的速度 ⇒ 真正逐行顺序的 Gauss–Seidel。同一场景改用逐行 flush
+    /// 后：**600 帧不发散**，最坏总能量漂移 `+0.082 J`（**无注入**）、
+    /// 最大枢轴间隙 `4.3e-3 m`、守卫与限速全程 **0**。
+    ///
+    /// ## 为什么只刷本行的两个 body（而不是整轮刷全部成员）
+    ///
+    /// 一行的 `J·v` 与 `J·M⁻¹·Jᵀ` **只用** `body_a` / `body_b` 两个体的速度
+    /// ⇒ 别的 body 的待施加冲量对本行的计算没有任何影响 ⇒ 逐行只刷两个槽位
+    /// 即可，语义与「整轮 flush 全部成员」**逐位等价**（同样的加法、同样的
+    /// 顺序），代价从 O(行数) 降到 O(1)。
+    ///
+    /// ## 与 [`Solver::flush_scratch`] 的分工
+    ///
+    /// `flush_scratch` 仍在本方法**每轮迭代开头**跑一次：它负责把上一轮累积的
+    /// 冲量一次性施加并统一复位成员标记（也让「没有任何行引用的 body」保持
+    /// `-0.0` 的既有处理口径）。逐行 flush 是**在它之后**补的「行内顺序」，
+    /// 两者不冲突、语义可叠加。
+    fn flush_row_bodies(&mut self, bodies: &mut BodySlab, row: &ConstraintRow) {
+        for handle in [row.body_a, row.body_b] {
+            let Some(body) = bodies.get_mut(handle) else {
+                // 失效句柄由 `solve_row` 报 `BodyNotFound`（它在本方法之后调用，
+                // 且仍会做代次校验）⇒ 这里静默跳过，不重复报错。
+                continue;
+            };
+            let slot = body.slot_index as usize;
+            if slot >= self.scratch_lin.len() {
+                continue;
+            }
+            if !body.is_static() && body.sleep != SleepState::Sleeping {
+                let dlin = self.scratch_lin[slot];
+                let dang = self.scratch_ang[slot];
+                body.lin_vel = body.lin_vel + dlin * body.inv_mass;
+                body.ang_vel = body.ang_vel
+                    + Vec3::new(
+                        dang.x * body.inv_inertia_diag[0],
+                        dang.y * body.inv_inertia_diag[1],
+                        dang.z * body.inv_inertia_diag[2],
+                    );
+            }
+            // 清零与施加分开：静态体 / 睡眠体不施加，但它们的槽位被
+            // `solve_row` 写过，仍必须清掉（口径同 `flush_scratch`）。
+            self.scratch_lin[slot] = Vec3::ZERO;
+            self.scratch_ang[slot] = Vec3::ZERO;
+        }
+    }
+
     /// 从 `rows` 推导出本次 flush 的成员集合（去重，复用 `flush_members` 容量）。
     ///
     /// **成员集为什么就是行里出现过的 body**：`Solver::solve_row` 只往
@@ -452,6 +519,11 @@ impl Solver {
     ///   等质量双段链**仍然**在第 **21** 帧发散（`#[ignore]` 的特征化测试
     ///   `l1_jointed_pendulum_equal_mass_chain_diverges` 的读数未变）
     ///   ⇒ 链失稳另有成因，见 `gvpe-runtime` `KNOWN_GAPS` #14。
+    ///   **（2026-12-23 追认）**：那条特征化测试已**翻转**成守护测试
+    ///   `l1_jointed_pendulum_equal_mass_chain_stays_stable`（链不再发散）；
+    ///   链失稳的**真正成因**是本文件的**求解器形态** —— 行内循环原先是
+    ///   **块 Jacobi**（冲量当轮不改速度 ⇒ 同轮所有行看到同一份速度），
+    ///   已改成逐行 flush 的**真 Gauss–Seidel**（`Solver::flush_row_bodies`）。
     ///
     /// **判据补强**：接触法向行是**单边**的（`lower = 0`、`upper = +inf`，
     /// 见 [`ConstraintRow::contact_normal`]），而**关节行是双边的**
@@ -1049,6 +1121,71 @@ mod flush_scope_tests {
             (NEG_ZERO + scaled).to_bits(),
             POS_ZERO_BITS,
             "IEEE 754: -0.0 + 0.0 == +0.0 —— 这就是旧实现会翻转符号的那一步"
+        );
+    }
+
+    /// **行内必须是 Gauss–Seidel，不是块 Jacobi** —— 后一行必须看到前一行
+    /// 已经施加的冲量。
+    ///
+    /// ## 场景（构造得能把两种形态的差别放大到「一眼可分」）
+    ///
+    /// 静态地面 + 1 个动态体（质量 1），**两行**都作用在同一对体上、都沿
+    /// 世界 Y 轴、都带 `bias = -1.0`。两行都改成**双边**（`lower = -inf` /
+    /// `upper = +inf`），避免接触组识别与摩擦界干扰本测试。
+    ///
+    /// 本对的 effective mass `k = 1`（地面 `inv_mass = 0`、动态体 `inv_mass = 1`、
+    /// 力臂为 0 ⇒ 无角项），故每行的 SI 步是 `delta = -(jv + bias)`。
+    ///
+    /// | 形态 | 第 1 行 | 第 2 行 | 末速 `v_y` |
+    /// |---|---|---|---|
+    /// | **块 Jacobi**（冲量当轮不改速度） | `jv = 0` ⇒ `delta = +1` | `jv` 仍是 `0` ⇒ `delta = +1` | **2.0** |
+    /// | **Gauss–Seidel**（逐行 flush） | `jv = 0` ⇒ `delta = +1`，**立刻生效** `v_y = 1` | `jv = 1` ⇒ `delta = -(1 - 1) = 0` | **1.0** |
+    ///
+    /// ## 为什么这条是「求解器形态」的最小可证形式
+    ///
+    /// `gvpe-runtime` `KNOWN_GAPS` #14「多关节链（3+ 体）失稳」的根因就是行内
+    /// 块 Jacobi：链上「中间体被两组关节行耦合」，同一轮里所有行看到同一份
+    /// 速度 ⇒ 各自的修正互相打架 ⇒ 振荡发散（实测第 21 帧发散、单帧能量注入
+    /// +15.75 J）。本测试**不依赖链场景**就能把形态钉死，因此它是更早、
+    /// 更便宜的一道闸门。
+    ///
+    /// **变异对照**：删掉 `solve_rows` 行内循环里的 `flush_row_bodies` 调用
+    /// ⇒ 本测试实测 `v_y = 2.0` ⇒ **变红**。
+    #[test]
+    fn later_row_sees_impulse_applied_by_earlier_row() {
+        let mut solver = one_sweep_solver();
+        let mut bodies = BodySlab::new();
+        let (h_ground, _) = bodies.insert_static().unwrap();
+        let (h_dyn, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+
+        // 两条同轴、同 bias 的双边行（bias = -1.0 ⇒ 把动态体往上推）。
+        let mut rows: Vec<ConstraintRow> = (0..2)
+            .map(|_| {
+                let mut row = ConstraintRow::contact_normal(
+                    h_ground,
+                    h_dyn,
+                    UP,
+                    Vec3::ZERO,
+                    Vec3::ZERO,
+                    -1.0,
+                );
+                row.lower = f32::NEG_INFINITY;
+                row.upper = f32::INFINITY;
+                row
+            })
+            .collect();
+
+        solver.resize_scratch(&bodies);
+        solver.solve_rows(&mut rows, &mut bodies).unwrap();
+        solver.integrate(&mut bodies);
+
+        let v_y = bodies.get(h_dyn).unwrap().lin_vel.y;
+        assert_eq!(
+            v_y.to_bits(),
+            1.0f32.to_bits(),
+            "行内必须是 Gauss–Seidel：第 2 行必须看到第 1 行已施加的冲量，\
+             实测 v_y = {v_y}（块 Jacobi 会给 2.0 —— 两行各自按同一份 jv = 0 \
+             求修正，冲量翻倍）"
         );
     }
 }

@@ -336,6 +336,19 @@ fn joint_connected_bodies_do_not_generate_contacts() {
 /// **正向对照**：**没有**关节相连的一对体**照常**产接触流形。
 ///
 /// 没有这一条，上一条有可能因为「窄相根本没跑」而恒绿。
+///
+/// ## 为什么查的是**第 0 帧**而不是最后一帧（2026-12-23 更正）
+///
+/// 这条测的是**静态性质**：「窄相的关节过滤没有误杀无关体」。但原实现查的是
+/// **第 30 帧**的 `contact_manifolds` —— 那是**动态**性质（这一对体还能重叠多久），
+/// 于是它悄悄变成了「接触求解有多快把两体推开」的度量。
+///
+/// 求解器形态改成逐行 Gauss–Seidel 之后，接触求解更干脆：两体在 30 帧内被
+/// 推开、**不再重叠** ⇒ 第 30 帧本就不该有流形 ⇒ 断言失败（实测 0）。
+/// **这不是回归**：过滤器该放行的体，第 0 帧照样放行了。
+///
+/// 两体初始就重叠 `0.1 m`（`x ∈ [0,1]` 与 `x ∈ [0.9,1.9]`）⇒ **第 0 帧必有
+/// 流形**，这才是「过滤器没误杀」的直接证据。末帧仍单独记录，供诊断对照。
 #[test]
 fn unconnected_touching_bodies_still_collide() {
     let mut world = World::new(WorldConfig {
@@ -358,15 +371,20 @@ fn unconnected_touching_bodies_still_collide() {
         ))
         .expect("第 2 段");
 
-    let mut last = None;
-    for _ in 0..30 {
-        last = Some(world.step(1.0 / 60.0).expect("step"));
+    let first = world.step(1.0 / 60.0).expect("step");
+    let mut last = first;
+    for _ in 0..29 {
+        last = world.step(1.0 / 60.0).expect("step");
     }
-    let stats = last.expect("至少跑过一帧");
     assert!(
-        stats.contact_manifolds > 0,
-        "没有关节相连的一对重叠体必须照常产接触流形（实测 {}）",
-        stats.contact_manifolds
+        first.contact_manifolds > 0,
+        "没有关节相连的一对重叠体必须照常产接触流形（第 0 帧实测 {}）—— \
+         窄相的关节过滤误杀了无关体？",
+        first.contact_manifolds
+    );
+    println!(
+        "PROBE unconnected touching: first_manifolds={} last_manifolds={}",
+        first.contact_manifolds, last.contact_manifolds
     );
 }
 
