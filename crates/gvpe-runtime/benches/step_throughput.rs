@@ -24,6 +24,21 @@
 //! - **本文件不做断言**。基准的职责是产出可复现的读数; 「不得比上次慢 5%」
 //!   这类门禁需要一份入库的基线快照, 那是独立决策（本基准第一次跑出的
 //!   读数已记入 `BUILD_VERIFICATION.md` §6.5.7, 可作为首个基线）。
+//! - **每行还打印 `rows/frame` 与 `manifolds/frame`（每帧平均约束行数 /
+//!   接触流形数）—— 这两个是「与机器负载无关」的量**。它们只取决于场景本身,
+//!   不受「机器上还有几个项目在编译」影响。
+//!
+//!   ## 为什么必须带这两个锚点
+//!
+//!   实测(2026-12-23):同一份构建,机器负载不同的两轮,`sphere_pile_1000` 的
+//!   `min` 读数相差 **1.4 倍**(17.155 ms vs 24.279 ms)⇒ **wall-clock 读数
+//!   单独用是不可比的**。2026-12-23 那次 A/B 复验正是靠「A/B 交替 + 取 min」
+//!   才把结论从「回归 +33%」纠正成「持平或更快」(详见
+//!   `BUILD_VERIFICATION.md` §6.5.13)。
+//!
+//!   有了 `rows/frame`,读者拿到一行读数就能立刻判断:「这次慢了,是因为
+//!   约束行变多了(场景/物理状态变了),还是同样的工作量变慢了(求解器本身
+//!   变贵了)」—— 前者不是回归。
 //!
 //! ## 为什么用 `harness = false`
 //!
@@ -116,6 +131,16 @@ struct FrameCost {
     median: f64,
     /// 算术平均。
     mean: f64,
+    /// 计时窗口的帧数。
+    frames: usize,
+    /// 计时窗口内累计的**约束行数**。
+    ///
+    /// **这是与机器负载无关的量** —— 它只取决于场景本身（接触数 / 关节数）,
+    /// 不受「机器上还有几个项目在编译」影响。**两个版本之间的帧耗时对比必须
+    /// 配着它读**, 否则无法区分「求解器变慢了」与「这次机器忙」。
+    rows: u64,
+    /// 计时窗口内累计的**接触流形数**（约束行的来源）。
+    manifolds: u64,
 }
 
 impl FrameCost {
@@ -128,6 +153,24 @@ impl FrameCost {
             self.mean,
             1000.0 / self.median
         )
+    }
+
+    /// 每帧平均约束行数（**负载无关**的工作量锚点）。
+    const fn rows_per_frame(&self) -> u64 {
+        if self.frames == 0 {
+            0
+        } else {
+            self.rows / self.frames as u64
+        }
+    }
+
+    /// 每帧平均接触流形数（**负载无关**）。
+    const fn manifolds_per_frame(&self) -> u64 {
+        if self.frames == 0 {
+            0
+        } else {
+            self.manifolds / self.frames as u64
+        }
     }
 }
 
@@ -142,21 +185,39 @@ impl FrameCost {
 /// 干扰拉高时,最小值不动),`median` 是次选,故三者并陈。
 fn frame_cost(world: &mut World, frames: usize, dt: f32) -> FrameCost {
     let mut samples = Vec::with_capacity(frames);
+    let mut rows = 0u64;
+    let mut manifolds = 0u64;
     for _ in 0..frames {
         let t0 = Instant::now();
-        world.step(dt).expect("step 不应失败");
+        let stats = world.step(dt).expect("step 不应失败");
+        // 计时在 `step` 返回后立刻取 —— 下面的统计累加**在计时区之外**,
+        // 不会污染耗时读数。
         samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        rows += u64::from(stats.constraint_rows);
+        manifolds += u64::from(stats.contact_manifolds);
     }
     samples.sort_by(f64::total_cmp);
     let min = samples[0];
     let median = samples[samples.len() / 2];
     let mean = samples.iter().sum::<f64>() / samples.len() as f64;
-    FrameCost { min, median, mean }
+    FrameCost {
+        min,
+        median,
+        mean,
+        frames,
+        rows,
+        manifolds,
+    }
 }
 
 /// 打印一行基准读数。
 fn report(name: &str, bodies: usize, cost: &FrameCost) {
-    println!("{name:<20} bodies={bodies:<6} {}", cost.row());
+    println!(
+        "{name:<20} bodies={bodies:<6} {}  rows/frame={:<7} manifolds/frame={}",
+        cost.row(),
+        cost.rows_per_frame(),
+        cost.manifolds_per_frame()
+    );
 }
 
 /// 垂直堆叠 `layers` 个 box（每层 1 个），底层贴地。
