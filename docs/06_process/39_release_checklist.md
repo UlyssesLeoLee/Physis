@@ -151,6 +151,32 @@ cargo run --manifest-path examples/rust/Cargo.toml --bin broad_phase
 >   是**排队阶段没拿到 runner** 的基础设施容量事件,**不是构建失败**。
 >   该格需重跑补齐。
 
+> **2026-12-23 补记 `[实测]`(求解器形态归位批的房规复验 + doc 示例修复)** ——
+> §1.2 的门禁清单**没有一条覆盖 doc 示例**,而实测发现 4 段标着 `ignore` 的示例
+> **根本不编译**(`descriptor.rs` 两处引用了**不存在的** `dummy_transform()`、
+> `marker.rs` 缺 `use` 与关联类型、`gvpe-shape` 那段访问 `pub(crate)` 字段 `.0`)
+> ⇒ 读者复制到编辑器里得到的是**跑不起来的代码**;同时
+> **`cargo test -- --ignored`(房规复验命令)会永远被这 4 段染红** ⇒ 真实缺口的红
+> 与示例编译错的红混在一起,**复验信号被常驻噪声淹没**。本批的处理:
+>
+> - ✅ **4 段示例改成可编译可运行**并**去掉 `ignore`** ⇒ 进入正常
+>   `cargo test` 的守门面(实测 `gvpe-core` **5 passed** / `gvpe-shape` **1 passed**,
+>   **零告警** —— `test-all` 门禁带 `RUSTFLAGS='-D warnings'`,任何未用变量 /
+>   未用 import 都会变成错误)。
+> - ✅ **「编译期阻止混用」从口头承诺变成可执行断言** —— `marker.rs` 新增 rustdoc
+>   `compile_fail,E0277`;**变异对照**:把混用改成合法调用后该用例**由绿变红**
+>   (rustdoc 报 `Test compiled successfully, but it's marked compile_fail`)。
+> - ✅ **`--ignored` 房规复验已跑完**(`cargo test --workspace --all-features
+>   --locked --no-fail-fast -- --ignored --test-threads=1`):`KNOWN_GAPS` #11 那条
+>   **仍绿**、§2.3 那条**仍红且入睡数 66/500 与基线逐位相同**(⇒ #13 未关闭、
+>   `33` §2.3 文档里的读数**仍然有效**)。#14 的链特征化测试已在上批**翻转**成
+>   守护测试 ⇒ 不再出现在 `--ignored` 集合里。
+>   ⚠️ 首轮曾因本机 `LNK1104` 链接锁失败(`gvpe-mock` 的 `error_code_matrix.exe`
+>   被占用)—— **环境问题不是代码问题**;先 `cargo test --no-run -j 1` 串行链接
+>   再跑,一次通过。
+>
+> 详见 `BUILD_VERIFICATION.md` §6.5.12。
+
 ### 1.3 MSRV 验证
 
 MSRV = `1.98.1`（`Cargo.toml` 的 `package.rust-version`）;仓库 `rust-toolchain.toml` 的

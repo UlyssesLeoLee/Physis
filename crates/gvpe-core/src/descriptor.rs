@@ -64,12 +64,22 @@ impl BodySpec {
     /// - `is_static`: `false`
     ///
     /// 链式示例：
-    /// ```ignore
+    /// ```
+    /// use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, ShapeDesc};
+    /// use gvpe_math::Vec3;
+    ///
+    /// # fn main() -> Result<(), gvpe_core::CoreError> {
     /// let spec = BodySpec::builder()
     ///     .shape(ShapeDesc::Sphere { radius: 0.5 })
-    ///     .transform(InitialTransform { translation: Vec3::new(0.0, 10.0, 0.0), rotation_yaw_pitch_roll: [0.0, 0.0, 0.0] })
+    ///     .transform(InitialTransform {
+    ///         translation: Vec3::new(0.0, 10.0, 0.0),
+    ///         rotation_yaw_pitch_roll: [0.0, 0.0, 0.0],
+    ///     })
     ///     .profile(PhysicsProfile::default_solid())
     ///     .build()?;
+    /// assert_eq!(spec.profile.mass, 1.0); // default_solid 的默认质量
+    /// # Ok(())
+    /// # }
     /// ```
     #[inline]
     pub const fn builder() -> BodySpecBuilder {
@@ -156,13 +166,23 @@ impl BodySpecBuilder {
     /// [`build()`](Self::build) 会交叉检查 `is_static` 与 `profile.is_static()` 一致性。
     ///
     /// 链式示例：
-    /// ```ignore
+    /// ```
+    /// use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, ShapeDesc};
+    /// use gvpe_math::Vec3;
+    ///
+    /// # fn main() -> Result<(), gvpe_core::CoreError> {
     /// let spec = BodySpec::builder()
     ///     .shape(ShapeDesc::Sphere { radius: 0.5 })
-    ///     .transform(dummy_transform())
+    ///     .transform(InitialTransform {
+    ///         translation: Vec3::new(0.0, 10.0, 0.0),
+    ///         rotation_yaw_pitch_roll: [0.0, 0.0, 0.0],
+    ///     })
     ///     .profile(PhysicsProfile::default_solid())
     ///     .mass(2.5)            // 覆盖 mass = 2.5
     ///     .build()?;
+    /// assert_eq!(spec.profile.mass, 2.5); // mass() 已覆盖默认的 1.0
+    /// # Ok(())
+    /// # }
     /// ```
     #[inline]
     #[must_use]

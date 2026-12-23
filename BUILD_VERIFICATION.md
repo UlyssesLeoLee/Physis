@@ -2095,4 +2095,106 @@ for row in rows.iter_mut() {
   未变)。本批修的是**稳定性**,不是**耗散**。
 - **`warm-start` 仍是 no-op**:`gvpe-solver` `KNOWN_GAPS` #1 未变。
 
+### 6.5.12 房规复验 + 4 段「画出来但不编译」的 doc 示例(2026-12-23)
+
+#### 6.5.12.1 房规复验:语义变更后的第一次 `--ignored` 全量复跑
+
+`bc62bd4`(求解器形态归位)属**语义变更** ⇒ 按仓库房规必须复跑
+`cargo test -- --ignored`,核对被 `#[ignore]` 钉住的当前行为有没有变。
+
+**执行形态(实测)**:先 `cargo test --workspace --all-features --locked --no-run -j 1`
+**串行链接一次通过**(exit 0)⇒ 排除本机高频出现的 `LNK1104` 链接锁干扰
+(首轮曾因 `gvpe-mock` 的 `error_code_matrix.exe` 被占用而失败,链接锁是环境
+问题、不是代码问题);再
+`cargo test --workspace --all-features --locked --no-fail-fast -- --ignored --test-threads=1`。
+
+| 被钉住的用例 | 结果 | 说明 |
+|---|---|---|
+| `static_bodies_touching_each_other_abort_the_frame`(`gvpe-runtime` `KNOWN_GAPS` #11) | ✅ **绿** | 钉住的当前缺陷行为(静态体相接 ⇒ 整帧 `Err(DegenerateJacobian)`)**逐字未变** ⇒ #11 未被本批触及 |
+| `l1_sphere_pile_500_is_stable_for_three_seconds`(§2.3) | ❌ **红(预期内)** | 它断言的是**期望行为**;实测 `left: 66, right: 500` ⇒ **入睡数 66/500 与 2026-12-21 基线逐位相同** ⇒ §2.3 文档里记录的读数**仍然有效**,能力缺口 #13(无阻尼)**未被本批关闭** |
+| #14 的链特征化测试 | — | 本批已把它**翻转**成守护测试 `l1_jointed_pendulum_equal_mass_chain_stays_stable` ⇒ 它已不在 `--ignored` 集合里(它进入**正常**测试集合并通过) |
+
+> **结论**:本批的 GS 修复**没有改变**任何一条被 `#[ignore]` 钉住的当前行为;
+> 唯一仍红的仍是已登记的能力缺口 #13,且读数未变。
+> **一条方法论**:复验必须**逐条核对「钉住的读数有没有变」**,只看「是不是红的」
+> 会漏掉读数漂移 —— 本批的 `66/500` 恰好证明读数**没**漂。
+
+#### 6.5.12.2 复验暴露出的真缺陷:4 段 doc 示例**根本不编译**
+
+`--ignored` 复验除了上面两条,还报了 **4 个 doc-test 编译失败**(rustdoc 的
+报错原文):
+
+| 位置 | 片段 | 实测编译错误 | 根因 |
+|---|---|---|---|
+| `crates/gvpe-core/src/descriptor.rs:67` | `BodySpec::builder` 链式示例 | `E0422` `InitialTransform`;`E0433` `BodySpec` / `Vec3` / `PhysicsProfile` / `ShapeDesc` | 片段**没有 `use`**,全靠读者脑补 |
+| `crates/gvpe-core/src/descriptor.rs:159` | `BodySpecBuilder::mass` 链式示例 | `E0433` `BodySpec` / `PhysicsProfile` / `ShapeDesc`;`E0425` `dummy_transform` | 片段引用了一个**根本不存在的函数** `dummy_transform()` |
+| `crates/gvpe-core/src/marker.rs:7` | 三类图的标记 trait 用法 | `E0405` `PkqEntity` ×2 / `RuntimeConstraintEntity` ×2 | 片段没有 `use`;且两个 `impl` **缺关联类型**(trait 要求 `type Id` / `type Handle`) |
+| `crates/gvpe-shape/src/shape.rs:65` | `ShapeHandle` 共享示例 | `E0422` `Sphere`;`E0433` `Arc` / `ShapeHandle` | 片段用了 `ShapeHandle` 的**私有字段** `.0`(`pub(crate)`)⇒ 外部 crate 根本访问不到 |
+
+它们都标着 `ignore` ⇒ **从来没被执行过** ⇒ 读者复制到编辑器里得到的是
+**跑不起来的代码**。
+
+**后果不止「示例不准」**:`cargo test -- --ignored` 是仓库的**房规复验命令**,
+而它会**永远**因为这 4 段而红 ⇒ 真实缺口(#13)的红与示例编译错的红混在一起
+⇒ **复验信号被常驻噪声淹没**。
+
+#### 6.5.12.3 修法:让示例**真编译、真运行**,并把口头承诺钉成断言
+
+- 4 段全部改写为**可编译、可运行**的示例,并**去掉 `ignore`** ⇒ 它们进入正常
+  `cargo test` 的守门面(不是「继续不检查」,而是「每次 CI 都真跑一遍」)。
+- `descriptor.rs` 两段:补 `use gvpe_core::{BodySpec, InitialTransform, PhysicsProfile, ShapeDesc};`
+  与 `use gvpe_math::Vec3;`,把不存在的 `dummy_transform()` 换成真实的
+  `InitialTransform { .. }` 字面量,并用 `assert_eq!(spec.profile.mass, ..)`
+  把「`mass()` 覆盖默认质量」这件事**变成可执行断言**。
+- `shape.rs` 一段:改用**公开 API** `strong_count()` 表达「克隆共享同一份资产」,
+  替掉访问私有字段 `.0` 的写法。
+- `marker.rs`:除可编译的主示例外,另加一段 rustdoc `compile_fail,E0277` ——
+  把「编译期阻止混用」这句**口头承诺**变成**可执行断言**。
+
+**实测**(`cargo test -p gvpe-core -p gvpe-shape --doc --locked`):
+
+| crate | 结果 |
+|---|---|
+| `gvpe-core` | **5 passed**(含新增的 `compile_fail` 用例)、0 failed、**0 ignored** |
+| `gvpe-shape` | **1 passed**、0 failed、**0 ignored** |
+
+**零告警**不是运气:`test-all` 门禁带 `RUSTFLAGS='-D warnings'`
+(`tools/verify-gates.ps1` 第 3 关),示例里任何未用变量 / 未用 import 都会变成
+**错误** ⇒ 实测无告警即达标。
+
+#### 6.5.12.4 变异对照:证明 `compile_fail,E0277` 不是摆设
+
+把 `compile_fail` 块里的混用调用换成**合法**调用(`process_pkq(MaterialNode)`,
+并补上 `MaterialNode` 的 `PkqEntity` 实现)⇒ 该用例**由绿变红**:
+
+```
+test crates\gvpe-core\src\marker.rs - marker (line 34) - compile fail ... FAILED
+Test compiled successfully, but it's marked `compile_fail`.
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+恢复原样后复跑:**`gvpe-core` 5 passed / `gvpe-shape` 1 passed,全绿**。
+
+#### 6.5.12.5 归属判定:那 4 段 doc 示例的失败**先于**本批存在
+
+`git show --stat bc62bd4` 显示该提交**未触碰** `gvpe-core` / `gvpe-shape`
+(11 个文件全在 `gvpe-solver` / `gvpe-runtime` / `gvpe-ffi` / `docs/` / 根目录)
+⇒ 这 4 段的编译失败**不是本批的回归**,是先前就存在的结构性问题。
+错误类型也自证:全是**片段自身**的符号找不到(`cannot find type BodySpec` 等),
+与求解器语义无关。
+
+> **一条量具自检**:改完后 `cargo test -p gvpe-shape --doc -- --list` 列出 **1** 条
+> doctest;改前用 `git stash` 取回 HEAD 版本再列,同样是 **1** 条
+> ⇒ **没有删掉任何 doctest**,「修好一段示例」没有连带少掉别的用例。
+
+#### 6.5.12.6 本批**未**做的事(如实登记)
+
+- **§2.3 的能力缺口没修**:500 球 3 秒全部入睡仍不可达(缺的是**阻尼**,
+  `gvpe-runtime` `KNOWN_GAPS` #13)。本批修的是**稳定性**不是**耗散**;
+  实测入睡数 **66/500 逐位未变**。
+- **`KNOWN_GAPS` #11 仍未修**:静态体相接 ⇒ 整帧失败;它的三条修法各自会改变
+  既有数值或 API 语义,需拍板。
+- **doc 示例只做到「可编译可运行」**,没有补成完整可运行程序(超范围)。
+- **`gvpe-solver` `KNOWN_GAPS` #3(摩擦 box 滞后一轮)未动**。
+
 

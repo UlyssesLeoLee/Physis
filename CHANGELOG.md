@@ -114,6 +114,22 @@
 
 ### Fixed
 
+- **4 段 doc 示例从「画出来」变成「真能跑」** —— `crates/gvpe-core/src/descriptor.rs`
+  (2 处)、`crates/gvpe-core/src/marker.rs`、`crates/gvpe-shape/src/shape.rs`。
+  这 4 段此前标着 `ignore` 且**从不编译**:实测报 `E0422 InitialTransform` /
+  `E0433 BodySpec` / `E0425 dummy_transform`(引用了一个**根本不存在的函数**)/
+  `E0405 PkqEntity`,而 `gvpe-shape` 那段还访问了 `ShapeHandle` 的**私有字段**
+  `.0`(`pub(crate)`)⇒ 读者复制到编辑器里得到的是**跑不起来的代码**。
+  本批把它们改写为**可编译可运行**的示例并**去掉 `ignore`** ⇒ 进入正常
+  `cargo test` 的守门面;`marker.rs` 里「编译期阻止混用」这句口头承诺另用 rustdoc
+  `compile_fail,E0277` 钉成**可执行断言**(实测变异:改成合法调用后该用例
+  **由绿变红**)。
+  **连带效果**:房规复验命令 `cargo test -- --ignored` 不再被这 4 段的常驻编译错
+  淹没 ⇒ 剩下唯一的红是**已登记**的能力缺口 #13(实测入睡数 **66/500**,
+  与基线逐位相同 ⇒ §2.3 文档里的读数仍然有效)。
+  归属:`git show --stat bc62bd4` 显示求解器那一批**未触碰** `gvpe-core` /
+  `gvpe-shape` ⇒ 这 4 段的失败**先于**该批存在,不是它的回归。
+
 - **求解器形态:行内「块 Jacobi」→ 真 Gauss–Seidel** —— 关闭 `gvpe-runtime`
   `KNOWN_GAPS` #14「多关节链(3+ 体)失稳」。
   **根因**:`gvpe-solver` 的 `solve_rows` 行内循环里,一行解出来的冲量**只累加进

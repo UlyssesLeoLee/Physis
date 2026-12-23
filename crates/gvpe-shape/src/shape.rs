@@ -62,10 +62,13 @@ pub trait Shape: Debug + Send + Sync {
 /// 内部为 `Arc<dyn Shape>`，克隆廉价（原子 refcount bump），允许多 body 共享同一形状资产。
 /// 典型用法：
 ///
-/// ```ignore
+/// ```
+/// use gvpe_shape::{ShapeHandle, Sphere};
+///
 /// let sphere = ShapeHandle::new(Sphere { radius: 0.5 });
 /// let sphere_clone = sphere.clone();  // 资产共享，不是数据拷贝
-/// assert!(Arc::ptr_eq(&sphere.0, &sphere_clone.0));
+/// assert_eq!(sphere.strong_count(), 2);      // 同一份资产，不是两份
+/// assert_eq!(sphere_clone.strong_count(), 2); // 克隆体指向同一份资产
 /// ```
 pub struct ShapeHandle(pub(crate) Arc<dyn Shape>);
 

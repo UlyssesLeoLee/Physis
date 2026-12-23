@@ -4,19 +4,44 @@
 //!
 //! ## 用法
 //!
-//! ```ignore
+//! ```
+//! use gvpe_core::{PkqEntity, RuntimeConstraintEntity};
+//!
 //! // PKG 中的 entity 类型
-//! pub struct MaterialNode { /* ... */ }
-//! impl PkqEntity for MaterialNode { /* marker */ }
+//! struct MaterialNode;
+//! impl PkqEntity for MaterialNode {
+//!     type Id = u32;
+//! }
 //!
 //! // Runtime Constraint Graph 中的 entity 类型
-//! pub struct ConstraintRow { /* ... */ }
-//! impl RuntimeConstraintEntity for ConstraintRow { /* marker */ }
+//! struct ConstraintRow;
+//! impl RuntimeConstraintEntity for ConstraintRow {
+//!     type Handle = u32;
+//! }
 //!
 //! // 编译期阻止混用：
-//! fn process_pkq<T: PkqEntity>(t: T) { /* ... */ }
-//! fn process_rcg<T: RuntimeConstraintEntity>(t: T) { /* ... */ }
-//! // process_pkq(constraint_row)  // 编译错误！
+//! fn process_pkq<T: PkqEntity>(_: T) {}
+//! fn process_rcg<T: RuntimeConstraintEntity>(_: T) {}
+//!
+//! process_pkq(MaterialNode);
+//! process_rcg(ConstraintRow);
+//! ```
+//!
+//! 混用（把 RCG 的 entity 喂给只接受 PKG entity 的函数）是**编译错误** ——
+//! 下面这段由 `compile_fail,E0277` 钉住：不是「口头承诺」，而是每次 CI 都会
+//! 重新验证一次的断言。
+//!
+//! ```compile_fail,E0277
+//! use gvpe_core::{PkqEntity, RuntimeConstraintEntity};
+//!
+//! struct ConstraintRow;
+//! impl RuntimeConstraintEntity for ConstraintRow {
+//!     type Handle = u32;
+//! }
+//!
+//! fn process_pkq<T: PkqEntity>(_: T) {}
+//!
+//! process_pkq(ConstraintRow); // ← 编译错误：`ConstraintRow: PkqEntity` 不满足
 //! ```
 
 /// PKG（物理知识图谱）实体的标记 trait。
