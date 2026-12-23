@@ -94,6 +94,23 @@
   `l1_jointed_pendulum_swings_in_a_plane`(600 帧):实测最大枢轴间隙
   `0.0021857023 m`、**面外偏移与面外角速度恒 `0`**、总能量漂移 `0.172 J`
   (锚点口径 `|E(t) - E(0)|`)、`contact_manifolds = 0`、发散回滚与限速**全 0**。
+- **C 头文件 ↔ Rust ABI 的一致性门禁** `crates/gvpe-ffi/tests/header_abi_sync.rs`
+  (4 条,随 `cargo test --workspace` **自动进 CI**,无需新增 CI 步骤)。
+  `include/gvpe.h` 是**手工维护**的(该 crate **没有** build script、**不走**
+  cbindgen)⇒ 此前**没有任何机制**保证它与 Rust 侧不漂移:既有的 `tests/abi.rs`
+  钉的是**Rust 侧**的布局快照,**头文件那一侧完全没被钉** —— 两边各钉各的,
+  中间那段没人管。
+  本门禁把头文件**解析**出来,按 **C 的对齐规则**算出 9 个结构体的
+  尺寸 / 对齐 / **逐字段偏移**,与 Rust 侧 `size_of` / `align_of` / `offset_of!`
+  逐项比对(**字段名与顺序也必须两侧逐个相同**),并比对 **22 个** `GVPE_*`
+  整型常量(含 `(1 << n)` 形态的 flag);另有一条**解析器自身的非空洞检查**
+  —— 否则解析器一旦因头文件格式变化而悄悄返回空集,比对会空洞地全绿。
+  **为什么值得**:头文件是 **C / C# / Unity / Unreal 集成方唯一的 ABI 依据**;
+  两侧不一致的症状是**运行时的内存踩踏**(C 端按 44 字节写、库按 56 字节读),
+  而这类问题在 **Rust 侧的所有测试里全绿**,只在真实集成时才炸。
+  **变异对照实测**:头文件里删掉 `float axis[3];` ⇒ 报「C 侧 **44** vs Rust 侧 **56**」;
+  把 `float rest_length;` 改成 `double rest_length;`(**字段数不变**)⇒ 报
+  「C 侧 **64** vs Rust 侧 **56**」⇒ 它抓的**不只是字段数**,是真的按 C 对齐规则在算布局。
 
 ### Fixed
 
@@ -163,6 +180,31 @@
 - **`.github/workflows/ci.yml` 的过时错注**:原注释写「`gvpe-ffi` 不含 `cdylib`」,
   与 `crate-type = ["staticlib", "rlib", "cdylib"]` 不符 ⇒ 已改为准确表述
   (含 `cdylib` —— Unity `DllImport` / Unreal 动态加载需要的产物)。
+- **发布日清单 §2 的五处陈述与仓库现状不符**(2026-12-22 实测):
+  `39_release_checklist.md` 的 §2「Release day」是**发布当天真正会照着做的那一节**
+  ⇒ 里面的陈述不是描述而是**可执行指令**,过时的话会引向**错误动作**。
+  实测查出 5 处不符,且其中 3 处**不是本批才漂移的**(`git show v0.22.0` 实测
+  在上个 release 就已经是错的):
+  ① 「`gvpe-ffi` **不产出 `cdylib`**」—— 实测 `crate-type = ["staticlib", "rlib", "cdylib"]`,
+  且 `v0.22.0` 时**已经是三件套** ⇒ 动态库**早就有** ⇒ 发布日**不需要改 manifest**
+  (照原文会去动 ABI),而 Unity `DllImport` / Unreal 动态加载**恰恰需要 cdylib**
+  ⇒ 不承诺等于少发一件制品;
+  ② 「C 头文件 `include/gvpe.h` **不存在**」—— 实测**存在**(39,684 字节,
+  上个 release 就已入库)⇒ **不需要**引入 cbindgen,头文件**直接进 artifact**
+  (而 §2.3 自己又写着「artifact 包含 C 头文件」⇒ 清单原本自相矛盾);
+  ③ 「`publish = false` 的是 **4 个** crate」—— 实测 **6 个**,漏掉的
+  **`gvpe-runtime`** 与 **`gvpe-constraint`** 恰是**仿真空间的核心 crate**
+  ⇒ 照原文会误去 publish 它们;
+  ④ 「版本号**已同步到所有 13 个 crate** 的 `Cargo.toml`」—— 实测 **15 个**仿真 crate,
+  且已拍板的策略是「**crate 包版本维持 `0.1.0` 不动**」⇒ 发布日**不需要改版本**;
+  ⑤ 「crates.io 上版本号与 tag 一致」—— **前提不成立**
+  (crates.io 发布不在当前版本范围内,见本文件「关于版本号与日期」)。
+  另**补上清单里两处「需人工核对 / 待办」的空缺**:crates.io 发布顺序改为
+  **机器派生**(9 个可发布 crate、3 层、含闭合性校验)、
+  「与上一 release 的 ABI 差异」改为**逐行实测结论**(相对 `v0.22.0` 是
+  **纯追加**:`GvpeJointDesc` 44 → 56 字节,既有字段偏移**逐个不变**,
+  净删的 4 行**全是注释**)。
+  清单原文**一律保留**,更正以**追加块**写明「**事实以本块为准**」。
 
 ### Changed
 

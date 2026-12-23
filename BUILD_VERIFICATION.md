@@ -1810,3 +1810,77 @@ run 总结论 = `failure`(由第 9 步决定)。
 > 「误判 ⇒ 链式关节场景发散」是**未经证实的因果断言** —— 修完之后链照旧
 > 在第 21 帧炸。注释已改为「这条误判在链场景里同样存在,**但它不是链失稳的成因**」。
 
+### 6.5.10 发布日清单 §2 的五处「文档声称 ≠ 现状」(2026-12-22)
+
+前面几轮查的都是**代码**里的缺陷。这一轮查的是**发布日清单本身** ——
+因为 `39_release_checklist.md` 的 §2「Release day」是**发布当天真正会被照着做
+的那一节**,它里面的陈述不是描述,而是**可执行指令** ⇒ 一句过时的话会让人在
+发布日做出**错误动作**(改 manifest、引入 cbindgen、publish 错 crate)。
+
+**结论**:§2 的 5 处陈述与仓库现状**不符**,且其中 3 处**不是本批才漂移的** ——
+`git show v0.22.0` 实测证明它们**在上一个 release 就已经是错的**。
+
+| # | 清单原文 | 仓库实测 | 发布日会被引向什么错误动作 |
+|---|---|---|---|
+| ① | §2.2「`crate-type = ["staticlib", "rlib"]`,**不产出 `cdylib`**」 | `crates/gvpe-ffi/Cargo.toml` 实测 **`["staticlib", "rlib", "cdylib"]`**;`git show v0.22.0:...` 实测**同样三件套** | 「若发布说明里承诺了动态库,**必须先改 manifest** 并重新评估 ABI 影响」⇒ 会去**动 ABI**(而 `cdylib` 早在 v0.15 就有了)。Unity `DllImport` / Unreal 动态加载**恰恰需要 cdylib** ⇒ 不承诺等于**少发一件制品** |
+| ② | §2.2「C 头文件……(`crates/gvpe-ffi/include/gvpe.h` **不存在**)……**头文件需手工维护,或先引入 cbindgen**」 | 该文件**存在**,实测 **39,684** 字节;`git show v0.22.0:...` 实测**上个 release 就已入库**;该 crate **没有** build script(后半句 ✅ 属实) | 会去**重复劳动**(手工建头文件 / 引入 cbindgen 决策)⇒ 而 §2.3 自己又写着「Release artifact 包含 C 头文件(若已产出)」⇒ **清单自相矛盾** |
+| ③ | §2.3「`publish = false` 的 **4 个** crate(`gvpe-ffi` / `gvpe-mock` / `gvpe-it` / `gvpe-island`)」 | 实测 **6 个**,多出的是 **`gvpe-runtime`** 与 **`gvpe-constraint`** —— 恰是**仿真空间的核心 crate**;`git grep` 在 `v0.22.0` 上实测**同样是这 6 个** | 会去 **publish `gvpe-runtime` / `gvpe-constraint`** ⇒ 它们依赖同样未发布的 `gvpe-collision` / `gvpe-dynamics` ⇒ publish 必然失败(好在是**响亮地**失败,不是静默) |
+| ④ | §2.1「版本号策略……**已同步到所有 13 个 crate 的 `Cargo.toml`**」 | workspace 成员实测 **15 个仿真 crate**(+1 工具 crate);且 §6.4 已拍板「**crate 包版本维持 `0.1.0` 不动**」⇒ **根本没有「同步」这回事** | 会去**改 15 个 crate 的版本** ⇒ 与已拍板的策略相反,还会把「0.1.0」与 tag 的 v0.x 关系搅乱 |
+| ⑤ | §2.3「crates.io 上版本号与 tag 一致」 | crate 版本恒 `0.1.0`、tag 是 v0.x;`CHANGELOG.md` 明写「crates.io 发布**不在** v0.22.0 的范围内」 | **前提不成立** ⇒ 照做必然卡住(而这条在清单里是 `- [ ]` 未勾选项 ⇒ 会被当成「待办」而不是「不适用」) |
+
+**处置**:§2 的原文**一律保留**,在其后**追加** 2026-12-22 的 `[实测]` 更正块
+(与 `39` §1.2 / §1.5 / §1.6 的补记同构)—— 但更正块写明「**事实以本块为准**」,
+因为清单是**可执行指令**,留两句互相矛盾的指令比留一句过时的话更危险。
+
+**顺带补上清单里两处「需人工核对 / 待办」的空缺**:
+
+- **发布顺序(机器派生,不用人工核对)**:口径 = 只算 `[dependencies]`
+  (dev/build 依赖不构成 crates.io 的发布先后约束)。逐层剥离得
+  L1 `gvpe-math` / `gvpe-memory` → L2 `gvpe-core` / `gvpe-graph` / `gvpe-shape`
+  → L3 `gvpe-collision` / `gvpe-dynamics` / `gvpe-scheduler` / `gvpe-solver`。
+  **闭合性校验**:可发布集合(9 个)对其内部依赖**闭合**
+  (没有任何可发布 crate 依赖不可发布的 crate)⇒ 可按该顺序独立发布。
+- **与上一 release 的 ABI 差异(逐行实测)**:相对 `v0.22.0`,`gvpe.h`
+  **净增 26 行、净删 4 行,而净删的 4 行全是注释**(旧的「44 字节」布局说明与
+  `kind` / `rest_length` 的注释)⇒ **没有任何既有字段被删除或改型**
+  ⇒ `GvpeJointDesc` 是**纯追加**(44 → **56** 字节,`float axis[3]` 在末尾),
+  既有字段偏移**逐个不变**(Rust 侧 ABI 快照测试钉住:大小 56、`axis` 偏移 44),
+  另新增 `GVPE_JOINT_HINGE 3`。
+  **发布说明必须带的一句**:C 端若**按值传递** `GvpeJointDesc` 需同步到 56 字节
+  (头文件里已写明);按指针传递的老代码不受影响。
+
+**6.5.10.1 顺带补上的门禁:C 头文件 ↔ Rust ABI 的一致性校验**
+
+上面第 ② 条暴露的不只是「文档写错了」,更是一个**机制缺口**:
+`crates/gvpe-ffi/include/gvpe.h` 是**手工维护**的(该 crate **没有** build script、
+**不走** cbindgen)⇒ **没有任何机制**保证它与 Rust 侧不漂移。
+既有的 `tests/abi.rs` 钉住的是**Rust 侧**的布局快照,**头文件那一侧完全没被钉住**
+—— 两边各钉各的,中间那段没人管。
+
+**新增** `crates/gvpe-ffi/tests/header_abi_sync.rs`(4 条,随
+`cargo test --workspace` 自动进 CI,**无需**新增 CI 步骤):
+
+| 测试 | 钉住什么 |
+|---|---|
+| `header_struct_layouts_match_rust_side` | 把头文件**解析**出来,按 **C 的对齐规则**算出 9 个结构体的尺寸 / 对齐 / **逐字段偏移**,与 Rust 侧 `size_of` / `align_of` / `offset_of!` 逐项比对;**字段名与顺序也必须两侧逐个相同** |
+| `header_opaque_handle_layout_matches_rust_side` | `GvpeRuntime`(Rust 侧字段私有)比尺寸与对齐 |
+| `header_constants_match_rust_side` | 头文件里 **22 个** `GVPE_*` 整型常量与 Rust 侧常量逐个比对(含 `(1 << n)` 形态的 flag) |
+| `header_parser_finds_every_expected_struct` | **解析器自身的非空洞检查**:结构体数(10)、每个结构体的字段数、以及「尺寸是对齐的整数倍」—— 否则解析器一旦因头文件格式变化而**悄悄返回空集**,上面三条会**空洞地全绿** |
+
+**为什么这道门禁值这个价**:头文件是 **C / C# / Unity / Unreal 集成方唯一的
+ABI 依据**。两侧不一致时的症状是**运行时的内存踩踏**(C 端按 44 字节的
+`GvpeJointDesc` 写、库按 56 字节读)—— 而这类问题在 **Rust 侧的所有测试里全绿**,
+只有在真实集成时才炸。本批就撞上过这个风险:铰链的 `axis` 字段是**手工**同时
+加进 Rust 侧与头文件的(Rust 侧有 ABI 快照测试钉住,**头文件侧当时没有任何东西钉**)。
+
+**变异对照(证明这道门禁不是摆设)**:
+
+| 变异 | 门禁结果 |
+|---|---|
+| 头文件里**删掉** `float axis[3];` | ❌ **红** —— 「`GvpeJointDesc` 的 C 侧尺寸与 Rust 侧不一致:左 **44** / 右 **56**」+ 字段数 7 vs 8 |
+| 头文件里把 `float rest_length;` 改成 `double rest_length;`(**字段数不变**) | ❌ **红** —— 「C 侧尺寸与 Rust 侧不一致:左 **64** / 右 **56**」⇒ 它抓的**不只是字段数**,而是**真的按 C 对齐规则算布局** |
+| 头文件恢复到 HEAD | ✅ **绿**(4 passed / 0 failed),且 `git diff` 确认头文件**逐字节未变** |
+
+> 口径说明:`size_t` 取 Rust 的 `size_of::<usize>()`(C 的 `size_t` 与 Rust 的
+> `usize` 在同一目标上同宽同对齐)⇒ 门禁**跟着目标走**,不写死 8。
+

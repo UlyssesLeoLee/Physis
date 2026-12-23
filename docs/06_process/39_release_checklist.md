@@ -397,6 +397,19 @@ cargo deny check
       且已同步到所有 13 个 crate 的 `Cargo.toml`
 - [ ] 依赖发布顺序已确认(被依赖者先发)。当前 `[workspace.dependencies]` 只
       登记了 6 个 crate,其余走各 crate 内联的 `path` + `version`,**顺序需人工核对**
+
+> **2026-12-22 实测更正 `[实测]`**(原文保留;**事实以本块为准**):
+>
+> - 「**13 个 crate**」不准 —— workspace 成员实测是 **15 个仿真 crate**
+>   (`gvpe-math` … `gvpe-graph`)+ **1 个工具 crate**(`tools/gvpe-trace`,不发布)。
+> - 「**已同步到所有 crate 的 `Cargo.toml`**」与**已拍板的策略相反**:
+>   `BUILD_VERIFICATION.md` §6.4(2026-12-20 拍板)定的是
+>   **crate 包版本维持 `0.1.0` 不动**,只有 git tag 与 `CHANGELOG` 用路线图版本号
+>   (v0.x)⇒ **发布日不需要改任何 crate 的版本**。实测全部 15 个 crate 的
+>   `version` 都是 `version.workspace = true`,workspace 版本 = `0.1.0`。
+> - 「`[workspace.dependencies]` 只登记了 6 个 crate」✅ **属实**(实测:
+>   `gvpe-math` / `gvpe-core` / `gvpe-memory` / `gvpe-shape` / `gvpe-ffi` / `gvpe-solver`)。
+> - 「**顺序需人工核对**」→ **已核对完毕**:机器派生的发布顺序见 §2.3 补记。
 - [ ] 打 tag 并确认可用:
       ```bash
       git tag -a vX.Y.Z -m "Release vX.Y.Z"
@@ -419,6 +432,44 @@ cargo build --release --workspace --all-features --target <triple>
 - [ ] 若已提供头文件:与上一 release 的 ABI 做差异比对(major release 必查)
 - [ ] 制品大小与历史趋势对比(异常大 → 排查)
 
+> **2026-12-22 实测更正 `[实测]`**(原文保留;**事实以本块为准**)——
+> 上面两条关于 `gvpe-ffi` 产物与头文件的描述**均与仓库现状不符**:
+>
+> - **①「不产出 `cdylib`」是错的。** `crates/gvpe-ffi/Cargo.toml` 实测
+>   `crate-type = ["staticlib", "rlib", "cdylib"]` ⇒ **静态库与动态库都产出**。
+>   这**不是**本批才加的 —— `git show v0.22.0:crates/gvpe-ffi/Cargo.toml`
+>   实测**已经是三件套**(该 crate 的 manifest 注释记着「v0.15: 新增 `cdylib`」)
+>   ⇒ 清单这句话**至少从 v0.15 起就过时**。
+>   ⇒ **发布日不需要改 manifest**;若发布说明要承诺动态库
+>   (Unity `DllImport` / Unreal 动态加载**恰恰需要 cdylib**),直接承诺即可。
+>   (与之呼应:`.github/workflows/ci.yml` 里那条「`gvpe-ffi` 不含 `cdylib`」的
+>   错注已在 commit `ea41632` 一并更正。)
+> - **②「C 头文件不存在」是错的。** `crates/gvpe-ffi/include/gvpe.h` **存在**
+>   (实测 **39,684** 字节;`git show v0.22.0:crates/gvpe-ffi/include/gvpe.h`
+>   实测**在上一个 release 就已入库**)⇒ **「头文件需手工维护,或先引入 cbindgen」
+>   这条待办的前提不成立** —— 现状是「**手工维护、已随 ABI 变更同步**」。
+>   该 crate **没有** build script(后半句 ✅ 属实)⇒ 不走 cbindgen。
+>   ⇒ **发布日不需要引入 cbindgen**;头文件**已存在**,直接进 artifact。
+> - **③ ABI 差异比对已做(与上一 release `v0.22.0` 逐行实测)**:
+>   `gvpe.h` 相对 `v0.22.0` 的差异 = **净增 26 行、净删 4 行,而净删的 4 行
+>   **全是注释**(旧的「44 字节」布局说明、`kind` / `rest_length` 的注释),
+>   **没有任何既有字段被删除或改型**
+>   ⇒ 结构体是**纯追加**:`GvpeJointDesc` 44 → **56** 字节
+>   (`float axis[3]` 追加在**末尾**),既有字段(`kind` / `body_a` / `body_b` /
+>   `anchor_a` / `anchor_b` / `rest_length` / `compliance`)偏移**逐个不变**
+>   —— 已由 Rust 侧 ABI 快照测试钉住(大小 56、`axis` 偏移 44);
+>   另新增常量 `GVPE_JOINT_HINGE 3`。
+>   **发布说明必须带的一句兼容性提示**:C 端若**按值传递** `GvpeJointDesc`,
+>   需同步到 56 字节(头文件里已写了这句提醒);**按指针传递**的老代码不受影响。
+> - **④ 头文件与库的一致性现在有门禁了(2026-12-22 新增)**
+>   `crates/gvpe-ffi/tests/header_abi_sync.rs`:把头文件**解析**出来,按 **C 的
+>   对齐规则**算出 9 个结构体的尺寸 / 对齐 / **逐字段偏移**,与 Rust 侧
+>   `size_of` / `align_of` / `offset_of!` 逐项比对,并比对 22 个 `GVPE_*` 整型常量
+>   —— 随 `cargo test --workspace` 自动进 CI。**变异对照实测**:头文件里删掉
+>   `float axis[3];` 或把 `float rest_length;` 改成 `double` ⇒ 门禁**如实变红**
+>   (报出「C 侧尺寸 44 / 64 vs Rust 侧 56」)。⇒ **头文件漂移从此会被 CI 拦住**,
+>   不再依赖「人记得两边都要改」。详见 `BUILD_VERIFICATION.md` §6.5.10.1。
+
 ### 2.3 发布渠道
 
 - [ ] `cargo publish` 前先做 dry-run:
@@ -434,6 +485,38 @@ cargo build --release --workspace --all-features --target <triple>
   - `gvpe-ffi` 的 `staticlib`(per platform)
   - C 头文件(若已产出,见 §2.2)
   - SHA256SUMS
+
+> **2026-12-22 实测更正 `[实测]`**(原文保留;**事实以本块为准**):
+>
+> - **①「`publish = false` 的是 4 个」漏了 2 个。** 实测是 **6 个**:
+>   `gvpe-constraint` / `gvpe-ffi` / `gvpe-island` / `gvpe-it` / `gvpe-mock` /
+>   **`gvpe-runtime`** —— 漏掉的 `gvpe-runtime` 与 `gvpe-constraint` 恰是
+>   **仿真空间的核心 crate**。⇒ **发布日不得 publish 这 6 个中的任何一个**
+>   (照原文只挡 4 个 ⇒ 会去 publish `gvpe-runtime` / `gvpe-constraint`,
+>   而它们依赖同样未发布的 `gvpe-collision` / `gvpe-dynamics` ⇒ publish 必然失败)。
+>   `git grep -l 'publish = false' v0.22.0 -- 'crates/*/Cargo.toml'` 实测**同样是这 6 个**
+>   ⇒ 清单的「4 个」**不是**本批才漂移的,是一直错的。
+> - **②「crates.io 上版本号与 tag 一致」的前提不成立。** crate 包版本**恒为 `0.1.0`**
+>   (见 §2.1 补记),而 tag 是路线图版本号(v0.22.0 / 下一版 v0.23.0);
+>   `CHANGELOG.md`「关于版本号与日期」段明写**「crates.io 发布不在 v0.22.0 的范围内」**
+>   ⇒ **本条在当前发布范围内 N/A**。若日后要做 crates.io 发布,这是**独立专项**
+>   (需先定「tag 版本号 vs crate 版本号」的关系,见 `BUILD_VERIFICATION.md` §6.1)。
+> - **③「依赖发布顺序需人工核对」→ 已机器派生完毕**(2026-12-22 实测,
+>   口径:只算 `[dependencies]`,不含 dev/build 依赖 —— 后两者不构成发布先后约束):
+>
+>   | 层 | crate | 依赖 |
+>   |---|---|---|
+>   | L1 | `gvpe-math` / `gvpe-memory` | 无内部依赖 |
+>   | L2 | `gvpe-core` / `gvpe-graph` / `gvpe-shape` | `gvpe-math` |
+>   | L3 | `gvpe-collision` / `gvpe-dynamics` / `gvpe-scheduler` / `gvpe-solver` | `gvpe-core` / `gvpe-math` / `gvpe-memory` |
+>
+>   串行发布顺序(层内可并行):
+>   `gvpe-math` → `gvpe-memory` → `gvpe-core` → `gvpe-graph` → `gvpe-shape`
+>   → `gvpe-collision` → `gvpe-dynamics` → `gvpe-scheduler` → `gvpe-solver`
+>
+>   **闭合性校验**:可发布集合对其内部依赖**闭合**(没有任何可发布 crate 依赖
+>   不可发布的 crate)⇒ 这 9 个 crate 可以按上表顺序独立发布。
+> - **④ 可发布 crate 实测 = 9 个**(15 个仿真 crate 减去 6 个 `publish = false`)。
 
 ### 2.4 通知
 
