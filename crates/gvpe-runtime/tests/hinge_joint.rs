@@ -66,6 +66,8 @@ fn rod(position: Vec3, half_extents: Vec3, mass: f32) -> BodyDesc {
         inertia_diag: box_inertia(half_extents, mass),
         lin_vel: Vec3::ZERO,
         ang_vel: Vec3::ZERO,
+        damping_linear: 0.0,
+        damping_angular: 0.0,
     }
 }
 

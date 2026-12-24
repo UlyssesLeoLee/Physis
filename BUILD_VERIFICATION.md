@@ -60,17 +60,22 @@ cargo +1.98.1 check --workspace --all-features --all-targets
 cargo +1.98.1 check --workspace --no-default-features --all-targets
 ```
 
-### 2.3 全部测试 (1193 tests)
+### 2.3 全部测试 (1204 tests)
 
 ```bash
-cargo test --workspace --all-features        # 1193 passed
-cargo test --workspace --no-default-features # 1193 passed
+cargo test --workspace --all-features        # 1204 passed
+cargo test --workspace --no-default-features # 1204 passed
 ```
 
-`--all-features` 组合实测 **1193 passed / 0 failed / 2 ignored**(2026-12-23,
-`--jobs 2`)。`--no-default-features` 组合**同日实测同样是 1193 passed / 0 failed /
+`--all-features` 组合实测 **1204 passed / 0 failed / 2 ignored**(2026-12-24,
+`--jobs 2`)。`--no-default-features` 组合**同日实测同样是 1204 passed / 0 failed /
 2 ignored** ⇒ 2026-10-07 记录的「**本轮未跑**、旧值 772 待补」(工具链故障见
 §2.19)**已补齐**,两组合现已**逐位一致**。
+
+> **2026-12-24 计数同步(批次 G)**:上一版(2026-12-23)登记的是 **1193**,本批
+> 新增阻尼能力 ⇒ **+11** 条(`gvpe-solver` +4、`gvpe-runtime` +6、`gvpe-ffi` +1)
+> ⇒ 实测 **1204**。新旧对照见 §6.5.16.6。**`1193` 这个旧值在 §6.5.15 与
+> `README.md` 的对照块里原文保留**,不删改。
 
 **耗时实测**:本机 **854s / 572s**。⚠️ 本节标题原写的「~3-5 min」是 **2026-10-07
 在 837 个测试、且当时未跑 `--no-default-features`** 的条件下估的,现已过期 ——
@@ -2596,5 +2601,372 @@ per-crate 测试数列**必须原地刷新** —— 理由:
 - **未**改任何测试、断言或代码 ⇒ 234 个逐位黄金常量不受影响;
 - **未**把「空载机器的墙钟参考值」补上(本机一直有并发 cargo,补不了 ⇒ 如实
   登记为**未实测**)。
+
+### 6.5.16 批次 G:关闭「求解路径无阻尼」(2026-12-23)
+
+#### 6.5.16.1 范围与根因
+
+**范围(7 个文件)**:`crates/gvpe-solver/src/body.rs`(`RigidBody` 阻尼字段 +
+`set_damping`)、`crates/gvpe-solver/src/solver.rs`(新增
+`Solver::apply_damping` + `Solver::solve` 接线 + 白盒 `damping_tests`)、
+`crates/gvpe-runtime/src/world.rs`(`BodyDesc` 阻尼字段 + `with_damping` +
+`add_body` 搬运 + `substep` 接线)、`crates/gvpe-ffi/src/lib.rs`
+(`to_runtime_body_desc` 转发 `linear_damping`)、`crates/gvpe-runtime/tests/
+damping.rs`(**新文件**,3 条场景锚点)、`crates/gvpe-ffi/tests/step_world.rs`
+(world 路径遵从 `linear_damping`)、`crates/gvpe-runtime/src/lib.rs`
+(`KNOWN_GAPS` #13 → 已关闭)。
+
+**（2026-12-23 追认：实际触及的文件比上面那份清单多）**—— 上面那句「范围(7 个
+文件)」是落地**初稿**时的口径；收尾阶段又补了 4 个代码/测试文件与 4 个文档文件。
+**完整清单(实测 `git diff --stat`)**:
+
+| 类别 | 文件 |
+|---|---|
+| 求解器 | `crates/gvpe-solver/src/body.rs`(`RigidBody` 阻尼字段 + `set_damping`)、`crates/gvpe-solver/src/solver.rs`(新增 `Solver::apply_damping` + `Solver::solve` 接线 + 白盒 `damping_tests`) |
+| 运行时 | `crates/gvpe-runtime/src/world.rs`(`BodyDesc` 阻尼字段 + `with_damping` + `add_body` 搬运**与入口校验** + `substep` 接线)、`crates/gvpe-runtime/src/lib.rs`(`KNOWN_GAPS` #13 → 已关闭)、`crates/gvpe-runtime/src/tests.rs`、`crates/gvpe-runtime/tests/damping.rs`(**新文件**)、`crates/gvpe-runtime/tests/hinge_joint.rs`、`crates/gvpe-runtime/tests/l1_scenarios.rs`、`crates/gvpe-runtime/benches/step_throughput.rs` |
+| FFI | `crates/gvpe-ffi/src/lib.rs`(`to_runtime_body_desc` 转发 `linear_damping`)、`crates/gvpe-ffi/tests/step_world.rs` |
+| 文档 | `BUILD_VERIFICATION.md`(本节)、`CHANGELOG.md`、`docs/06_process/33_typical_game_scenarios.md`、`docs/06_process/39_release_checklist.md` |
+
+`src/tests.rs` / `hinge_joint.rs` / `l1_scenarios.rs` / `step_throughput.rs` 里的改动
+**全部只是补 `BodyDesc` 字面量新增的两个字段**(既有结构体字面量要跟着补齐)⇒
+**零行为变化**。
+
+**根因**:`gvpe-runtime` / `gvpe-solver` 这条**生产路径全仓没有任何阻尼参数**
+—— `BodyDesc` 无阻尼字段、`World::step` 不施加阻尼 ⇒ 理想摆永远摆下去。
+**缺的是阻尼能力,不是铰链能力**。别处**有**阻尼(`gvpe-dynamics` 的
+`apply_damping`、FFI 的 `GVPE_STEP_FLAG_APPLY_DAMPING`)但走的是**另一条**
+积分路径(FFI 侧的 `BodyState::integrate`),**不经过关节求解器** ⇒ 有关节的
+场景根本用不上它们。
+
+> **与原登记的一处出入(如实登记)**:#13 的原说明写「补它要改 `World` 的积分
+> 路径 ⇒ 会改全部既有数值 ⇒ **需重录 123 个逐位黄金常量**」。**实测结论比
+> 这乐观**:把阻尼做成**默认 `0`** 的**逐位 no-op** 阶段后,**既有数值一个
+> 字节都没变** ⇒ **234 个黄金常量(123 + 111)全部不需要重录**。
+> 「会改全部既有数值」这个前提**只在默认阻尼非零时成立** —— 原登记没有
+> 把「默认」这一维拆开。
+
+#### 6.5.16.2 修法与四个设计决策
+
+**落点(4 步)**:`BodyDesc` 新增 `damping_linear` / `damping_angular`(单位
+`1/s`,**默认 `0.0`**)→ `World::add_body` 把它搬进 `gvpe_solver::RigidBody`
+→ `World::substep` 在 `apply_gravity` 之后、**约束求解之前**调
+`gvpe_solver::Solver::apply_damping` → FFI 的 `to_runtime_body_desc` 把
+`BodyState::damping_linear` 搬进 `BodyDesc`。
+
+**① 公式:沿用仓库既有语义** —— 衰减 `v *= 1 / (1 + k * dt)`(指数近似)。
+`gvpe-dynamics` 的 `apply_damping` 与 FFI 的 `GVPE_STEP_FLAG_APPLY_DAMPING`
+用的都是这个公式 ⇒ **三条路径对同一个 `k` 给出的结果一致**,不新增第四种
+口径。浮点写法同样对齐生产实现(`k.mul_add(dt, 1.0)`,融合乘加)。
+
+**② 施加时机:必须在约束求解「之前」** —— 阻尼是**速度级**衰减,而约束求解器
+是在**当前速度**上算冲量的。若放在求解**之后**,两端阻尼系数不同的关节体
+会在子步结束时留下**残余相对速度**(约束被阻尼破坏),要到下一子步才补得
+回来;放在求解**之前**,求解器看到的就是**阻尼后**的速度 ⇒ 子步结束时
+约束**仍被满足**。实测佐证:加阻尼后最大枢轴间隙 `9.6955e-4 m`,**比不加
+阻尼时更紧**(`2.1796e-3 m`)。
+
+**③ 默认 `0.0` ⇒ 既有数值逐位不变** —— `k == 0` 时 `apply_damping`
+**一个字节都不碰**(连乘法都不做)⇒ 既有全部数值(含 234 个逐位黄金常量)
+不变。**代价**:「默认无阻尼」意味着**新场景不会自动获得阻尼**,要阻尼得
+显式给系数 —— 这是**刻意**的选择(默认行为改变 = 既有数值全变 = 必须重录
+黄金常量),不是遗漏。
+
+**④ 阻尼系数跟着 body 走** —— 存进 `gvpe_solver::RigidBody` 的两个字段,
+**不另开一张平行表**。平行表要额外维护「稠密索引 ↔ 槽位」的同步,而索引域
+错配正是本仓吃过的亏(`World::order` 的注释、`KNOWN_GAPS` #2 的
+`RowPartitionError` 家族都是这一类)。
+
+**⑤ 入口校验:负的 / 非有限的阻尼系数在 `add_body` 处报错**(2026-12-23 追加)
+—— 求解器侧的守卫是 `k > 0.0` ⇒ **负阻尼会被当成无阻尼**。若入口不拦,用户
+设了 `damping_linear = -1.0` 会得到「看起来设上了、实际一点没生效」的静默
+结果 —— 这是本仓最不吃的那类错(`RowPartitionError` 家族注释里的原话:
+「静默丢弃的代价远高于报错」)。故 `World::add_body` 对**非有限或为负**的
+`damping_linear` / `damping_angular` 返回
+[`RuntimeError::InvalidShape`](../../../crates/gvpe-runtime/src/error.rs)。
+**守门测试**:`add_body_rejects_invalid_damping_coefficients`(实测变异 F:把
+校验门槛放开 ⇒ 该测试**立刻变红** ⇒ 这道闸门是真的)。
+
+**（2026-12-23 追认:决策 ② 现在有闸门了）** —— ②「施加时机」这条决策落地时
+**只有物理论证、没有闸门**(实测已证:把阻尼挪到求解之后,现有三条断言**全部
+照样绿**)。收尾阶段补了两道闸门把它钉住 ⇒ 详见 6.5.16.4 与 6.5.16.7.2。
+
+#### 6.5.16.3 实测(单变量对照:同一场景,只改阻尼系数)
+
+场景 = §2.4 同参(静态锚 + 2 段薄杆 + 2 个铰链,`substeps = 4`,
+`iterations = 12`,600 帧 = 10 s)。能量口径 = 两段杆的动能 + 势能
+(`m·g·y`,`g = 9.81`,初始水平释放 ⇒ `E(0) = 0`)。
+
+| 阻尼 `k` | `\|E\|` 峰值 | 末帧 `E` | 末帧 `\|v₂\|` | 末帧 `\|ω₂\|` | 最大枢轴间隙 |
+|---|---|---|---|---|---|
+| `0.0`(无阻尼) | `0.17931294` J | `-0.09161538` J | `1.717004` m/s | `0.78680146` rad/s | `2.1796136e-3` m |
+| `0.5` | `12.191099` J | `-12.191099` J | `0.47532818` m/s | `0.36336052` rad/s | `1.5243767e-3` m |
+| `1.0` | `12.274368` J | `-12.274368` J | `0.03465331` m/s | `0.009716738` rad/s | `1.1294072e-3` m |
+| **`2.0`** | `12.274922` J | `-12.274922` J | **`0.00073444` m/s** | **`0.00032725` rad/s** | `9.695514e-4` m |
+| `5.0` | `12.275028` J | `-12.275028` J | `0.00027178` m/s | `0.00024963` rad/s | `8.947655e-4` m |
+
+**读法**:
+
+- **无阻尼那一行**:`|E|` 在 `0.179 J` 上下**周期性振荡** ⇒ 能量守恒 ⇒ 摆锤
+  一直在摆 ⇒ **「最终静止」不可达**(这正是 #13 登记的现象)。
+- **加阻尼那几行**:末帧 `E` **单调耗散**到 `-12.27 J` 量级 —— 那正是摆落到
+  **最低点**时的势能(`m·g·y`:第 1 段 `-4.905` J + 第 2 段 `-7.358` J)
+  ⇒ **动能被阻尼耗尽**、摆**停在最低点**。
+- **单变量**:两个场景只有阻尼系数不同 ⇒ 衰减**只能**归因于阻尼本身。
+- **枢轴间隙**:加阻尼后**更紧** ⇒ 阻尼**不破坏**关节约束(见 6.5.16.2 ②)。
+
+**断言取值(容差来自上表,不拍脑袋)**:`|v₂| ≤ 2e-3`(实测 `7.34e-4`,余量
+2.7 倍)、`|ω₂| ≤ 2e-3`(实测 `3.27e-4`,余量 6.1 倍)、枢轴间隙 `≤ 1e-2`
+(实测 `9.70e-4`,余量 10 倍)、对照组 `|v₂| ≥ 1.0`(实测 `1.717`)。
+
+#### 6.5.16.4 守门测试与变异对照
+
+**新增**:`crates/gvpe-runtime/tests/damping.rs`(3 条)——
+① `zero_damping_keeps_the_scene_bit_exact`:零阻尼时末帧速度的**位模式**
+被钉成常量(`0x3e001519` / `0x3f860eef` / `0x3e386ac0` / `0x3fda906f` /
+`0xbf496bd2`)⇒ 谁把默认阻尼改成非零、或把阻尼阶段挪到求解之后,它立刻变红;
+② `damped_pendulum_settles_to_rest`:带阻尼的摆**停下来**(线速度 / 角速度 /
+能量账三条断言)+ 无阻尼**对照组**仍在高速摆动(单变量对照);
+③ `damping_keeps_the_hinge_constraint_satisfied`:铰链仍咬合。
+
+`crates/gvpe-solver/src/solver.rs` 的白盒 `damping_tests`(4 条)—— 衰减
+**语义**(用**独立写出来的闭式** `v0/(1+k·dt)` 断言,不是把实现抄一遍)、
+**零阻尼逐位 no-op**、**静态体与入睡体跳过**(入睡体在 `Solver::integrate`
+里本就不被积分,在那里改它的速度只会造出「无人积分、却被改写」的状态)、
+**负阻尼按无阻尼处理**。
+
+`crates/gvpe-ffi/tests/step_world.rs` 的 `world_path_honors_linear_damping`:
+**零重力 + 纯初速度**(速度的唯一变化来源只剩阻尼)+ 两个 body **只改
+`linear_damping`** 的单变量对照 ⇒ 钉住 C ABI 的 `linear_damping` 在 world
+路径上**真的生效**。
+
+**（2026-12-23 追认:收尾阶段把「阻尼施加时机」补成有闸门,并加一道入口校验）**
+—— 上面那份清单是落地**初稿**时的 3 条;收尾阶段实测发现:**把阻尼从「约束
+求解之前」挪到「之后」,上面那三条断言全部照样绿**(见 6.5.16.7.2 的读数表)⇒
+「时机」这条决策一度**只有物理论证、没有闸门**。补了 3 条:
+
+④ `damped_case_final_velocity_is_bit_exact`:带阻尼场景(`k = 2.0`)末帧速度的
+**位模式**被钉成常量(`seg2` 线速度 `0xba408735` / `0xb633c000`、角速度
+`0xb9ab9275`)⇒ 阻尼的时机或衰减语义一改就红;
+⑤ `mixed_damping_keeps_the_joint_velocity_constraint`:两端阻尼系数**不同**
+(`d1 = (0,0)` / `d2 = (5,5)`)时,子步结束时铰链枢轴的**相对速度**(速度口径,
+XY 分量)必须 `≤ 0.035 m/s` ⇒ 钉住「求解器看到的是阻尼后的速度」;
+⑥ `add_body_rejects_invalid_damping_coefficients`:负的 / 非有限的阻尼系数
+必须**报错**(且拒绝是**原子**的 ⇒ 不留半插入的残留)。
+
+⇒ `damping.rs` 现有 **6 条**(3 + 3)。
+
+**新增的可观测口径**:④⑤ 依赖一个**新观测量** ——「枢轴相对速度」(铰链约束在
+**速度**上的残差,只取 XY 分量,铰链绕 Z 轴 ⇒ Z 分量是自由转动)。实测它与
+既有的「枢轴间隙」(位置口径)**不可互相替代**:见 6.5.16.7.2 的读数表。
+
+#### 6.5.16.5 行为变更登记(FFI)
+
+⚠️ **C 端可观测行为变了**:C ABI 的 `GvpeBodyDesc::linear_damping` 此前在
+**world 路径**(`gvpe_ffi_step_world`,也就是唯一跑碰撞与关节求解的那条
+路径)上被**静默丢弃** —— `BodyState` 带着它,但 `to_runtime_body_desc` 没
+把它搬进 world 的 body ⇒ 设了该字段的 C 端代码在 world 路径下**完全看不到
+阻尼效果**。本批接上 ⇒ **设了 `linear_damping` 的 C 端代码会开始看到阻尼
+生效**。
+
+**C ABI 结构体未变**(无新字段)⇒ **不破坏二进制兼容**;`gvpe.h` 无需改动。
+**角阻尼 C 侧仍无字段** ⇒ 角阻尼只能从 Rust 侧用(`BodyDesc::with_damping`
+的第二个参数)—— 留待后续批次。
+
+#### 6.5.16.6 门禁七关(实测)与**门禁抓到的两个真实缺陷**
+
+**门禁命令(一条命令可复现)**:
+`pwsh -NoProfile -File tools/verify-gates.ps1 -Repo <repo> -TargetDir <target>`。
+
+| 门禁 | 第一轮 | 第二轮 | 第三轮 | 说明 |
+|---|---|---|---|---|
+| `fmt` | ✅ exit 0 | ✅ exit 0 | ✅ exit 0 | `cargo fmt --all -- --check` |
+| `clippy` | ❌ **exit 101**(3 处) | ❌ **exit 101**(1 处) | ✅ exit 0 | `--workspace --all-features --all-targets -- -D warnings` |
+| `test-all` | ❌ **exit 101** | —(手动停止) | ✅ exit 0 | `--workspace --all-features`(`RUSTFLAGS="-D warnings"`) |
+| `test-nodef` | ❌ **exit 101** | — | ✅ exit 0 | `--workspace --no-default-features` |
+| `trace` | ✅ exit 0 | — | ✅ exit 0 | 5D 追踪门禁:**0 error / 33 warning** |
+| `artifacts` | ✅ exit 0 | — | ✅ exit 0 | `TRACEABILITY.md` / `docs/README.md` 重生成**逐字节一致**(`CBC44BB1693C` / `D5B87C32F5C1`) |
+| `deny` | ✅ exit 0 | — | ✅ exit 0 | `cargo deny --locked check`(advisories / bans / licenses / sources 全 ok)+ 锁文件未被改写 |
+
+**第二轮为什么「手动停止」**:clippy 红 ⇒ 就要改源码;而 `test-all` 正在**编译期**
+⇒ 改源码可能让 cargo 编出**混合版本**的二进制(本仓踩过「旧二进制」那类坑)。
+⇒ 宁可直接停掉、单独跑 clippy 验证、修完再整条重跑。
+
+**门禁抓到的两个真实缺陷(第一轮红的那两处)**:
+
+**① clippy 3 处(全在批次 G 新增的代码里)**
+
+- `RigidBody::set_damping` 该是 `const fn`(`clippy::missing_const_for_fn`)
+  ⇒ 改成 `pub const fn`(零成本,语义不变);
+- **两处** `clippy::suboptimal_flops`:白盒测试里的**闭式** `v0 / (1 + k * dt)`
+  被判「该用 `mul_add`」。**没有照 clippy 的建议改** —— 实现用的**正是**
+  `k.mul_add(dt, 1.0)`;照建议改写就等于「断言 = 实现」⇒ 钉不到任何东西。
+  ⇒ 显式 `#[allow(clippy::suboptimal_flops)]`,并把**理由写进注释**。
+
+**② FFI 阻尼测试的**场景缺陷**(真 bug)**
+
+`crates/gvpe-ffi/tests/step_world.rs` 的 `world_path_honors_linear_damping`:
+两个球**放在同一个位置**(`y = 5.0`)⇒ 它们**重合**、互相接触 ⇒ 接触约束给
+速度加冲量 ⇒ 「无阻尼那一路速度**逐位不变**」的前提失效 ⇒ 实测速度从
+`10.0` 变成 `34.12`。
+**上一轮自查只跑了 `cargo test -p gvpe-runtime --test damping`(4 passed),
+既没跑 clippy、也没跑 FFI 的测试** ⇒ 这个缺陷漏网。
+⇒ 修法:两个球**分开**(`y = 5.0` 与 `y = 50.0`,相距 `45 m` ≫ 半径 `0.5`),
+并把这个坑写进代码注释。
+
+> **一条值得记的教训**:「本批的测试都绿」**不等于**「本批的门禁都绿」。
+> 门禁第一轮就抓出 **3 处 clippy 违规 + 1 处场景缺陷** —— 全部是「只跑了自己
+> 刚写的那一个测试」看不见的。**门禁必须整条跑,不能只跑自己刚写的那个测试。**
+
+**测试计数按实测刷新(新旧对照,旧值原文保留在上文 §2.3 与 `README.md` 里)**:
+
+| 口径 | 旧值(2026-12-23,批次 F) | 新值(2026-12-24,批次 G) | 差额 |
+|---|---|---|---|
+| `gvpe-solver`(unit+integration) | 59 | **63** | +4(白盒 `damping_tests`) |
+| `gvpe-runtime`(unit+integration) | 96 | **102** | +6(新文件 `tests/damping.rs` 的 6 条) |
+| `gvpe-ffi`(unit+integration) | 165 | **166** | +1(`world_path_honors_linear_damping`) |
+| 15 个仿真 crate 合计(unit+integration) | 1091 | **1102** | +11 |
+| doc-test | 16 | **16** | 0 |
+| test 可执行体数 | 55 | **56** | +1(新测试文件 `damping.rs`) |
+| `gvpe-trace`(工具层 crate) | 86 | **86** | 0 |
+| **workspace passed** | **1193** | **1204** | **+11** |
+| ignored / failed | 2 / 0 | **2 / 0** | 0 |
+
+**两组合逐位一致(实测)**:第三轮门禁里 `--all-features` 与 `--no-default-features`
+**各自实测都是 1204 passed / 0 failed / 2 ignored** ⇒ `README.md` 那句「两组合
+现已逐位一致」**在本次刷新后仍然成立**。
+
+> **一处差点记错的坑(如实登记)**:中途曾按「日志里已写出的段落」算过一次
+> `--no-default-features` 的总数,得 **1194** —— 那是**日志还没写完**时读的
+> (当时只有 56 个段落,最后是 72 个)⇒ **不是**两组合有差异。
+> ⇒ **教训**:从日志统计计数必须等**该次运行整体结束**再读,否则会读到
+> 一个「部分完成」的快照并据此登记错误结论。
+
+口径与解析方式与批次 F 一致(`README.md` 的「2026-12-23 计数同步」注):从
+**test-all 日志**逐段解析 `test result:` 行;集成测试的二进制名由**测试文件名**
+决定、不含 crate 名 ⇒ 用「`tests/*.rs` 文件名词干 → crate」映射归属(实测各
+stem 互不重复 ⇒ 归属唯一)。`gvpe-trace` 的测试文件在 `tools/gvpe-trace/tests/`
+(不在 `crates/` 下)⇒ 归属时需单独处理。
+
+#### 6.5.16.7 变异对照(闸门必须被证明能变红)
+
+
+
+仓库硬要求:任何回归闸门必须**被证明能变红** —— 「这条测试是绿的」不等于
+「这条测试在守这个修复」(方法论见 §6.5.9.5)。本批逐个**变异实现**、跑相关
+测试、记录红 / 绿,每个变异结束后**逐字节还原**(还原核对 = SHA256 相同)。
+
+| # | 变异 | 实测 | 判定 |
+|---|---|---|---|
+| A | 公式 `1/(1+k·dt)` → `1-k·dt`(线性近似) | solver 白盒 + runtime 场景**双双变红** | ✅ **被抓住** —— 衰减**语义**有闸门 |
+| B | 默认阻尼 `0.0` → `0.01`(`BodyDesc::sphere` / `cube`) | `island_fanout_golden_bits_are_bit_exact` **FAILED**(3 passed / 1 failed) | ✅ **被抓住** —— 「默认无阻尼 ⇒ 既有数值逐位不变」这条契约**有闸门**(123 个逐位黄金常量就是那道闸门) |
+| C | 守卫 `k > 0.0` → `k >= 0.0` | 全绿(4 passed / 3 passed) | ⚪ **等价变异**(不是闸门漏洞):`k == 0` 时衰减因子恒为 `1.0`,而 `v * 1.0` **逐位**等于 `v` ⇒ 行为完全相同 ⇒ 变红与否**不构成**证据。如实登记 |
+| D | 阻尼阶段从「求解之前」挪到「求解之后」 | 见 6.5.16.7.2 | ✅ **被抓住** |
+| E | 删掉阻尼调用（`apply_damping` 整个不调） | 读数立刻变成**无阻尼基线**(`gap = 0.0021796136`、`E = -0.09161538`,与 `k = 0` **逐位相同**) | ✅ **被抓住** —— 这是「变异确实进了二进制」的**对照**(证明那一刻链路是通的) |
+| F | 放开 `add_body` 的负阻尼校验(`< 0.0` → `< -1e30`) | `add_body_rejects_invalid_damping_coefficients` **FAILED**(5 passed / 1 failed) | ✅ **被抓住** —— 「入口拒绝非法阻尼系数」这条契约**有闸门** |
+| G | 撤回 FFI 的 `linear_damping` 转发(`to_runtime_body_desc` 里改回 `0.0`) | `world_path_honors_linear_damping` **FAILED**(21 passed / 1 failed);还原后 22 passed | ✅ **被抓住** —— 「C ABI 的 `linear_damping` 在 world 路径上真的生效」这条契约**有闸门** |
+
+**为什么 B 这一条重要**:它证明「默认 `0.0` ⇒ 既有数值不变」**不是一句口号** ——
+把默认改成 `0.01`,**123 个逐位黄金常量立刻变红**。而这正是本批**不需要重录
+234 个黄金常量**的依据。
+
+##### 6.5.16.7.1 一条**方法论**:「测试是绿的」也可能是「**根本没跑新代码**」
+
+变异 D **第一次**跑出来是**全绿**(读数与未变异**逐位相同**)。复核时发现:
+那次的读数与未变异版本**一位不差** ⇒ 不可能是「差异太小没测出来」⇒ 只可能是
+**跑的是旧二进制**。根因是**本机时钟不稳定**(运行期间日期从 12-23 跳到
+12-24)⇒ cargo 用 **mtime** 判指纹,时钟回跳时它会认为「源码没变」⇒ 沿用旧
+产物。
+
+⇒ **处置**:打完补丁后把文件的 `LastWriteTime` 显式推到**未来**
+(`now + 2h`),cargo 的指纹必然判定「变了」⇒ 强制重建;并且把「**链接成功**」
+变成**显式前置条件**(`cargo test --no-run` 先过,再跑测试),不再让
+`LNK1104` 的链接失败被误读成「断言失败」。
+
+⇒ **这条与 §6.5.9.5 是同一族坑,但更隐蔽**:§6.5.9.5 说的是「测试是绿的 ≠
+它在守这个修复」;本条是「测试是绿的 ≠ **你测的是新代码**」。**任何变异对照
+都必须先证明变异真的进了二进制** —— 本批用「**删掉阻尼调用**」的变异做
+对照:删掉后读数立刻变成**无阻尼基线**(`gap = 0.0021796136`、
+`E = -0.09161538`,与 `k = 0` 逐位相同)⇒ 证明那一刻链路是通的。
+
+##### 6.5.16.7.2 变异 D 的具体失败断言
+
+**先订正一处(如实登记)**:本节落地时(初稿)的结论是「变异 D ⇒ **绿** ⇒
+『阻尼施加时机』这条决策**目前没有被测试钉住**(依据是物理论证,不是闸门)」。
+**那个结论是错的** —— 它是 §6.5.16.7.1 那条坑的**又一次**发作:那次跑的是
+**旧二进制**(读数与未变异**逐位相同**)。本节按「强制重建 + 链接成功作为显式
+前置条件」的流程重跑,并**补了一个此前不存在的观测量**,结论反转为
+「**被抓住**」。
+
+**「挪到求解之后」不是一个位置,是两个** —— 只测一个会得出错误的结论:
+
+| 形态 | 阻尼施加在 | 物理含义 |
+|---|---|---|
+| **D1** | `solve_partitioned` **之后**(即**位置积分之后**) | 位置推进用的是**未阻尼**的速度 |
+| **D2** | **约束求解之后、位置积分之前** | 位置用阻尼后速度,但**求解器看到的是未阻尼**的速度 |
+
+**D2 才是 6.5.16.2 决策 ② 的论证所指的那个位置**(「放在求解之后 ⇒ 两端阻尼
+系数不同的关节体在子步结束时留下残余相对速度」)。两个都测。
+
+**读数表**(600 帧,§2.4 同参场景;`gap` = 最大枢轴间隙(**位置**口径),`relvel`
+= 最大枢轴相对速度(**速度**口径,XY 分量),末帧 `seg2` 的位模式):
+
+| 实现 | `gap`(m) | `relvel`(m/s) | 末帧 `seg2` 线速度 `x` | 末帧 `seg2` 角速度 `z` |
+|---|---|---|---|---|
+| **本实现**(求解前阻尼) | `0.00096067024` | `0.020928219` | `0xba408735` | `0xb9ab9275` |
+| D1(积分后) | `0.00096067024`(**逐位相同**) | **`0.053793713`** | **`0xba3eefe0`** | **`0xb9aa2776`** |
+| D2(求解后、积分前) | **`0.0011324368`** | `0.020928220`(几乎相同) | **`0xba40a85f`** | **`0xb9a9d281`** |
+
+**三条读法**:
+
+1. **位置口径抓不到 D1** —— `gap` 在 D1 下与本实现**逐位相同**。这正是初稿判
+   「D 不可区分」的直接原因之一。
+2. **速度口径抓不到 D2** —— `relvel` 在 D2 下与本实现只差最后一位
+   (`0.020928220` vs `0.020928219`)。D2 确实改了位置(`gap` 变了 1.18 倍),
+   但**速度残差**几乎不变。
+3. **末帧速度的位模式两个都抓得住** —— D1 / D2 的 `seg2` 线速度 `x` 与本实现
+   **逐位不同**。
+
+⇒ 结论:**「施加时机」这条决策现在有闸门**(④ 位模式 + ⑤ 枢轴相对速度),
+不再是「只有物理论证」。
+
+**实测变异运行结果**(每次都:改完源码把 mtime 推到未来强制重建 → 先
+`cargo test --no-run` 确认**新二进制真的链接成功** → 再跑测试 → 跑完逐字节
+还原并核对 SHA256):
+
+| 变异 | 预期 | 实测 | 变红的断言 |
+|---|---|---|---|
+| D1 | 红 | ✅ **红**(4 passed / 2 failed) | `damped_case_final_velocity_is_bit_exact`(左 `3124686816` = `0xba3eefe0` ≠ 右 `3124791093` = `0xba408735`)+ `mixed_damping_keeps_the_joint_velocity_constraint` |
+| D2 | 红 | ✅ **红**(5 passed / 1 failed) | `damped_case_final_velocity_is_bit_exact`(左 `3124799583` = `0xba40a85f` ≠ 右 `3124791093` = `0xba408735`) |
+| F(放开 `add_body` 的负阻尼校验) | 红 | ✅ **红**(5 passed / 1 failed) | `add_body_rejects_invalid_damping_coefficients` |
+| G(撤回 FFI 的 `linear_damping` 转发) | 红 | ✅ **红**(21 passed / 1 failed) | `world_path_honors_linear_damping`(还原后 **22 passed**) |
+| 还原后复验 | 绿 | ✅ **绿**(6 passed) | ——(还原后 `world.rs` 的 SHA256 与变异前**一致**) |
+
+##### 6.5.16.7.3 一条方法论:「时机」这类决策要挑**对**的可观测量
+
+上面的读数表说明一件容易被忽略的事:**同一条「时机」决策,不同的可观测量能
+抓住的变异根本不同** —— 位置口径抓 D1 抓不到、速度口径抓 D2 抓不到,只有
+**末帧状态的位模式**两个都抓得住。
+
+⇒ **可复用的做法**:当一条设计决策**没有现成的可观测量**能区分它时,先做
+「**形态枚举 + 观测量枚举**」的交叉实验(本例:2 个变异形态 × 4 个观测量),
+用实测读数**挑出能区分的观测量**,再把它写成闸门。**不要**用「现有测试是绿
+的」来回答「这条决策有没有闸门」—— 那是两个不同的问题。
+
+⇒ **另一条**:变异要按**语义**枚举,不是按**代码行**枚举。「挪到求解之后」
+在代码上有两个落点(积分之后 / 求解后积分前),**只测一个会得出错误的结论**。
+
+#### 6.5.16.8 本批**未**做的事
+
+- **未**给 C ABI 加**角阻尼**字段(`GvpeBodyDesc` 仍只有 `linear_damping`)
+  ⇒ 角阻尼只能从 Rust 侧用;加字段是 **ABI 变更**(要改 `gvpe.h` 与
+  `header_abi_sync` 的布局快照)⇒ 留给单独的 ABI 批次;
+- **未**改 `gvpe-dynamics` 与 `gvpe-ffi` 既有两条阻尼路径的**行为**(只是让
+  FFI 的 world 路径**遵从**它本来就有的 `linear_damping`)⇒ 简单路径
+  `GVPE_STEP_FLAG_APPLY_DAMPING` 的语义与开关**一律不变**;
+- **未**给阻尼做「按材质/表面」的分级(那是 v0.4+ 的材料模型的事);
+- **未**把「默认阻尼非零」作为选项提供(改默认 ⇒ 改全部既有数值 ⇒ 必须重录
+  黄金常量;要做也是**单独**批次);
+- **未**重录任何黄金常量(实测**不需要**:默认 `0.0` ⇒ 逐位 no-op);
+- **未** push(按约定需发布负责人明确授权)。
 
 

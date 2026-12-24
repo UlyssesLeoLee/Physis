@@ -40,6 +40,14 @@ pub struct RigidBody {
     /// 主轴对齐对角惯性张量倒数 `[I_xx^-1, I_yy^-1, I_zz^-1]`。
     /// 静态体为 `[0, 0, 0]`。
     pub inv_inertia_diag: [f32; 3],
+    /// 线性阻尼系数（单位 `1/s`）；`0.0` = 无阻尼。
+    ///
+    /// 衰减因子按 [`Solver::apply_damping`](crate::Solver::apply_damping) 的
+    /// `1 / (1 + k * dt)` 计（`k` = 本值）。**默认 0.0** ⇒ 不施加任何阻尼
+    /// ⇒ 既有全部数值**逐位不变**。
+    pub damping_linear: f32,
+    /// 角阻尼系数（单位 `1/s`）；`0.0` = 无阻尼。语义同上。
+    pub damping_angular: f32,
     /// 累计外力（世界系）；积分前由调用方 push，积分后清零。
     pub accumulated_force: Vec3,
     /// 累计外力矩（世界系）。
@@ -89,6 +97,8 @@ impl RigidBody {
             mass,
             inv_mass,
             inv_inertia_diag: inv_inertia,
+            damping_linear: 0.0,
+            damping_angular: 0.0,
             accumulated_force: Vec3::ZERO,
             accumulated_torque: Vec3::ZERO,
             sleep: SleepState::Active,
@@ -110,6 +120,8 @@ impl RigidBody {
             mass: 0.0,
             inv_mass: 0.0,
             inv_inertia_diag: [0.0; 3],
+            damping_linear: 0.0,
+            damping_angular: 0.0,
             accumulated_force: Vec3::ZERO,
             accumulated_torque: Vec3::ZERO,
             sleep: SleepState::Static,
@@ -123,6 +135,18 @@ impl RigidBody {
     #[must_use]
     pub fn is_static(&self) -> bool {
         self.inv_mass == 0.0
+    }
+
+    /// 设置线 / 角阻尼系数（单位 `1/s`；`0.0` = 无阻尼）。
+    ///
+    /// 衰减因子由 [`Solver::apply_damping`](crate::Solver::apply_damping) 按
+    /// `1 / (1 + k * dt)` 计算 —— 与 `gvpe-dynamics` 的 `apply_damping`、
+    /// `gvpe-ffi` 的 `GVPE_STEP_FLAG_APPLY_DAMPING` **同一套语义**。
+    ///
+    /// 负值按「无阻尼」处理（`Solver::apply_damping` 只在 `k > 0.0` 时施加）。
+    pub const fn set_damping(&mut self, linear: f32, angular: f32) {
+        self.damping_linear = linear;
+        self.damping_angular = angular;
     }
 
     /// 当前 `Transform`。

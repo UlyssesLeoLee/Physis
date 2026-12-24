@@ -88,6 +88,21 @@ pub struct BodyDesc {
     pub lin_vel: Vec3,
     /// 初始角速度（弧度/秒）。
     pub ang_vel: Vec3,
+    /// 线性阻尼系数（单位 `1/s`）；`0.0` = 无阻尼。
+    ///
+    /// 衰减按指数近似 `1 / (1 + k * dt)` 施加，**在约束求解之前**（见
+    /// `gvpe_solver::Solver::apply_damping` 的文档）。**默认 `0.0`** ⇒ 不施加
+    /// 任何阻尼 ⇒ 既有全部数值**逐位不变**。
+    ///
+    /// **（2026-12-23）** 非有限或为负 ⇒ [`World::add_body`] 报
+    /// [`RuntimeError::InvalidShape`]。求解器侧的守卫是 `k > 0.0` ⇒ 负值会被
+    /// **静默当成无阻尼**（「以为加了阻尼、实际没加」），故在入口就报错。
+    pub damping_linear: f32,
+    /// 角阻尼系数（单位 `1/s`）；`0.0` = 无阻尼。语义同上。
+    ///
+    /// **（2026-12-23）** 非有限或为负 ⇒ [`World::add_body`] 报
+    /// [`RuntimeError::InvalidShape`]（理由同 [`damping_linear`](Self::damping_linear)）。
+    pub damping_angular: f32,
 }
 
 impl BodyDesc {
@@ -108,6 +123,8 @@ impl BodyDesc {
             inertia_diag: inertia,
             lin_vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
+            damping_linear: 0.0,
+            damping_angular: 0.0,
         }
     }
 
@@ -129,6 +146,8 @@ impl BodyDesc {
             inertia_diag: inertia,
             lin_vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
+            damping_linear: 0.0,
+            damping_angular: 0.0,
         }
     }
 
@@ -143,6 +162,24 @@ impl BodyDesc {
     #[must_use]
     pub const fn with_angular_velocity(mut self, w: Vec3) -> Self {
         self.ang_vel = w;
+        self
+    }
+
+    /// 设置线 / 角阻尼系数（单位 `1/s`；`0.0` = 无阻尼）。
+    ///
+    /// 衰减按指数近似 `1 / (1 + k * dt)` 施加，**在约束求解之前** ——
+    /// 见 `gvpe_solver::Solver::apply_damping` 的文档（为什么必须在求解之前：
+    /// 两端阻尼系数不同的关节体才不会在子步结束时留下残余相对速度）。
+    ///
+    /// **默认 `0.0`** ⇒ 不施加任何阻尼 ⇒ 既有全部数值**逐位不变**。
+    ///
+    /// **（2026-12-23）** 负值 / 非有限值**不会**在这里报错，而是在
+    /// [`World::add_body`] 处被拒（[`RuntimeError::InvalidShape`]）——
+    /// 构造器保持 `const`、零成本；校验统一放在入口。
+    #[must_use]
+    pub const fn with_damping(mut self, linear: f32, angular: f32) -> Self {
+        self.damping_linear = linear;
+        self.damping_angular = angular;
         self
     }
 }
@@ -982,6 +1019,11 @@ impl World {
     /// 失败条件（不 panic）：形状规格不合法（[`RuntimeError::InvalidShape`]）、
     /// 位姿 / 速度含 `NaN`（[`RuntimeError::InvalidShape`]）、
     /// 质量非有限、body 数超 `u32::MAX`。
+    ///
+    /// **（2026-12-23）** 新增失败条件：**阻尼系数非有限或为负**
+    /// （[`RuntimeError::InvalidShape`]）。理由见
+    /// [`BodyDesc::damping_linear`] —— 求解器把 `k <= 0` 当成无阻尼，
+    /// 入口不拦就等于「静默丢弃用户以为已经设上的阻尼」。
     pub fn add_body(&mut self, desc: BodyDesc) -> Result<u32, RuntimeError> {
         if !desc.shape.is_valid() {
             return Err(RuntimeError::InvalidShape(
@@ -997,6 +1039,17 @@ impl World {
         }
         if !desc.mass.is_finite() {
             return Err(RuntimeError::InvalidShape("质量非有限"));
+        }
+        // 阻尼系数：**非有限或为负**都拒绝（2026-12-23）。
+        //
+        // 求解器侧的守卫是 `k > 0.0` ⇒ 负阻尼会被**当成无阻尼静默丢弃**。
+        // 那是「用户以为加了阻尼、实际没加」⇒ 宁可报错。
+        // 非有限则更糟：`1/(1+k*dt)` 会算出 `NaN` 并污染整个 body 的速度。
+        if !desc.damping_linear.is_finite() || desc.damping_linear < 0.0 {
+            return Err(RuntimeError::InvalidShape("线性阻尼系数非有限或为负"));
+        }
+        if !desc.damping_angular.is_finite() || desc.damping_angular < 0.0 {
+            return Err(RuntimeError::InvalidShape("角阻尼系数非有限或为负"));
         }
         if self.order.len() >= u32::MAX as usize {
             return Err(RuntimeError::BodyCountOverflow {
@@ -1024,6 +1077,10 @@ impl World {
         };
         body.lin_vel = desc.lin_vel;
         body.ang_vel = desc.ang_vel;
+        // 阻尼系数**跟着 body 走**（存在 `RigidBody` 上），而不是另开一张平行
+        // 的表 —— 后者要额外维护「稠密索引 ↔ 槽位」的同步，是本仓吃过的亏
+        // （见 `World::order` 的注释：索引域错配会静默改错 body）。
+        body.set_damping(desc.damping_linear, desc.damping_angular);
 
         let index = self.order.len() as u32;
         self.order.push(handle);
@@ -1396,6 +1453,10 @@ impl World {
         canonicalize_manifolds(&mut self.manifolds);
         self.build_islands(stats);
         self.apply_gravity();
+        // 阻尼（`KNOWN_GAPS` #13）：**在约束求解之前**施加 ⇒ 求解器看到的是
+        // 阻尼后的速度 ⇒ 子步结束时关节约束仍被满足（两端阻尼系数不同时尤其
+        // 重要）。默认 `k = 0` ⇒ 本步是**逐位 no-op** ⇒ 既有数值不变。
+        self.solver.apply_damping(&mut self.bodies);
         self.build_rows(h, stats);
         self.solve_partitioned(stats)?;
         self.wake_unsupported();

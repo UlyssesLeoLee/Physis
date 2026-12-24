@@ -787,6 +787,86 @@ fn set_inertia_validates_arguments() {
     gvpe_ffi_runtime_destroy(h);
 }
 
+// ============================================================================
+// E. 阻尼：world 路径必须遵从 C ABI 的 `linear_damping`
+// ============================================================================
+
+/// `linear_damping` 必须在 **world 路径**上真正生效。
+///
+/// **它此前被静默丢弃**：`BodyState` 带着 `damping_linear`，但
+/// `to_runtime_body_desc` 没有把它搬进 world 的 body ⇒ world 路径
+/// （`gvpe_ffi_step_world`，也就是**唯一**跑碰撞与关节求解的那条路径）
+/// 上阻尼**不可达**。本批把它接上 ⇒ 这里钉住它确实生效。
+///
+/// **场景选「零重力 + 纯初速度」**：速度的唯一变化来源就只剩阻尼 —— 若场景
+/// 里还有重力或接触，衰减与别的效应就分不开了。
+///
+/// **单变量对照**：同一场景两个 body，**只改 `linear_damping`**。
+#[test]
+// **为什么显式 `allow(clippy::suboptimal_flops)`**:实现用的**正是**
+// `k.mul_add(dt, 1.0)`(融合乘加)。若照 clippy 的建议把闭式也改成 `mul_add`,
+// 这条断言就变成「实现等于它自己」⇒ 钉不到任何东西。**闭式必须与实现写法
+// 不同**,这正是本断言的意义所在。
+#[allow(clippy::suboptimal_flops)]
+fn world_path_honors_linear_damping() {
+    const K: f32 = 0.5;
+    const DT: f32 = 1.0 / 60.0;
+    const SUBSTEPS: u32 = 4;
+
+    let h = gvpe_ffi_runtime_create();
+    assert!(!h.is_null(), "runtime_create 应返回非空句柄");
+    assert_eq!(
+        gvpe_ffi_set_gravity(h, 0.0, 0.0, 0.0),
+        0,
+        "set_gravity 应成功"
+    );
+
+    let mut desc = sphere_desc(5.0);
+    desc.linear_damping = K;
+    let damped_idx = add(h, &desc);
+    // **两个球必须分开放**（相距 `45 m` ≫ 半径 `0.5`）—— 否则它们**重合**、
+    // 互相接触 ⇒ 接触约束会给速度加冲量 ⇒ 「无阻尼那一路速度逐位不变」的前提
+    // 直接失效（**实测踩过**：两球同位时速度从 `10.0` 变成 `34.12`）。
+    let plain_idx = add(h, &sphere_desc(50.0));
+
+    let v0 = GvpeVelocity {
+        linear: [10.0, 0.0, 0.0],
+        angular: [0.0; 3],
+    };
+    for idx in [damped_idx, plain_idx] {
+        assert_eq!(
+            gvpe_ffi_body_set_velocity(h, idx, ptr::from_ref(&v0)),
+            0,
+            "set_velocity 应成功"
+        );
+    }
+
+    run(h, &params(DT, SUBSTEPS, 12), 1);
+
+    let damped_v = read_velocity(h, damped_idx).linear[0];
+    let plain_v = read_velocity(h, plain_idx).linear[0];
+
+    // 无阻尼那一路必须**逐位不变**：零重力、无接触 ⇒ 没有别的机制能改速度。
+    assert_eq!(
+        plain_v.to_bits(),
+        10.0f32.to_bits(),
+        "无阻尼的 body 速度不该被改动（前提失效 ⇒ 场景里混进了别的效应）"
+    );
+
+    // 有阻尼那一路按 `1/(1+k*h)` **逐子步**衰减（`h = dt / substeps`）。
+    let h_step = DT / SUBSTEPS as f32;
+    let mut expect = 10.0_f32;
+    for _ in 0..SUBSTEPS {
+        expect /= 1.0 + K * h_step;
+    }
+    assert!(
+        (damped_v - expect).abs() <= 1.0e-5 * expect,
+        "world 路径的 linear_damping 未生效：实测 {damped_v}，期望 {expect}"
+    );
+
+    gvpe_ffi_runtime_destroy(h);
+}
+
 /// `set_velocity` 注入的速度会被帧循环消费（不是只在 `gvpe_ffi_step` 生效）。
 #[test]
 fn injected_velocity_is_consumed_by_step_world() {

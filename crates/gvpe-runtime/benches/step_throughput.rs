@@ -72,6 +72,8 @@ const fn wall(position: Vec3, half_extents: Vec3) -> BodyDesc {
         inertia_diag: [0.0; 3],
         lin_vel: Vec3::ZERO,
         ang_vel: Vec3::ZERO,
+        damping_linear: 0.0,
+        damping_angular: 0.0,
     }
 }
 

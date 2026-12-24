@@ -574,6 +574,8 @@ fn invalid_shapes_are_rejected_without_panic() {
             inertia_diag: [1.0; 3],
             lin_vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
+            damping_linear: 0.0,
+            damping_angular: 0.0,
         };
         let err = w.add_body(desc).unwrap_err();
         assert!(
@@ -940,6 +942,8 @@ fn convex_hull_geometry_is_accepted() {
             inertia_diag: [0.1, 0.1, 0.1],
             lin_vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
+            damping_linear: 0.0,
+            damping_angular: 0.0,
         })
         .unwrap();
     assert_eq!(w.shape_spec(idx).unwrap(), &hull);

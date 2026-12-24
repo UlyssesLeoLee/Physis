@@ -198,6 +198,14 @@ impl Solver {
     /// 真正按岛 fan-out 的调用方是 `gvpe-runtime` 的 `World::substep`
     /// （`gvpe-runtime` 侧可见），它走的是同样这三步、只是第 2 步按岛切块。
     /// 本方法保持"整份行序一次"的行为，供不需要分块的调用方使用。
+    ///
+    /// **（2026-12-23 追认：阻尼阶段，上面那份「三段结构」清单原文保留）**：
+    /// 那份清单描述的是**加阻尼之前**的顺序。本方法现在在
+    /// [`Solver::solve_rows`] **之前**多了一步 [`Solver::apply_damping`]
+    /// —— 阻尼必须在**求解之前**施加（求解器看到的是阻尼后的速度 ⇒ 子步结束
+    /// 时约束仍被满足），故实际是**四步**：
+    /// `resize_scratch` → `apply_damping` → `solve_rows` → `integrate_and_sleep`。
+    /// 阻尼系数默认 `0.0` ⇒ 该步是**逐位 no-op** ⇒ 既有数值**不变**。
     pub fn solve(&mut self, island: &mut Island, bodies: &mut BodySlab) -> Result<(), SolverError> {
         if bodies.is_empty() {
             return Ok(());
@@ -205,6 +213,9 @@ impl Solver {
         // 三个阶段依次各调一次 —— 与拆分前的顺序逐字一致，见本方法文档
         // 「三段结构」一节。
         self.resize_scratch(bodies);
+        // 阻尼在**求解之前**施加（见 `apply_damping` 的文档）：求解器看到的是
+        // 阻尼后的速度 ⇒ 子步结束时约束仍被满足。`k == 0` 时是逐位 no-op。
+        self.apply_damping(bodies);
         self.solve_rows(&mut island.rows, bodies)?;
         self.integrate_and_sleep(bodies);
         Ok(())
@@ -675,6 +686,65 @@ impl Solver {
                 );
         }
         Ok(())
+    }
+
+    /// 施加阻尼：按指数近似 `1 / (1 + k * dt)` 衰减线速度与角速度。
+    ///
+    /// `k` 取自每个 body 自己的 [`RigidBody::damping_linear`] /
+    /// [`RigidBody::damping_angular`]（单位 `1/s`）。
+    ///
+    /// ## 与仓库其余两条阻尼路径是**同一套语义**
+    ///
+    /// `gvpe-dynamics` 的 `apply_damping` 与 `gvpe-ffi` 的
+    /// `GVPE_STEP_FLAG_APPLY_DAMPING` 都用 `v *= 1 / (1 + k * dt)` 这个指数
+    /// 近似。本方法沿用**同一公式** ⇒ 三条路径对同一个 `k` 给出的结果一致。
+    ///
+    /// ## 为什么必须**在约束求解之前**调用
+    ///
+    /// 阻尼是**速度级**的衰减，而约束求解器是在**当前速度**上算冲量的。若把
+    /// 阻尼放在求解**之后**，两端阻尼系数不同的关节体会在子步结束时留下残余
+    /// 相对速度（约束被阻尼破坏），要到下一子步才被补回来；放在求解**之前**，
+    /// 求解器看到的就是**阻尼后**的速度 ⇒ 子步结束时约束仍被满足。
+    ///
+    /// `gvpe-runtime` 的 `World::substep` 因此在 `apply_gravity` 之后、
+    /// `build_rows` 之前调本方法；[`Solver::solve`] 同样在 `solve_rows` 之前
+    /// 调它 ⇒ 「整份行序一次」与「按岛 fan-out」两条路径的阻尼行为一致。
+    ///
+    /// ## 零阻尼是**逐位 no-op**
+    ///
+    /// `k == 0.0` 时本方法**一个字节都不碰**（连乘法都不做）⇒ 既有全部数值
+    /// —— 包括 234 个逐位黄金常量 —— **不变**。这是「默认无阻尼」这条设计的
+    /// 全部依据。
+    ///
+    /// ## 跳过谁
+    ///
+    /// - **静态体**：`inv_mass == 0`，速度恒为 0，阻尼无意义。
+    /// - **入睡体**：`sleep == Sleeping` 的 body 在 [`Solver::integrate`] 里
+    ///   本就不被积分（位置 / 速度不变）⇒ 在这里改它的速度只会造出一个
+    ///   「无人积分、却被改写」的状态。
+    ///
+    /// `dt` 取自 [`Solver::cfg`] 的 `dt`（由 [`Solver::set_dt`] 设置）；
+    /// `dt <= 0.0` 时本方法是 no-op。
+    pub fn apply_damping(&self, bodies: &mut BodySlab) {
+        let dt = self.cfg.dt;
+        if dt <= 0.0 {
+            return;
+        }
+        for body in bodies.iter_mut() {
+            if body.is_static() || body.sleep == SleepState::Sleeping {
+                continue;
+            }
+            let k = body.damping_linear;
+            if k > 0.0 {
+                let decay = 1.0 / k.mul_add(dt, 1.0);
+                body.lin_vel = body.lin_vel * decay;
+            }
+            let ka = body.damping_angular;
+            if ka > 0.0 {
+                let decay = 1.0 / ka.mul_add(dt, 1.0);
+                body.ang_vel = body.ang_vel * decay;
+            }
+        }
     }
 
     /// 整世界阶段：积分活跃 body（应用 scratch 冲量 + `accumulated_force`），
@@ -1298,5 +1368,159 @@ mod friction_group_tests {
                 row.upper
             );
         }
+    }
+}
+
+/// 阻尼阶段的白盒测试（`KNOWN_GAPS` #13 的能力面）。
+///
+/// 钉住三件事：**语义**（衰减因子是 `1/(1+k·dt)`）、**零阻尼逐位 no-op**
+/// （「默认无阻尼 ⇒ 既有数值不变」这条设计的全部依据）、**跳过谁**
+/// （静态体 / 入睡体）。
+#[cfg(test)]
+mod damping_tests {
+    use super::*;
+
+    /// `dt` 显式给定的求解器（`dt` 是阻尼公式里唯一的因子）。
+    fn solver_with_dt(dt: f32) -> Solver {
+        let mut solver = Solver::new(SolverConfig::default());
+        solver.set_dt(dt);
+        solver
+    }
+
+    /// 造一个动体并写死初速度 / 初角速度。
+    fn dynamic_with_velocity(bodies: &mut BodySlab, v: Vec3, w: Vec3) -> BodyHandle {
+        let (h, _) = bodies.insert_dynamic(1.0, [1.0; 3]).unwrap();
+        let body = bodies.get_mut(h).unwrap();
+        body.lin_vel = v;
+        body.ang_vel = w;
+        h
+    }
+
+    /// 阻尼按指数近似 `1 / (1 + k * dt)` 衰减线速度与角速度。
+    ///
+    /// 断言用的是**独立写出来的闭式** `v0 / (1 + k * dt)`（不是把实现抄一遍）
+    /// ⇒ 它钉的是**语义**，不是「实现恰好等于自己」。
+    ///
+    /// **为什么显式 `allow(clippy::suboptimal_flops)`**:clippy 会把
+    /// `1.0 + 0.5 * DT` 判成「该用 `mul_add`」—— 而实现用的**正是**
+    /// `k.mul_add(dt, 1.0)`。若照 clippy 的建议改写,这条断言就变成
+    /// **「实现等于它自己」** ⇒ 钉不到任何东西。**闭式必须与实现写法不同**,
+    /// 这正是本测试的意义所在。
+    #[test]
+    #[allow(clippy::suboptimal_flops)]
+    fn apply_damping_decays_linear_and_angular_velocity() {
+        const DT: f32 = 1.0 / 60.0;
+        let solver = solver_with_dt(DT);
+        let mut bodies = BodySlab::new();
+        let h = dynamic_with_velocity(
+            &mut bodies,
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(0.0, 4.0, 0.0),
+        );
+        bodies.get_mut(h).unwrap().set_damping(0.5, 2.0);
+
+        solver.apply_damping(&mut bodies);
+
+        let body = bodies.get(h).unwrap();
+        let expect_v = 10.0 / (1.0 + 0.5 * DT);
+        let expect_w = 4.0 / (1.0 + 2.0 * DT);
+        assert!(
+            (body.lin_vel.x - expect_v).abs() <= 1.0e-6 * expect_v,
+            "线性阻尼衰减不对：实测 {}，期望 {}",
+            body.lin_vel.x,
+            expect_v
+        );
+        assert!(
+            (body.ang_vel.y - expect_w).abs() <= 1.0e-6 * expect_w,
+            "角阻尼衰减不对：实测 {}，期望 {}",
+            body.ang_vel.y,
+            expect_w
+        );
+        // 阻尼是**各向同性的标量缩放** ⇒ 未参与的分量必须逐位不变。
+        assert_eq!(body.lin_vel.y.to_bits(), 0.0f32.to_bits());
+        assert_eq!(body.lin_vel.z.to_bits(), 0.0f32.to_bits());
+        assert_eq!(body.ang_vel.x.to_bits(), 0.0f32.to_bits());
+        assert_eq!(body.ang_vel.z.to_bits(), 0.0f32.to_bits());
+    }
+
+    /// 零阻尼是**逐位 no-op** —— 「默认无阻尼 ⇒ 既有数值不变」这条设计的
+    /// 全部依据就在这一条断言上。
+    #[test]
+    fn zero_damping_is_bit_exact_noop() {
+        const DT: f32 = 1.0 / 60.0;
+        let solver = solver_with_dt(DT);
+        let mut bodies = BodySlab::new();
+        let h = dynamic_with_velocity(
+            &mut bodies,
+            Vec3::new(10.0, -3.5, 0.25),
+            Vec3::new(0.0, 4.0, -1.5),
+        );
+        let before = bodies.get(h).unwrap().clone();
+
+        solver.apply_damping(&mut bodies);
+
+        let after = bodies.get(h).unwrap();
+        assert_eq!(after.lin_vel.x.to_bits(), before.lin_vel.x.to_bits());
+        assert_eq!(after.lin_vel.y.to_bits(), before.lin_vel.y.to_bits());
+        assert_eq!(after.lin_vel.z.to_bits(), before.lin_vel.z.to_bits());
+        assert_eq!(after.ang_vel.x.to_bits(), before.ang_vel.x.to_bits());
+        assert_eq!(after.ang_vel.y.to_bits(), before.ang_vel.y.to_bits());
+        assert_eq!(after.ang_vel.z.to_bits(), before.ang_vel.z.to_bits());
+    }
+
+    /// 静态体与入睡体**不受阻尼影响**。
+    ///
+    /// - 静态体：`inv_mass == 0`，速度恒 0（这里人为写一个非零速度，验证它
+    ///   **不被**改写）。
+    /// - 入睡体：`sleep == Sleeping` 的 body 在 `Solver::integrate` 里本就不被
+    ///   积分 ⇒ 在这里改它的速度只会造出一个「无人积分、却被改写」的状态。
+    #[test]
+    fn static_and_sleeping_bodies_are_skipped() {
+        const DT: f32 = 1.0 / 60.0;
+        let solver = solver_with_dt(DT);
+        let mut bodies = BodySlab::new();
+        let (h_static, _) = bodies.insert_static().unwrap();
+        let h_sleep = dynamic_with_velocity(&mut bodies, Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO);
+        {
+            let body = bodies.get_mut(h_static).unwrap();
+            body.lin_vel = Vec3::new(7.0, 0.0, 0.0);
+            body.set_damping(1.0, 1.0);
+        }
+        {
+            let body = bodies.get_mut(h_sleep).unwrap();
+            body.sleep = SleepState::Sleeping;
+            body.set_damping(1.0, 1.0);
+        }
+
+        solver.apply_damping(&mut bodies);
+
+        assert_eq!(
+            bodies.get(h_static).unwrap().lin_vel.x.to_bits(),
+            7.0f32.to_bits(),
+            "静态体不该被阻尼改写"
+        );
+        assert_eq!(
+            bodies.get(h_sleep).unwrap().lin_vel.x.to_bits(),
+            5.0f32.to_bits(),
+            "入睡体不该被阻尼改写（它在 integrate 里本就不被积分）"
+        );
+    }
+
+    /// 负阻尼按「无阻尼」处理（不外推、也不产生负的能量）。
+    #[test]
+    fn negative_damping_is_treated_as_no_damping() {
+        const DT: f32 = 1.0 / 60.0;
+        let solver = solver_with_dt(DT);
+        let mut bodies = BodySlab::new();
+        let h = dynamic_with_velocity(&mut bodies, Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO);
+        bodies.get_mut(h).unwrap().set_damping(-1.0, -1.0);
+
+        solver.apply_damping(&mut bodies);
+
+        assert_eq!(
+            bodies.get(h).unwrap().lin_vel.x.to_bits(),
+            10.0f32.to_bits(),
+            "负阻尼系数不该被当成有效阻尼"
+        );
     }
 }

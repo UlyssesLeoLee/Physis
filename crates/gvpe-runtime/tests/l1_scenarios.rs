@@ -87,6 +87,8 @@ const fn wall(position: Vec3, half_extents: Vec3) -> BodyDesc {
         inertia_diag: [0.0; 3],
         lin_vel: Vec3::ZERO,
         ang_vel: Vec3::ZERO,
+        damping_linear: 0.0,
+        damping_angular: 0.0,
     }
 }
 
@@ -508,6 +510,8 @@ fn rod(position: Vec3, half_extents: Vec3, mass: f32) -> BodyDesc {
         inertia_diag: box_inertia(half_extents, mass),
         lin_vel: Vec3::ZERO,
         ang_vel: Vec3::ZERO,
+        damping_linear: 0.0,
+        damping_angular: 0.0,
     }
 }
 
@@ -616,6 +620,18 @@ fn rod_energy(position: Vec3, lin_vel: Vec3, ang_vel: Vec3, inertia: [f32; 3], m
 /// `apply_damping` 与 FFI 的 `GVPE_STEP_FLAG_APPLY_DAMPING` 走的是**另一条**
 /// 积分路径，不经过关节求解器）⇒ 理想摆会永远摆下去。**这本身是正确的物理**，
 /// 缺的是阻尼能力而不是铰链能力，已登记为独立缺口（`KNOWN_GAPS` #13）。
+///
+/// **（2026-12-23 追认，上文原文保留，事实以本块为准）**：上面说的「不可达」是
+/// **修前**的状态 —— 阻尼能力已接进生产路径（`gvpe-runtime` `KNOWN_GAPS` #13
+/// **已关闭**）：`BodyDesc` 新增 `damping_linear` / `damping_angular`（单位
+/// `1/s`，**默认 `0.0`**），`World::substep` 在**约束求解之前**按
+/// `v *= 1/(1+k·dt)` 施加 ⇒ **「最终静止」现在可达**（实测见
+/// `crates/gvpe-runtime/tests/damping.rs`）。
+///
+/// **本文件这条锚点的口径不变**：它仍然是**无阻尼的对照组** —— 断言「摆动
+/// 符合单摆物理」（理想摆能量守恒）。「最终静止」由那个新文件里的**带阻尼**
+/// 场景单独断言（同一场景、**只改阻尼系数**的单变量对照）⇒ 两条合起来才是
+/// §2.4 的完整兑现。
 #[test]
 // `too_many_lines` 豁免：本条是 §2.4 的**单一场景锚点**，体量来自「构造 →
 // 逐帧测量 → 逐条断言」这条**直线流程**（测量循环里每个量都要现场取样，

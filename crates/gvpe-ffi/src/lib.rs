@@ -1012,6 +1012,16 @@ impl RuntimeInner {
             inertia_diag: state.inertia_diag,
             lin_vel: state.linear_velocity,
             ang_vel: state.angular_velocity,
+            // **（2026-12-23）**：C ABI 的 `linear_damping` 此前在 **world 路径**
+            // 上被**静默丢弃** —— `BodyState` 带着它，但 `to_runtime_body_desc`
+            // 没有把它搬进 world 的 body ⇒ 世界路径的阻尼能力**不可达**。
+            // 现在搬运过去 ⇒ world 路径**遵从**该字段（与简单路径
+            // `GVPE_STEP_FLAG_APPLY_DAMPING` 同一套 `1/(1+k*dt)` 语义）。
+            //
+            // **角阻尼 C 侧无字段** ⇒ 这里恒为 `0.0`（无角阻尼）；Rust 侧
+            // `gvpe_runtime::BodyDesc::damping_angular` 有完整的角阻尼能力。
+            damping_linear: state.damping_linear,
+            damping_angular: 0.0,
         }
     }
 
