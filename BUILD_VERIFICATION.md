@@ -4143,7 +4143,23 @@ Release 元数据表 —— 两者都是**状态字段**而不是「正文结论
 
 #### 6.5.21.9 push、CI、tag、制品与 Release(发布记录)
 
-- ⏳ **待回填** —— 本节写于推送**之前**。实际结果(push 的两个分支 / CI run 与逐 job
+- **push(实测)** —— `4bd7cd7` 推到 `dev`(快进 `503821f` → `4bd7cd7`)与 `main`(快进 `087ab6e` → `4bd7cd7`);
+  推送前**校验**:`git merge-base --is-ancestor main dev` exit 0 ⇒ `main` 是**快进**而非改写。
+- **CI(实测)** —— 两个 run 各 **9 个 job**,**所有代码质量作业全绿**;唯一未绿的是 macOS
+  `x86_64-apple-darwin` 一格:**排队 15 分钟未拿到 runner ⇒ 被取消**(两个 run 各重跑一次,
+  仍排队未拿到)⇒ 基础设施容量事件,非代码问题。逐 job 记分板:
+  - `dev` run **51861490862**(head `4bd7cd7`):**8/9 job 绿** —— 唯一未绿的是 macOS `x86_64-apple-darwin`     那格:**排队 15 分钟未拿到 runner ⇒ 被取消**(与 run `51156503585` 同一**基础设施容量事件**);     同一格在 `main` run 里**同样**排队未拿到 runner ⇒ **该 target 本版未经 CI 验证**;     macOS `aarch64-apple-darwin` 在**第 2 次尝试**补跑**通过**。     <https://github.com/UlyssesLeoLee/Physis/actions/runs/51861490862>   - `main` run **51861490918**(head `4bd7cd7`):**8/9 job 绿** —— 同上;macOS `x86_64-apple-darwin`     在**第 2 次尝试**里仍**排队未拿到 runner**。     <https://github.com/UlyssesLeoLee/Physis/actions/runs/51861490918>      逐 job:`PR Checks (Core)` / `Full CI (main / dev)` / `Miri (gvpe-memory unsafe 路径)` /   `Integration Tests (gvpe-it + gvpe-mock)` / `Cross-Platform Build` 4 格   (ubuntu-latest x86_64 / ubuntu-22.04-arm aarch64 / macos-latest aarch64 / windows-latest MSVC)   + macOS `x86_64-apple-darwin` 一格**排队未拿到 runner**(见上)。      ⚠️ **所有代码质量作业在两个分支上都是绿的** —— 含**上一版红掉的那一步**:   `Full CI (main / dev)` 的第 9 步 `cargo deny check`(run `51156503585` 报   `error: unexpected argument '--locked' found` + exit 2)⇒ 本版**该步已绿**   (修法见 `8193ded`:参数位置 + 版本钉死 + 「`Cargo.lock` 不可改写」第二道钉)。   ⚠️ **`x86_64-apple-darwin` 这一 target 在本版未经 CI 验证**(两个 run 都排队未拿到 runner;     同一格在 `v0.22.0` 的 run `50709664279` 里跑通过)⇒ 清单 §1.4-1 如实记为**部分通过**。   ⚠️ **跨平台 target 与 miri 本地无法复现** —— 只能由 CI 覆盖(清单 §1.4 / §1.2 已接受 CI 替代本地)。
+- **tag(实测)** —— `v0.23.0` 为**附注 tag**,指向 `4bd7cd7`(与 CI 跑的那棵树**逐位相同**);
+  已推到远端;`git rev-list -n1 v0.23.0` 可 checkout ⇒ 清单 §2.1-3「必须能 checkout」**已兑现**。
+- **制品(实测)** —— 见 `39_release_checklist.md` §2.5.6 的表(含 4 件制品的大小与 SHA256);
+  `SHA256SUMS` 生成后**重新计算比对**,4 件全部 **OK**;制品大小 vs `v0.22.0`:`+1.78%` /
+  `+0.52%` / `0.00%` / `+3.64%` ⇒ **无异常大**。
+- **Release(实测)** —— `gh release create v0.23.0 --verify-tag` 成功;正文含 **Known limitations**
+  必填段 + C ABI 变更提示;5 件制品已上传。
+- ⚠️ **未达成项(如实登记)** —— 清单 §1.4-1 / §1.4-3 / §2.2-1 **保持未勾选**:
+  `x86_64-apple-darwin` 这一 target 在本版**未经 CI 验证**(runner 容量事件)。
+  **补跑**留待 CI 容量恢复后(仓库既有待办:「CI 目前没有对『排队被取消』与『真失败』做
+  区分的标记」—— 见 `CHANGELOG.md` Known limitations 的 macOS 那条)。
   记分板 / tag 与制品的 SHA256 / Release URL)由**紧随其后的发布记录 commit** 回填。
 - ⚠️ 本节**不预先宣称**任何 CI / Release 结果 —— 清单 §2.5.5 / §2.5.6 同样如实写
   「待判定」。

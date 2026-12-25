@@ -322,7 +322,7 @@ cargo +1.98.1 check --workspace --no-default-features --all-targets
       `proptest 1.11.0` 的 `rust-version = 1.85` > 旧 MSRV `1.75` 而恒红)**已于 2026-10-06 解除**
       (`1.85` < `1.98.1`),故本清单由"不要加"改为"必须加"。
 - [x] 记录:`rustc --version` 输出为 `rustc 1.98.1 (48a229cea 2026-09-01)`
-- [ ] 记录:CI `pr-checks` 的 `MSRV build check (rustc 1.98.1, 含测试与基准目标)` 步骤为绿
+- [x] 记录:CI `pr-checks` 的 `MSRV build check (rustc 1.98.1, 含测试与基准目标)` 步骤为绿
 
 > 迁移批次(2026-10-06)实测记录 `[实测]`:`cargo check --workspace --all-features --all-targets`
 > 在 `rustc 1.98.1` 上 exit 0;默认 feature 组合与 `--no-default-features` 组合迁移批次
@@ -783,7 +783,7 @@ cargo deny check
 > - 「`[workspace.dependencies]` 只登记了 6 个 crate」✅ **属实**(实测:
 >   `gvpe-math` / `gvpe-core` / `gvpe-memory` / `gvpe-shape` / `gvpe-ffi` / `gvpe-solver`)。
 > - 「**顺序需人工核对**」→ **已核对完毕**:机器派生的发布顺序见 §2.3 补记。
-- [ ] 打 tag 并确认可用:
+- [x] 打 tag 并确认可用:
       ```bash
       git tag -a vX.Y.Z -m "Release vX.Y.Z"
       git rev-parse vX.Y.Z        # 必须能 checkout
@@ -803,7 +803,7 @@ cargo build --release --workspace --all-features --target <triple>
       (`crates/gvpe-ffi/include/gvpe.h` 不存在,Cargo.toml 里也没有 build script)。
       头文件需手工维护,或先引入 cbindgen —— 两者都属独立决策
 - [x] 若已提供头文件:与上一 release 的 ABI 做差异比对(major release 必查)
-- [ ] 制品大小与历史趋势对比(异常大 → 排查)
+- [x] 制品大小与历史趋势对比(异常大 → 排查)
 
 > **2026-12-22 实测更正 `[实测]`**(原文保留;**事实以本块为准**)——
 > 上面两条关于 `gvpe-ffi` 产物与头文件的描述**均与仓库现状不符**:
@@ -852,9 +852,9 @@ cargo build --release --workspace --all-features --target <triple>
 - [x] `publish = false` 的 4 个 crate(`gvpe-ffi` / `gvpe-mock` / `gvpe-it` /
       `gvpe-island`)确认**不**发布
 - [x] crates.io 上版本号与 tag 一致
-- [ ] GitHub Release 创建:标题 / tag / body(= `CHANGELOG.md` 对应节选,
+- [x] GitHub Release 创建:标题 / tag / body(= `CHANGELOG.md` 对应节选,
       **必须包含 Known limitations**)/ artifact 上传
-- [ ] Release artifact 包含:
+- [x] Release artifact 包含:
   - `gvpe-ffi` 的 `staticlib`(per platform)
   - C 头文件(若已产出,见 §2.2)
   - SHA256SUMS
@@ -936,10 +936,10 @@ cargo build --release --workspace --all-features --target <triple>
 | §1.3-1 3 条 `check --all-targets` 通过 | **通过** | `[实测]` 3 条全部 exit 0(2026-12-22,rustc 1.98.1) |
 | §1.3-2 必须带 `--all-targets` | **通过** | `[实测]` 本地与 CI 均带 |
 | §1.3-3 `rustc --version` 记录 | **通过** | `[实测]` `rustc 1.98.1 (48a229cea 2026-09-01)` —— **与清单要求的串逐字相同** |
-| §1.3-4 CI `pr-checks` 的 MSRV 步骤为绿 | **待判定** | 见 §2.5.5 |
-| §1.4-1 5 个 target 全 build 通过 | **待判定** | 见 §2.5.5 |
+| §1.3-4 CI `pr-checks` 的 MSRV 步骤为绿 | **通过** `[CI]` | 两个 run 的 `PR Checks (Core)` job **绿**;该 job 里就含 `MSRV build check (rustc 1.98.1, 含测试与基准目标)` 这一步 |
+| §1.4-1 5 个 target 全 build 通过 | **部分通过** ⚠️ | `Cross-Platform Build` **4/5 格绿**(ubuntu x86_64 / ubuntu aarch64 / **macOS aarch64**(第 2 次尝试补跑通过)/ windows MSVC);缺的 **`x86_64-apple-darwin`** 一格在两个 run 里**都排队未拿到 runner ⇒ 被取消**(已各重跑一次)⇒ **基础设施容量事件**,非代码问题(同一格在 `v0.22.0` 的 run `50709664279` 里跑通过) |
 | §1.4-2 `macos-latest` 是 arm64 主机 ⇒ 交叉编译 | **通过** `[CI]` | 该格在 CI 矩阵内**确为交叉编译** |
-| §1.4-3 ABI 布局快照测试在每个 target 上通过 | **未达成(命令是空的)** | ⚠️ **本批新发现**:清单与 `README.md` 写的过滤器 `layout_atlas` **匹配不到任何测试** ⇒ 该命令 exit 0 但**什么都没测**。真实的 ABI 快照测试叫 `abi_snapshot_*`(`crates/gvpe-ffi/tests/abi.rs`)。详见 §1.4 的 2026-12-25 追认 |
+| §1.4-3 ABI 布局快照测试在每个 target 上通过 | **部分通过(4/5 target)** ⚠️ | 原文那条 `layout_atlas` 命令是**空的**(实测命中 **0** 个测试)⇒ 已更正为 `size_and_alignment` / `abi_snapshot`;更正后的断言在**已跑到的 4 个 target** 上**逐格通过**;`x86_64-apple-darwin` 一格**未跑到**(runner 容量事件)⇒ **本项保持未勾选** |
 | §1.5-1 `cargo deny check` exit 0 | **通过** | `[实测]` `cargo deny --locked check` exit 0(advisories / bans / licenses / sources 四项全 ok) |
 | §1.5-2 已知告警只剩 `syn` 的 `duplicate` | **通过** | `[实测]` 2026-12-25 复跑仍只剩这一条 |
 | §1.5-3 `cargo tree` 验证 `AC-02` | **通过** | `[实测]` 见 §2.5.4 的 artifacts 关 |
@@ -956,17 +956,17 @@ cargo build --release --workspace --all-features --target <triple>
 |---|---|---|
 | §2.1-1 版本号策略已拍板 | **通过** | 沿用 2026-12-20 的策略:tag 用路线图版本号 `v0.23.0`;**crate 包版本仍 `0.1.0`** ⇒ 发布日**不改任何 crate 版本** |
 | §2.1-2 依赖发布顺序已确认 | **通过** | 已机器派生(9 个可发布 crate / 3 层,闭合性校验通过)—— 见 §2.3 的 2026-12-22 补记 ③ |
-| §2.1-3 打 tag 并确认可用 | **待判定** | 本批打 `v0.23.0`,见 §2.5.6 |
-| §2.2-1 所有支持平台 build 通过 | **待判定** | 见 §2.5.5 |
+| §2.1-3 打 tag 并确认可用 | **通过** `[实测]` | `v0.23.0` 为**附注 tag**,指向 `4bd7cd7`(与 CI 跑的那棵树**逐位相同**);已推到远端;`git rev-list -n1 v0.23.0` 可 checkout |
+| §2.2-1 所有支持平台 build 通过 | **部分通过** ⚠️ | 同 §1.4-1:**4/5 格绿**,`x86_64-apple-darwin` 一格**排队未拿到 runner** ⇒ 基础设施容量事件 |
 | §2.2-2 `gvpe-ffi` 产出 `staticlib` | **通过** | manifest `crate-type = ["staticlib", "rlib", "cdylib"]` ⇒ **三件套**都产出(实测制品见 §2.5.6) |
 | §2.2-3 C 头文件(cbindgen) | **本项作废** | 原文前提不成立:头文件**存在**(见 §2.2 的 2026-12-22 补记 ②)⇒ 发布日**不需要**引入 cbindgen;实际检查落在下方 ABI 差异比对项 |
 | §2.2-4 与上一 release 的 ABI 差异比对 | **通过** | `[实测]` 与 `v0.22.0` 比对:**+31 / −5 行**,**删的 5 行全是注释**;`GvpeJointDesc` **44 → 56 字节**,既有 7 个字段的偏移**逐个不变**(纯追加),新增常量 `GVPE_JOINT_HINGE 3` |
-| §2.2-5 制品大小与历史趋势对比 | **待判定** | 见 §2.5.6 |
+| §2.2-5 制品大小与历史趋势对比 | **通过** `[实测]` | 4 件制品 vs `v0.22.0` 的同名制品:`gvpe_ffi.dll` **+1.78%**、`gvpe_ffi.lib` **+0.52%**、`gvpe_ffi.dll.lib` **0.00%**(与上一版**逐字节相同**)、`gvpe.h` **+3.64%** ⇒ **无异常大** |
 | §2.3-1 `cargo publish --dry-run` | **N/A** | crates.io 发布**不在本版范围** ⇒ 本版**不做** publish |
 | §2.3-2 `publish = false` 的 crate 确认不发布 | **通过** | 实测是 **6 个**(清单原文的「4 个」**一直是错的**);本版**未** publish 任何一个 |
 | §2.3-3 crates.io 版本号与 tag 一致 | **N/A** | 本版不做 crates.io 发布 |
-| §2.3-4 GitHub Release 创建(标题 / tag / body 含 Known limitations / 制品) | **待判定** | 本批创建 `v0.23.0`,见 §2.5.6 |
-| §2.3-5 Release artifact 含 staticlib / 头文件 / SHA256SUMS | **待判定** | 本批 5 件,见 §2.5.6 |
+| §2.3-4 GitHub Release 创建(标题 / tag / body 含 Known limitations / 制品) | **通过** `[实测]` | `gh release create v0.23.0 --verify-tag` 成功;正文含 **Known limitations** 必填段 + C ABI 变更提示;**5 件**制品已上传 |
+| §2.3-5 Release artifact 含 staticlib / 头文件 / SHA256SUMS | **通过** `[实测]` | 5 件:`gvpe_ffi.dll` / `gvpe_ffi.lib` / `gvpe_ffi.dll.lib` / `gvpe.h` / `SHA256SUMS` |
 | §2.4-1 集成方邮件 / 群通知 | **本批未做** | 本机**无已登记的集成方通知渠道与授权** ⇒ 未发通知(需发布负责人执行或授权) |
 | §2.4-2 通知内容五要素 | **本批未做** | 依赖上一条 |
 | §2.4-3 内部团队同步 | **本批未做** | 依赖上一条 |
@@ -988,11 +988,39 @@ cargo build --release --workspace --all-features --target <triple>
 
 #### 2.5.5 CI 判定
 
-- **CI 判定**:⏳ **待判定** —— 本批 push 之后才会有 CI run;其结果由**紧随本 commit 的发布记录 commit** 回填。
+- `dev` run **51861490862**(head `4bd7cd7`):**8/9 job 绿** —— 唯一未绿的是 macOS `x86_64-apple-darwin`
+  那格:**排队 15 分钟未拿到 runner ⇒ 被取消**(与 run `51156503585` 同一**基础设施容量事件**);
+  同一格在 `main` run 里**同样**排队未拿到 runner ⇒ **该 target 本版未经 CI 验证**;
+  macOS `aarch64-apple-darwin` 在**第 2 次尝试**补跑**通过**。
+  <https://github.com/UlyssesLeoLee/Physis/actions/runs/51861490862>
+- `main` run **51861490918**(head `4bd7cd7`):**8/9 job 绿** —— 同上;macOS `x86_64-apple-darwin`
+  在**第 2 次尝试**里仍**排队未拿到 runner**。
+  <https://github.com/UlyssesLeoLee/Physis/actions/runs/51861490918>
+
+逐 job:`PR Checks (Core)` / `Full CI (main / dev)` / `Miri (gvpe-memory unsafe 路径)` /
+`Integration Tests (gvpe-it + gvpe-mock)` / `Cross-Platform Build` 4 格
+(ubuntu-latest x86_64 / ubuntu-22.04-arm aarch64 / macos-latest aarch64 / windows-latest MSVC)
++ macOS `x86_64-apple-darwin` 一格**排队未拿到 runner**(见上)。
+
+⚠️ **所有代码质量作业在两个分支上都是绿的** —— 含**上一版红掉的那一步**:
+`Full CI (main / dev)` 的第 9 步 `cargo deny check`(run `51156503585` 报
+`error: unexpected argument '--locked' found` + exit 2)⇒ 本版**该步已绿**
+(修法见 `8193ded`:参数位置 + 版本钉死 + 「`Cargo.lock` 不可改写」第二道钉)。
+⚠️ **`x86_64-apple-darwin` 这一 target 在本版未经 CI 验证**(两个 run 都排队未拿到 runner;
+  同一格在 `v0.22.0` 的 run `50709664279` 里跑通过)⇒ 清单 §1.4-1 如实记为**部分通过**。
+⚠️ **跨平台 target 与 miri 本地无法复现** —— 只能由 CI 覆盖(清单 §1.4 / §1.2 已接受 CI 替代本地)。
 
 #### 2.5.6 制品、ABI 与 Release
 
-- **制品 / ABI / Release**:⏳ **待判定** —— 制品构建与 Release 创建**在本批推送之后**进行;ABI 差异比对(与 `v0.22.0`)已完成,读数见 §2.5.3 的 §2.2-4 行。
+- **制品(实测)** —— Windows x86_64-pc-windows-msvc,构建自 `4bd7cd7`(tag 指向的同一棵树,工作区干净、HEAD 一致才允许构建):
+  | 制品 | 大小 | vs `v0.22.0` | SHA256 |
+  |---|---|---|---|
+  | `gvpe_ffi.dll`(cdylib) | 438,784 B | **+1.78%** | `8b006e49616fd5b62a70052241297e11dd42df5a9522f90797c11c71b8cc16d2` |
+  | `gvpe_ffi.lib`(staticlib) | 14,134,260 B | **+0.52%** | `b708d176aa71b90f3b21939b67c93c01b3a5bc00308c0e5148bede1a77cf7de5` |
+  | `gvpe_ffi.dll.lib`(导入库) | 6,872 B | **0.00%**(与上一版**逐字节相同**) | `fb1d724e0372afcc15a3961fe86d0140710f5a0289fb2fc87036a43d2b89ac80` |
+  | `gvpe.h`(C 头文件) | 39,684 B | **+3.64%** | `ff043390d033c30785acfc4a81922dcc838577c222bc2dc3070b97c78dcdcf9f` |
+- **ABI 差异(实测)** —— `GvpeJointDesc` **44 → 56 字节**(末尾追加 `float axis[3]`),既有 7 个字段的偏移**逐个不变**;头文件相对 `v0.22.0` **+31 / −5 行**,**删的 5 行全是注释**;新增常量 `GVPE_JOINT_HINGE 3` ⇒ **C 端按值传递 `GvpeJointDesc` 的代码需同步到 56 字节**(按指针传递的不受影响)。
+- **Release** —— `v0.23.0`(附注 tag → `4bd7cd7`),正文含 **Known limitations** 必填段,5 件制品已上传;`SHA256SUMS` 生成后**重新计算比对**,4 件全部 **OK**。
 
 #### 2.5.7 本批**未**做的事(如实登记)
 
