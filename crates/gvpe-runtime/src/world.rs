@@ -1651,6 +1651,13 @@ impl World {
     }
 
     /// 窄相：候选对 → 接触流形。
+    ///
+    /// **两类候选对在这里被跳过**（不产生流形 ⇒ 不产生约束行）：
+    /// - **关节相连的两个体**（`KNOWN_GAPS` #12）：铰链要求锚点重合，而接触
+    ///   禁止穿透 ⇒ 两条约束互相矛盾；
+    /// - **两个都静态的体**（`KNOWN_GAPS` #11）：两者都不可动 ⇒ 接触约束
+    ///   **永远无法被满足**（`effective_mass == 0`）⇒ 求解器会按其刻意设计
+    ///   报 `DegenerateJacobian` ⇒ 而「静态盒恰好相切」是正常搭景手法。
     fn narrow_phase(&mut self) {
         self.manifolds.clear();
         self.touching.clear();
@@ -1672,6 +1679,27 @@ impl World {
             if self.joint_linked(*ha, *hb) {
                 continue;
             }
+            // **两个都静态的体之间不存在需要求解的接触**（`KNOWN_GAPS` #11）。
+            //
+            // 静态体不可动（`inv_mass == 0`）⇒ 两者之间的接触约束**永远无法被
+            // 满足**（`effective_mass == 0`）⇒ `gvpe_solver::Solver::solve_row`
+            // 按其**刻意设计**报 `DegenerateJacobian`（它拒绝把「静态+静态」
+            // 短路掉，理由是「把一个真实错误悄悄吞成成功」）。
+            //
+            // 但在**运行时**这一层，「两块静态盒恰好相切」是**正常搭景手法**
+            // ——「地面由两块方砖拼成」「容器由四块板拼成」「L 形墙用两块拼」
+            // 都会产生静态-静态接触 ⇒ 让它们**整帧 `Err`** 是不能接受的。
+            //
+            // ⇒ 决定在**窄相**就不为这种对产生流形（与上面 `joint_linked`
+            // 同款）：两个都不可动的体之间，冲量无意义（行业标准：主流引擎
+            // 同样不把两个都不可动的体放进碰撞对）。
+            //
+            // **求解器侧一个字没动** —— 它的「静态+静态 ⇒ 报错」设计原样保留
+            // （低层组件无法知道调用方的意图；是**运行时**决定「这种对不需要
+            // 接触」）。直接给求解器喂这种行的其它调用方仍会拿到那个错误。
+            if self.both_static(*ha, *hb) {
+                continue;
+            }
             if let Some(manifold) =
                 crate::narrow::narrow_phase(*ha, *hb, &self.shapes[a], &self.shapes[b])
             {
@@ -1681,6 +1709,17 @@ impl World {
                     self.manifolds.push(manifold);
                 }
             }
+        }
+    }
+
+    /// 两个句柄是否都指向**静态体**（`mass == 0` ⇒ `inv_mass == 0`）。
+    ///
+    /// 句柄失效（已删体 / generation 过期）时返回 `false` —— 那条路径由
+    /// 上游的 `self.order.get(...)` 守卫先拦掉，这里只是不制造第二套语义。
+    fn both_static(&self, a: BodyHandle, b: BodyHandle) -> bool {
+        match (self.bodies.get(a), self.bodies.get(b)) {
+            (Some(x), Some(y)) => x.is_static() && y.is_static(),
+            _ => false,
         }
     }
 

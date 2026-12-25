@@ -91,6 +91,15 @@ const fn wall(position: Vec3, half_extents: Vec3) -> BodyDesc {
 ///
 /// 本容器因此处处留缝：角上 0.2 m、墙底 0.05 m —— 都小于球直径（0.5 m），
 /// 球挤不过去。
+///
+/// **（2026-12-24 追认：这些缝现在**不再必需**）** —— 批次 H 关闭了
+/// `gvpe-runtime` `KNOWN_GAPS` #11（运行时窄相跳过「两端都静态」的候选对）
+/// ⇒ 静态盒**相切**与**互穿**都不再让整帧失败。上面那段「为什么必须留缝」
+/// 是**当时的真实约束**，原文保留；本容器的几何**一个字没改**（留缝不影响
+/// 物理：缝宽小于球径 ⇒ 球本来就挤不过去）⇒ **数值零变化**。
+/// 另：上面引用的特征化测试已改名为
+/// `static_bodies_touching_each_other_no_longer_abort_the_frame`
+/// （**特征化测试翻转成守护测试**）。详见 `BUILD_VERIFICATION.md` §6.5.17。
 fn container() -> Vec<BodyDesc> {
     let thickness = 0.2; // 墙厚
     let half_height = 3.0; // 墙半高
