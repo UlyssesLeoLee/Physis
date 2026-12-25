@@ -254,12 +254,23 @@ fn pile_cfg() -> WorldConfig {
 /// 晶格 + ±0.02 m 抖动（间距 0.56、球直径 0.5 ⇒ 间隙 0.06）既保留了
 /// 「非完美规则」的意图，又保证初始不重叠。
 fn build_pile(count: usize) -> (World, Vec<u32>) {
+    build_pile_with(count, 0.0, 0.0, pile_cfg())
+}
+
+/// 与 [`build_pile`] 完全相同,但给每个球加上**线性 / 角阻尼**(单位 `1/s`),
+/// 并允许换用别的 [`WorldConfig`]。
+///
+/// **`k = 0` ⇒ 逐位 no-op** —— `Solver::apply_damping` 的守卫是 `k > 0.0`
+/// ⇒ 零阻尼**根本不进那个分支** ⇒ 与 [`build_pile`] 的结果**逐位相同**
+/// (这条性质被 `crates/gvpe-runtime/tests/damping.rs` 的「零阻尼逐位恒等」
+/// 白盒测试独立钉住)。
+fn build_pile_with(count: usize, linear: f32, angular: f32, cfg: WorldConfig) -> (World, Vec<u32>) {
     const SP: f32 = 0.56;
     const NX: usize = 10;
     const NZ: usize = 10;
     const JITTER: f32 = 0.02;
 
-    let mut world = World::new(pile_cfg());
+    let mut world = World::new(cfg);
     world.add_body(ground(20.0)).expect("地面");
     for desc in container() {
         world.add_body(desc).expect("墙");
@@ -296,7 +307,10 @@ fn build_pile(count: usize) -> (World, Vec<u32>) {
         let py = base_y + jitter_y;
         idx.push(
             world
-                .add_body(BodyDesc::sphere(Vec3::new(px, py, pz), 0.25, 1.0))
+                .add_body(
+                    BodyDesc::sphere(Vec3::new(px, py, pz), 0.25, 1.0)
+                        .with_damping(linear, angular),
+                )
                 .expect("sphere"),
         );
     }
@@ -386,8 +400,16 @@ fn l1_sphere_pile_500_prunes_and_stays_healthy() {
 /// `cargo test -- --ignored` 会立刻告诉我们「到了没到」。
 ///
 /// 忽略原因见 `33` §9.6。
+///
+/// **2026-12-24 追认（批次 I）**：上面那句「忽略原因见 `33` §9.6」指向的旧归因是
+/// 「这条缺的是**阻尼**」。该归因**已被实测证伪**：阻尼能力落地后
+/// （`gvpe-runtime` `KNOWN_GAPS` #13 关闭），对**同一场景**做阻尼系数单变量扫描
+/// ⇒ 3 秒末入睡数**最多只到 127/500**（`k = 64`），离 500/500 差得很远
+/// ⇒ **阻尼不是解药**；真阻因在**接触求解器侧的残余抖动**（能量在第 90 帧触底
+/// 后回升）。本条的 `#[ignore]` **继续保留**（期望仍是「3 秒后全部入睡」），
+/// 但它的**缺口归因已更正** ⇒ 详见 `33` §9.10 与 `BUILD_VERIFICATION.md` §6.5.18。
 #[test]
-#[ignore = "33 §2.3 要求「稳定 3 秒」；实测 3 秒末仅 66/500 入睡（能力缺口，见 33 §9.6）"]
+#[ignore = "33 §2.3 要求「稳定 3 秒」；实测 3 秒末仅 66/500 入睡（能力缺口，见 33 §9.6；2026-12-24 追认：旧归因「缺的是阻尼」已被实测证伪，真阻因见 33 §9.10）"]
 fn l1_sphere_pile_500_is_stable_for_three_seconds() {
     const N: usize = 500;
     const DT: f32 = 1.0 / 60.0;
@@ -405,6 +427,171 @@ fn l1_sphere_pile_500_is_stable_for_three_seconds() {
     assert_eq!(
         asleep, N,
         "3 秒后应全部入睡（实测 66/500）—— 求解器的静止收敛能力待改进"
+    );
+}
+
+// ───────── §2.3 的阻尼生效性:守护测试 + 特征化测试 ─────────
+
+/// **阻尼在球堆上确实生效** —— 守护测试（guard test）。
+///
+/// ## 这条钉的是什么
+///
+/// 单一变量 = **球的 `damping_linear` / `damping_angular`**(其余一律不动:
+/// 同一场景、同一 [`WorldConfig`]、同一帧数)。
+///
+/// | 量(3 秒末 / 180 帧) | `k = 0` | `k = 64` | 变化 |
+/// |---|---|---|---|
+/// | 最大残余速度 | **2.4817834** m/s | **0.10086746** m/s | **降 24.6×** |
+/// | 速度平方和 `Σ|v|²` | **175.859431** | **0.690461** | **降 255×** |
+/// | 入睡体数 | 66 / 500 | 127 / 500 | +61 |
+///
+/// ## 为什么它**不是**「§2.3 达标」的证明
+///
+/// **实测:`k = 64` 仍然只到 127/500**,离 500/500 差得很远 ⇒ **阻尼不是 §2.3
+/// 「稳定 3 秒」的解药**。这一点由下面的**特征化测试**
+/// (`l1_sphere_pile_500_damping_alone_does_not_reach_stable_three_seconds`)
+/// 单独钉住;本条只钉**正向**的那一半:**阻尼确实接进了生产路径,且在这个
+/// 规模与这个场景确实起作用**。
+///
+/// ## 变异对照(硬要求:闸门必须被证明能变红)
+///
+/// 撤掉 `gvpe-runtime` 里 `World::substep` 对 `Solver::apply_damping` 的调用
+/// ⇒ 本条的「`k = 64` 必须显著快于 `k = 0`」立刻变红 ⇒ 这道闸门真的在守
+/// 「阻尼接进了生产路径」,而不是在测一个恒真的东西。
+#[test]
+fn l1_sphere_pile_500_damping_reduces_residual_velocity() {
+    const N: usize = 500;
+    const DT: f32 = 1.0 / 60.0;
+    const FRAMES: usize = 180;
+
+    // 单一变量:阻尼系数。
+    let (mut world0, idx0) = build_pile_with(N, 0.0, 0.0, pile_cfg());
+    let (mut world64, idx64) = build_pile_with(N, 64.0, 64.0, pile_cfg());
+
+    for _ in 0..FRAMES {
+        world0.step(DT).expect("step");
+        world64.step(DT).expect("step");
+    }
+
+    let mut v0 = 0.0f32;
+    for &b in &idx0 {
+        let (v, _) = world0.velocity(b).expect("velocity");
+        let s = v.length();
+        if s > v0 {
+            v0 = s;
+        }
+    }
+    let mut v64 = 0.0f32;
+    for &b in &idx64 {
+        let (v, _) = world64.velocity(b).expect("velocity");
+        let s = v.length();
+        if s > v64 {
+            v64 = s;
+        }
+    }
+
+    assert!(
+        v64 * 5.0 < v0,
+        "加了阻尼(k=64)后最大残余速度应显著低于无阻尼 —— 实测 v64={v64} vs v0={v0} \
+         ⇒ 阻尼没有接进生产路径?"
+    );
+    assert!(
+        v64 < 0.2,
+        "实测 v64 = {v64}(基线 0.10086746)—— 阻尼的效果比基线差得多"
+    );
+}
+
+/// **§2.3「稳定 3 秒」在阻尼下仍不可达** —— 特征化测试（characterization
+/// test，`#[ignore]`）。
+///
+/// ## 它钉住的是**「阻尼不是解药」**这个事实
+///
+/// 「§2.3 的缺口是阻尼」是仓库里**反复出现**的旧口径（`BUILD_VERIFICATION.md`
+/// §6.5.12.6、`33` §9.6、`39_release_checklist.md` §1.2）。批次 G 把阻尼接进
+/// 生产路径之后，这个假设就**必须被实测检验** —— 检验结果是**否定的**。
+///
+/// 实测（2026-12-24，`substeps = 4` / `iterations = 12` / 500 body / 晶格 +
+/// 微抖动 / 带墙容器、180 帧 = 3 s、`dt = 1/60`）：
+///
+/// | 阻尼 `k`（`1/s`） | 3 s 末入睡 | 最大残余速度 |
+/// |---|---|---|
+/// | 0（默认） | 66 / 500 | 2.4817834 m/s |
+/// | 1 | 71 / 500 | 1.4261125 m/s |
+/// | 16 | 103 / 500 | 0.6539278 m/s |
+/// | 32 | 109 / 500 | 0.33876964 m/s |
+/// | **64** | **127 / 500** | **0.10086746 m/s** |
+///
+/// ⇒ **阻尼确实在耗散**（最大残余速度降 24.6×），但**离 500/500 差得很远**。
+///
+/// ## 更硬的一条证据：能量**触底后回升**
+///
+/// 把时间尺度拉到 600 帧（10 s）、`k = 64`：
+///
+/// | 帧 | 90 | 180 | 270 | 420 | 600 |
+/// |---|---|---|---|---|---|
+/// | `Σ|v|²` | **0.153** | 0.690 | 2.128 | **3.498** | 2.308 |
+/// | 最大速度 | 0.060 | 0.101 | 0.172 | 0.196 | 0.201 |
+///
+/// ⇒ `Σ|v|²` 在第 90 帧**触底**（0.153）后**回升**到 3.498（**23×**），
+/// 最大速度也触底后回升并稳在 **0.20 m/s** ⇒ **求解器在持续注入能量**，
+/// 阻尼的耗散被抵消 ⇒ 真阻因是**接触求解器的残余抖动**，**不是耗散不足**。
+///
+/// ## 本条的两条断言
+///
+/// ① 入睡体数 **≤ 200**（实测 127/500）—— 钉住「阻尼不足以收敛」；
+/// ② `Σ|v|²` 在第 90 帧触底后**回升到 2 倍以上**（实测 0.153 → 0.690，4.5×）
+/// —— 钉住「求解器在注入能量」。
+///
+/// ## 缺陷修好后本条要翻转
+///
+/// 若接触求解器的抖动被修掉（能量不再回升、球堆真正收敛），本条会**变红**
+/// ⇒ 那时按仓内先例把它**翻转**成守护测试并改名。
+#[test]
+#[ignore = "钉住「阻尼不是 §2.3『稳定 3 秒』的解药」这一当前事实；理想行为见 KNOWN_GAPS #15"]
+fn l1_sphere_pile_500_damping_alone_does_not_reach_stable_three_seconds() {
+    const N: usize = 500;
+    const DT: f32 = 1.0 / 60.0;
+    const K: f32 = 64.0;
+
+    let (mut world, idx) = build_pile_with(N, K, K, pile_cfg());
+    let mut sum_v2_at_90 = 0.0f64;
+    let mut sum_v2_at_180 = 0.0f64;
+    for frame in 1..=180usize {
+        world.step(DT).expect("step");
+        if frame != 90 && frame != 180 {
+            continue;
+        }
+        let mut sum_v2 = 0.0f64;
+        for &b in &idx {
+            let (v, _) = world.velocity(b).expect("velocity");
+            let s = v.length();
+            // 刻意拆成两条独立语句:合写成 `sum_v2 += a * a` 会触发 clippy 的
+            // `suboptimal_flops`(它建议改用 `mul_add` = 融合乘加)**改变舍入**)
+            // ⇒ 会让 §9.10.3 / §9.10.4 记录的那些逐位读数失效。
+            // 拆开后与合写**逐位等价**:`a * a` 仍是先算完再与 `sum_v2` 相加。
+            let sq = f64::from(s) * f64::from(s);
+            sum_v2 += sq;
+        }
+        if frame == 90 {
+            sum_v2_at_90 = sum_v2;
+        } else {
+            sum_v2_at_180 = sum_v2;
+        }
+    }
+    let asleep = idx
+        .iter()
+        .filter(|&&b| world.is_sleeping(b).unwrap_or(false))
+        .count();
+    assert!(
+        asleep <= 200,
+        "k={K} 时 3 秒末入睡数应仍远低于 500（实测 127/500）—— 若球堆真的收敛了，\
+         说明「阻尼不是解药」这条结论被推翻 ⇒ 请翻转本测试并同步更新 \
+         `gvpe-runtime` `KNOWN_GAPS` #15 与 `33` §9.10"
+    );
+    assert!(
+        sum_v2_at_180 > sum_v2_at_90 * 2.0,
+        "能量应在第 90 帧触底后回落，实测 frame90={sum_v2_at_90} frame180={sum_v2_at_180} \
+         —— 求解器不再注入能量了？"
     );
 }
 
