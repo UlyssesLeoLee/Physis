@@ -1369,6 +1369,72 @@ mod friction_group_tests {
             );
         }
     }
+
+    /// **零穿透的承载接触拿不到摩擦边界** —— 特征化测试（characterization）。
+    ///
+    /// ## 机制
+    ///
+    /// [`Solver::sync_friction_bounds`] 的接触组识别口径是「接触法向行
+    /// **且** `|bias| > EPSILON` **且** 后两行 `bias == 0`」。而接触法向行的
+    /// `bias` 来自 `-bias_beta · penetration / dt` ⇒ **零穿透 ⇒ `bias == 0`**
+    /// ⇒ **该接触组不被识别** ⇒ 两条摩擦行保持
+    /// [`crate::friction::build_friction_rows`] 给的**零宽度**边界
+    /// （`lower = upper = 0`）⇒ **摩擦冲量恒为 0** ⇒ 该接触**完全没有摩擦**。
+    ///
+    /// ## 为什么它是**独立的**真缺陷
+    ///
+    /// **承载着的接触也可能零穿透**(法向 λ 不为 0、但 `penetration` 恰为 0)
+    /// ⇒ 那时摩擦本该生效、却不生效。实测(2026-12-25,`33` §9.10.9):在
+    /// `33` §2.3 的 500 球球堆上临时去掉这条判据 ⇒ 读数会变(`Σ|v|²` 第 300 帧
+    /// 35.9126 → 35.9218)但 `friction_mu` 仍**逐位无影响** ⇒ 摩擦失效
+    /// **不是**球堆不收敛的唯一原因,却是一条**独立的**真缺陷
+    /// (登记为 `gvpe-solver` `KNOWN_GAPS` #4)。
+    ///
+    /// ## 本条钉住**当前行为**
+    ///
+    /// 它是**特征化测试**(`#[ignore]`):修好之后本条会**变红** ⇒ 那时按仓内
+    /// 先例把它**翻转**成守护测试并改名。
+    #[test]
+    #[ignore = "钉住「零穿透的接触组拿不到摩擦边界」这一当前事实；理想行为见 gvpe-solver KNOWN_GAPS #4"]
+    // 逐位比较是确定性契约：这里断言的就是「边界**精确**是 0」——
+    // 被刷上摩擦界就意味着它不再是 0，不是数值近似。
+    #[allow(clippy::float_cmp)]
+    fn zero_penetration_contact_groups_get_no_friction_bounds() {
+        let mu = 0.5;
+        let solver = Solver::new(SolverConfig {
+            friction: FrictionConfig { mu },
+            ..SolverConfig::default()
+        });
+        let a = BodyHandle::new(0, 0);
+        let b = BodyHandle::new(1, 0);
+        // 法向行：**零穿透** ⇒ bias == 0,但**承载着**(λ_n = 0.4 > 0)。
+        let mut rows = vec![
+            contact_normal_row(a, b, 0.0, 0.4),
+            joint_row(a, b, 0.0),
+            joint_row(a, b, 0.0),
+        ];
+        rows[1].lower = 0.0;
+        rows[1].upper = 0.0;
+        rows[2].lower = 0.0;
+        rows[2].upper = 0.0;
+
+        solver.sync_friction_bounds(&mut rows);
+
+        // 当前行为:零穿透 ⇒ 不被识别 ⇒ 摩擦行仍是**零宽度**(摩擦冲量恒为 0)。
+        // 注意 `λ_n = 0.4` 是**承载着的** ⇒ 摩擦本该拿到 ±μ·|λ_n| = ±0.2。
+        for (i, row) in rows.iter().enumerate().skip(1) {
+            assert_eq!(
+                row.lower, 0.0,
+                "摩擦行 {i} 的下界当前应当仍是 0（零穿透接触组不被识别），实测 {}",
+                row.lower
+            );
+            assert_eq!(
+                row.upper, 0.0,
+                "摩擦行 {i} 的上界当前应当仍是 0（零穿透接触组不被识别），实测 {}",
+                row.upper
+            );
+        }
+    }
 }
 
 /// 阻尼阶段的白盒测试（`KNOWN_GAPS` #13 的能力面）。

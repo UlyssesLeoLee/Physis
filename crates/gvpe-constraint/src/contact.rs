@@ -41,6 +41,11 @@
 //! 故**零穿透接触组**（`bias == 0`）不会被该启发式识别，摩擦行保持
 //! `build_friction_rows` 给出 / 本层 warm-start 写入的边界。
 //! 本 crate 不改 `gvpe-solver`，该行为按现状记录（`lib.rs` `KNOWN_GAPS` #2）。
+//!
+//! **2026-12-25 追认（批次 J）**：上面那句的**编号指向是错的** —— `gvpe-solver`
+//! `KNOWN_GAPS` #2 是「睡眠体行 λ 无界累积」（已于 2026-10-06 关闭），与本条描述的
+//! 行为无关；本条对应的是 **`gvpe-solver` `KNOWN_GAPS` #4**（零穿透的承载接触拿不到
+//! 摩擦边界，2026-12-25 登记）。原文保留不改写。
 
 use gvpe_collision::{ContactManifold, ContactPoint, PenetrationInfo};
 use gvpe_core::BodyHandle;
