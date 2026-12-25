@@ -25,6 +25,18 @@ pub struct WorldConfig {
     pub bias_beta: f32,
 
     /// 库仑摩擦系数 μ。
+    ///
+    /// **2026-12-25 追认（批次 K）**：本字段此前是**死旋钮** —— `World::new` 构造
+    /// `SolverConfig` 时**没带 μ** ⇒ 求解器一直用 `FrictionConfig::default()` 的 0.3
+    /// ⇒ 用户改 μ **什么都不发生**（实测：方块 300 帧位移在 `μ ∈ {0.0, 0.3, 1.0}`
+    /// 三档下**逐位完全相同**）。本批已接上（[`crate::World::new`] 写入 +
+    /// [`crate::World::step`] **每帧**同步 ⇒ 覆盖 [`crate::World::config_mut`] 的
+    /// 运行期改动），**改它现在真的会改变仿真**（实测见
+    /// `crates/gvpe-runtime/tests/friction.rs`）。默认值 **0.3** 与求解器默认值
+    /// **相同** ⇒ **默认路径**的既有数值**逐位不变**;但**非默认 μ 的路径数值会变**
+    /// ⇒ `golden_island_fanout`（场景 μ = **0.5**）的 **123 个逐位黄金常量已按
+    /// 2026-12-25 的修法重录**（详见该文件内的重录追认与
+    /// `BUILD_VERIFICATION.md` §6.5.20.6）。
     pub friction_mu: f32,
 
     /// 参与位置修正的最大穿透深度（米）。`<= 0` 表示不截断。

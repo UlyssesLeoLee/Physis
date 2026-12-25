@@ -824,6 +824,14 @@ impl World {
             solver: Solver::new(SolverConfig {
                 iterations: cfg.iterations,
                 bias_beta: cfg.bias_beta,
+                // 摩擦系数必须**接到求解器** —— `sync_friction_bounds` 按
+                // `μ · |λ_n|` 算摩擦界 ⇒ 求解器里的 μ 才是摩擦强度的唯一入口。
+                // （此前这里漏了 μ ⇒ 求解器一直用 `FrictionConfig::default()`
+                // 的 0.3 ⇒ `WorldConfig::friction_mu` 是个**死旋钮**，
+                // 实测见 `BUILD_VERIFICATION.md` §6.5.20。）
+                friction: gvpe_solver::FrictionConfig {
+                    mu: cfg.friction_mu,
+                },
                 ..SolverConfig::default()
             }),
             islands: Islands::from_contacts(0, &[]),
@@ -1438,6 +1446,10 @@ impl World {
         let h = dt / substeps as f32;
         stats.substeps = substeps;
         self.solver.set_dt(h);
+        // 摩擦系数同步：调用方可以经 [`World::config_mut`] 改 `friction_mu`
+        // （「每步可变」的调用方）⇒ 必须在**每帧**把它推进求解器，
+        // 否则那个旋钮只在构造时生效一次、之后是死的。
+        self.solver.set_friction_mu(self.cfg.friction_mu);
         for _ in 0..substeps {
             self.substep(h, &mut stats)?;
         }
