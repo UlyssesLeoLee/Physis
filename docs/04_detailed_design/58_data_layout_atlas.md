@@ -291,6 +291,18 @@ fn test_layouts() {
 
 CI 必须跑此测试，确保布局不漂移。
 
+> **2026-12-25 追认 `[实测]`(发布日批次 `v0.23.0`)**:上面这段 `fn test_layouts()` 是
+> **设计文档里的代码片段**,**不是仓库里的测试** —— 实测:全工作区
+> `cargo test --workspace --all-features -- --list` 的输出里**没有** `test_layouts`
+> 这个测试 ⇒ 「CI 必须跑此测试」这句**不成立**(它**永远不会红**,也永远不会绿出东西)。
+> 等价的断言**确实存在**,只是名字不同:`size_and_alignment`(`gvpe-math`:`Vec3` /
+> `Quat` / `Mat3` / `Transform` / `Aabb` 的 size + align)与 `abi_snapshot`
+> (`gvpe-ffi`:`GvpeJointDesc` 等结构体的**逐字段偏移**)。
+> ⇒ 同批已把 `README.md` 与发布清单 §1.4 里那条**空门禁**命令
+> (`cargo test --workspace layout_atlas`,实测**命中 0 个测试**)更正为上面两条。
+> ⚠️ 本段原文**保留**;要让「CI 必跑」这句话真正成立,需要**真加**一个叫
+> `test_layouts` 的测试(或改写本节措辞)—— 属**独立批次**。
+
 ## 6. 变更管理
 
 - 任何 `#[repr(C)]` 类型的字段变化 → **Breaking Change**（依 `28_workflow.md` §11.32 + `42_change_request_form.md`）；

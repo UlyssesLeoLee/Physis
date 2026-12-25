@@ -119,6 +119,10 @@ pub struct BodyHandle { ... }
 - **miri 验证**：✅（通过 `cargo +nightly miri test` 验证 `bytes_of` / `from_bytes`）；
 - **Review 要求**：每次新增 `#[repr(C)]` 类型时；
 - **测试**：`58_data_layout_atlas.md` §5 的 `test_layouts` 必须通过。
+  **（2026-12-25 追认 `[实测]`）**:该 `test_layouts` **在仓库里不存在** —— 实测全工作区
+  `cargo test --workspace --all-features -- --list` 的输出里**没有**它 ⇒ 这条「必须通过」
+  **无法判定**。等价的断言在 `size_and_alignment` / `abi_snapshot` 两个过滤器下(见
+  `58_data_layout_atlas.md` §5 的 2026-12-25 追认)。原文**保留**。
 
 ### 2.3 `gvpe-scheduler`
 

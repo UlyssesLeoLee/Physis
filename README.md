@@ -365,7 +365,9 @@ cargo test -p gvpe-mock --features gvpe-ffi/mock
 cargo test -p gvpe-it   --features gvpe-ffi/mock
 
 # 关键尺寸断言(GVPE-DOC-58 数据布局)
-cargo test --workspace layout_atlas
+# ⚠️ 2026-12-25 实测更正:原写的 `cargo test --workspace layout_atlas` **命中 0 个测试**
+cargo test --workspace size_and_alignment   # gvpe-math 的 size / align 断言
+cargo test --workspace abi_snapshot       # gvpe-ffi 的 C ABI 字段偏移快照
 
 # MSRV 验证(与 CI pr-checks 的 MSRV job 同口径:三条都带 --all-targets)
 rustup install 1.98.1

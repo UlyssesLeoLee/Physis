@@ -18,7 +18,28 @@
 
 ## [Unreleased] — 待发布
 
-> v0.22.0 之后的新变更写入本节。
+> v0.23.0 之后的新变更写入本节。
+
+## [v0.23.0] - 2026-12-25
+
+> 本版 = `v0.22.0`（2026-12-20）之后的 **12 个 commit**（`8193ded` … `24781bf`）。
+> 本节条目**未**逐条内嵌 commit 短 sha ⇒ 下表集中登记「commit ↔ 条目」对照，
+> 便于按 commit 追溯每一条变更（仓规见本文件头部「条目内容取自 git 提交历史」）。
+
+| commit | 摘要 | 本节条目 |
+|---|---|---|
+| `8193ded` | CI 的 `cargo deny check` **参数位置**修掉（CI 首跑即红的真缺陷） | Fixed |
+| `ea41632` | `Hinge` 铰链关节落地 + 修两条真缺陷（关节相连体互撞 / 关节行被误判成摩擦行） | Added / Fixed |
+| `b300bea` | 发布日清单 §2 的五处「文档声称 ≠ 现状」更正 + 头文件 ↔ ABI 一致性门禁 | Fixed |
+| `bc62bd4` | 行内块 Jacobi → 真 Gauss–Seidel（关闭「多关节链(3+ 体)失稳」） | Fixed |
+| `2061761` | 4 段 doc 示例从「画出来」变成「真能跑」+ 房规复验记录 | Fixed |
+| `90a6628` | 性能读数口径收紧（`+13% ~ +33%` → 「约 +13%」）+ 基准加负载无关锚点 | Changed |
+| `334f6dc` | 消除文档漂移 —— 15 处追认句 + 测试计数按实测刷新 | Fixed |
+| `bd1ffdc` | 生产路径接入阻尼（关闭「求解路径无阻尼」） | Fixed |
+| `aa85eb0` | 窄相跳过「两端都静态」的候选对（关闭「静态体相接 ⇒ 整帧 step 失败」） | Fixed |
+| `cb54e63` | §2.3「500 球 3 秒稳定」缺口的**归因**被实测更正（证伪「缺的是阻尼」） | Fixed |
+| `2666a00` | 推翻批次 I 的「能量注入」结论 + 新登记 `gvpe-solver` `KNOWN_GAPS` #4 | Fixed / Changed |
+| `24781bf` | 把 `friction_mu` 接到求解器（关闭「死旋钮」）+ 重录 123 个逐位黄金常量 + 连带关闭 `KNOWN_GAPS` #10 | Fixed / Changed |
 
 ### Added
 
@@ -604,7 +625,7 @@
     「实现 `Hinge` 关节」与「基准进 CI」**仍未立项**,记于
     `BUILD_VERIFICATION.md` §6.5.5 的待裁定表。
 
-### Known limitations
+### Known limitations(发布前必读)
 
 - **miri 只在 CI 的 ubuntu runner 上跑**,本机(Windows / MSVC)跑不通:
   `cargo +nightly miri setup` 在构建 std 的 miri sysroot 时报
